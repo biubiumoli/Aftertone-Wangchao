@@ -41,9 +41,12 @@
 
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-前往 itch.io 游戏发布页 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（约 2.2 GB，无需注册账号、无需合并分卷，亦支持通过 itch 客户端一键安装）。
+以下两种渠道均为免费单文件完整包，任选其一即可（无需合并分卷）。
 
-1. 双击解压下载包，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。
+- **itch.io 官方主页（推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载 zip 压缩包（约 2.2 GB，免注册，亦支持通过 itch 客户端一键安装）。
+- **Google Drive 完整镜像分流**：前往 [**Aftertone_v2.0.1_macOS_arm64.dmg**](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing) 直接下载完整 `.dmg` 镜像（约 2.26 GiB，点击“仍要下载”即可）。
+
+1. 解压 zip 包或双击挂载 `.dmg` 镜像，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。
 2. 因个人免费开源作品未使用付费 Apple Developer 账号公证，首次双击若提示无法验证开发者或文件已损坏，请在终端执行一次以下命令解除隔离属性，随后直接双击即可进入游戏。
 
 ```bash

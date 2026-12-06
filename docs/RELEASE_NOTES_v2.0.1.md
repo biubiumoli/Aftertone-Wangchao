@@ -4,9 +4,10 @@
 
 ## 下载直链（免费单文件，无需合并分卷）
 
-因成品客户端压缩包约 2.2 GB（略超 GitHub Releases 单文件 2 GiB 上限），正式试玩客户端托管于 itch.io，无需注册即可一键免费下载：
+因成品客户端压缩包约 2.2 GB（略超 GitHub Releases 单文件 2 GiB 上限），正式试玩客户端同时提供以下两个单文件直下入口，任选其一即可：
 
-**下载地址**：https://biubiugamehit.itch.io/aftertone-wangchao
+- **itch.io 官方发布页（推荐）**：https://biubiugamehit.itch.io/aftertone-wangchao （约 2.2 GB zip，免注册直下，支持 itch 客户端）
+- **Google Drive 完整镜像分流**：https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing （约 2.26 GiB `.dmg`，SHA-256 为 `10606a9f8b290a0ec831661c525cf6cd4754d31e8bd140d6dd261f6f31bd8c3e`）
 
 ## 运行环境要求
 
@@ -14,8 +15,8 @@
 
 ## 安装与首次启动说明
 
-1. 在上述 itch.io 页面点击 Download 下载 `Aftertone_Wangchao_v2.0.1_macOS_AppleSilicon`（2.2 GB）。
-2. 双击解压，将里面的 `Aftertone.app`（显示名「余响：望潮号」）拖入 Applications 文件夹。
+1. 从上述任一链接免费下载安装包（itch.io 为 zip 包，Google Drive 为 `.dmg` 镜像）。
+2. 双击解压 zip 或双击挂载 `.dmg`，将里面的 `Aftertone.app`（显示名「余响：望潮号」）拖入 Applications 文件夹。
 3. 个人免费作品未使用付费 Apple Developer 账号公证，首次打开如遇“无法验证开发者”或“文件已损坏”提示，请在终端执行一次以下命令解除隔离属性，随后直接双击启动。
 
 ```bash
