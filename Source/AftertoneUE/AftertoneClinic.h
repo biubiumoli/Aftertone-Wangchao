@@ -1,0 +1,332 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/GameModeBase.h"
+#include "AftertoneStoryTypes.h"
+#include "AftertoneClinic.generated.h"
+
+class AAftertoneInteractableActor;
+class ALevelSequenceActor;
+class SAftertoneHUD;
+class UAftertoneStorySubsystem;
+class UAudioComponent;
+class UCameraComponent;
+class ULevelSequencePlayer;
+class UMediaPlayer;
+class UMediaSoundComponent;
+class UMediaTexture;
+class UExponentialHeightFogComponent;
+class UPointLightComponent;
+class URectLightComponent;
+class USkeletalMeshComponent;
+class UStaticMeshComponent;
+
+UCLASS()
+class AAftertoneGameMode : public AGameModeBase
+{
+    GENERATED_BODY()
+
+public:
+    AAftertoneGameMode();
+};
+
+UCLASS()
+class AAftertoneClinicCharacter : public ACharacter
+{
+    GENERATED_BODY()
+
+public:
+    AAftertoneClinicCharacter();
+
+    // HUD query API
+    FString GetFocusedPrompt() const { return FocusedPrompt; }
+    float GetAcousticMeterLevel() const { return AcousticMeterLevel; }
+    FString GetContactSignalLabel() const { return ContactSignalLabel; }
+    bool IsInspectingProp() const { return ActiveInspectProp != EAftertoneInspectProp::None; }
+    bool IsJournalOpen() const { return bJournalOpen; }
+    bool IsTitleScreenActive() const { return bTitleScreenActive; }
+    bool IsIntroFilmPlaying() const { return bIntroFilmPlaying; }
+    bool IsPauseMenuOpen() const { return bPauseMenuOpen; }
+    bool IsSystemOverlayActive() const { return bTitleScreenActive || bIntroFilmPlaying || bPauseMenuOpen; }
+    FString GetInspectTitle() const;
+    FString GetInspectReadout() const;
+    FString GetInspectHintBar() const;
+
+    // Title Screen, Intro Film, Pause Menu & Ending Cinema Media API (used by SAftertoneHUD)
+    UMediaTexture* GetEndingMediaTexture() const { return EndingMediaTexture; }
+    void StartNewGameWithIntro();
+    void StartNewGameSkipIntro();
+    void ContinueSavedGameFromTitle();
+    void SkipIntroFilm();
+    void SkipEndingFilm();
+    void ResumeFromPauseMenu();
+    void QuickSaveFromUI() { HandleQuickSave(); }
+    void QuickLoadFromUI() { HandleQuickLoad(); }
+    void ReturnToTitleFromUI();
+    void QuitGameFromUI();
+
+protected:
+    virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void Tick(float DeltaSeconds) override;
+    virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
+
+private:
+    // Movement & camera
+    void Forward(float Value);
+    void Strafe(float Value);
+    void TurnInput(float Value);
+    void LookInput(float Value);
+    void Lower() { Crouch(); }
+    void Rise() { UnCrouch(); }
+    void InspectOn() { bZoomInspect = true; }
+    void InspectOff() { bZoomInspect = false; }
+
+    // Interaction & tactile systems
+    void HandlePrimaryInteract();
+    void HandleToggleEarpiece();
+    void HandleToggleRecLamp();
+    void HandleTogglePassInspect();
+    void HandleToggleJournal();
+    void HandleEscapePressed();
+    void HandleSpacePressed();
+    void HandleSpaceReleased();
+    void HandleCancelOrBack();
+    void BeginDockGameplayAfterTitle();
+    void FinishIntroFilm();
+    void HandleChoiceIndex(int32 Index);
+    void HandleChoice1() { HandleChoiceIndex(0); }
+    void HandleChoice2() { HandleChoiceIndex(1); }
+    void HandleChoice3() { HandleChoiceIndex(2); }
+    void HandleInspectAction();
+    void HandleQuickSave();
+    void HandleQuickLoad();
+
+    // 3D prop inspection stage
+    void OpenPropInspect(EAftertoneInspectProp Prop);
+    void ClosePropInspect();
+    void RefreshPropInspectVisuals();
+
+    // Automated CLI Walkthrough Director (implemented in AftertoneWalkthrough.cpp; inactive during normal play)
+    void InitWalkthroughIfRequested();
+    void TickWalkthrough(float DeltaSeconds);
+    void ExecuteWalkthroughAction(const FString& Action, const FString& Arg);
+
+    // Sequencer & Cen Yao single persistent Master Sequence controller
+    void StartCenYaoAwakening();
+    void EnterCenYaoSeatedIdle();
+    void PlayCenYaoVoiceAndLipSync(const FString& VoiceAssetPath, const FString& FaceClipName);
+    void JumpMasterToRange(int32 StartFrame, int32 EndFrame, bool bLoopRange, bool bIsSpeech);
+
+    // Cross-level travel, cadence audio, SFX, lamp flash & ending cinema
+    void OnRequestTravel(FName TargetMapName);
+    void OnPlayCadence(const FString& CadenceCode);
+    void OnPlayStorySfx(const FString& SfxAssetPath);
+    void OnLampFlash(bool bLongFlash, bool bReplyDoubleFlash);
+    void OnEndingStarted(const FAftertoneEndingReport& Report);
+    void OnTapeSpin();
+    void HandleStopVoice();
+    void HandleValveTurned(int32 ValveIdx);
+    void HandleVentTeleport(bool bEnteringVent);
+    void HandleDockAimed(FName TargetMode);
+
+    UFUNCTION()
+    void HandleCinemaMediaOpened(FString OpenedUrl);
+
+    UFUNCTION()
+    void HandleEndingMediaEnded();
+
+    void TriggerOpeningHullKnock();
+    void UpdateRoomTracking();
+    void UpdateChaoXunHover(float DeltaSeconds);
+    void UpdateM3LivingCast(float DeltaSeconds);
+    void UpdateM4RelayMachinery(float DeltaSeconds);
+    void UpdateV20WorldEffects(float DeltaSeconds);
+    void RefreshM3CastVisibility();
+
+    // World audio & focus helpers
+    void UpdateFocusRaycast();
+    void UpdateAcousticEarpiece(float DeltaSeconds);
+    void UpdateAdaptiveBgm(float DeltaSeconds);
+    void RefreshAllInteractables(bool bPlayUnlockSfx);
+    void UpdateCursorMode();
+    void ReassertGameViewportCapture();
+    void OnStoryStateChanged();
+    void OnStoryToast(const FString& Msg);
+    void PlayOneShotSfx(const TCHAR* AssetPath, float Volume = 0.85f);
+
+    UPROPERTY(VisibleAnywhere)
+    UCameraComponent* Eyes = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    USceneComponent* InspectPivot = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UStaticMeshComponent* InspectMainMesh = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UStaticMeshComponent* InspectSubMesh = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UPointLightComponent* InspectKeyLight = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* RadioAudio = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* ContactHeartbeatAudio = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* BuoyLoopAudio = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* VoiceAudio = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* BgmAudio = nullptr;
+
+    // M3 spatial industrial & acoustic contact audio
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* HydHissAudio = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* PipeLeftAudio = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* PipeRightAudio = nullptr;
+
+    // M3 Native Ending Film Player (UE 5.8 MediaAssets / VideoToolbox)
+    UPROPERTY(VisibleAnywhere)
+    UMediaSoundComponent* EndingMediaSound = nullptr;
+
+    UPROPERTY(Transient)
+    UMediaPlayer* EndingMediaPlayer = nullptr;
+
+    UPROPERTY(Transient)
+    UMediaTexture* EndingMediaTexture = nullptr;
+
+    UPROPERTY(Transient)
+    ULevelSequencePlayer* ActiveCenYaoPlayer = nullptr;
+
+    UPROPERTY(Transient)
+    ALevelSequenceActor* ActiveCenYaoActor = nullptr;
+
+    UPROPERTY(Transient)
+    UAftertoneStorySubsystem* Story = nullptr;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<AAftertoneInteractableActor> FocusedActor;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<UAudioComponent> AmbientVentAudio;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<AActor> ChaoXunShipActor;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<UPointLightComponent> SignalLampBeamLight;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<UPointLightComponent> ChaoXunReplyLight;
+
+    // Cached M3 dynamic emergency atmosphere lights/fog (A2 Nursery depressurization branch!)
+    UPROPERTY(Transient)
+    TWeakObjectPtr<URectLightComponent> PumpsOverheadLight;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<UExponentialHeightFogComponent> MedicalFogComp;
+
+    // Cached M4 animated Relay machinery (moving Lift Platform, rotating Outer Dish, spinning Tape Reels)
+    UPROPERTY(Transient)
+    TWeakObjectPtr<AActor> RelayLiftPlatformActor;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<AActor> RelayCopperSealActor;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<AActor> OuterDishRotatorActor;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<AActor> TapeReelLeftActor;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<AActor> TapeReelRightActor;
+
+    FVector LiftPlatformRaisedLoc = FVector::ZeroVector;
+    FVector CopperSealRaisedLoc = FVector::ZeroVector;
+
+    // Cached M3 living skeletal actors (Liang Qiu, Xiao Sui, 6 children, Cen Yao pod)
+    TMap<FName, TWeakObjectPtr<AActor>> M3CastActors;
+    TArray<TWeakObjectPtr<USkeletalMeshComponent>> M3MorphMeshes;
+
+    // Cached V2.0 interactive 3D world props (Steam Valves, Vent Tunnel Hazards, Live Chao Xun Nav Light)
+    TArray<TWeakObjectPtr<AActor>> PumpValveActors;
+    TArray<float> PumpValveSpinRemaining;
+    TWeakObjectPtr<AActor> SteamValveActors[2];
+    TWeakObjectPtr<UPointLightComponent> ValveAlertLights[2];
+    TWeakObjectPtr<AActor> VentJetActors[2];
+    TArray<TWeakObjectPtr<UPointLightComponent>> VentLightComps;
+    TWeakObjectPtr<UPointLightComponent> ChaoXunDockNavLight;
+
+    FVector ChaoXunBaseLoc = FVector::ZeroVector;
+    FVector ChaoXunCurrentLoc = FVector::ZeroVector;
+    FName DockAimTarget = NAME_None;
+
+    TSharedPtr<SAftertoneHUD> HudWidget;
+    TSharedPtr<SWidget> HudViewportContainer;
+
+    FString FocusedPrompt;
+    FString ContactSignalLabel;
+    FString PendingCinemaAudioPath;
+    FString ActiveBgmPath;
+    FString LastLoggedWalkthroughBgm;
+    float CurrentBgmVol = 0.f;
+    float AcousticMeterLevel = 0.08f;
+
+    bool bIsClinicLevel = false;
+    bool bIsAct1Level = false;
+    bool bIsMedicalLowerLevel = false;
+    bool bIsRelayUpperLevel = false;
+    bool bZoomInspect = false;
+    bool bWakeTriggered = false;
+    bool bInSeatedIdle = false;
+    bool bMasterLoopingIdle = false;
+    bool bPlayingSpeechFace = false;
+    int32 ActiveRangeStartFrame = 0;
+    int32 ActiveRangeEndFrame = 480;
+    bool bJournalOpen = false;
+    bool bTitleScreenActive = false;
+    bool bIntroFilmPlaying = false;
+    bool bPauseMenuOpen = false;
+    bool bLastRouteWasEmpty = true;
+    bool bLastDuplexWasFalse = true;
+
+    float LampBeamTimer = 0.f;
+    float ChaoReplyTimer = 0.f;
+    float HeroSpeechTimer = 0.f;
+    float TapeSpinTimer = 0.f;
+    FName ActiveHeroSpeakerTag = NAME_None;
+
+    FTimerHandle OpeningKnockTimer;
+    FTimerHandle IntroFilmFallbackTimer;
+    FTimerHandle EndingFilmFallbackTimer;
+    FTimerHandle ClinicAutoWakeTimer;
+    FTimerHandle ClinicWakeFallbackTimer;
+    TArray<FTimerHandle> CadenceTimers;
+
+    float DoorThresholdCooldown = 0.f;
+
+    // Per-level CLI walkthrough timeline state
+    int32 WtStepIdx = 0;
+    float WtStepElapsed = 0.f;
+    bool WtStepStarted = false;
+    bool WtEndingArrivalMode = false;
+    int32 WtArrivalFramesLeft = 0;
+    FVector WtStartLoc = FVector::ZeroVector;
+    FRotator WtStartRot = FRotator::ZeroRotator;
+
+    EAftertoneInspectProp ActiveInspectProp = EAftertoneInspectProp::None;
+    FRotator InspectTargetRot = FRotator::ZeroRotator;
+    float ChartSheetLiftAlpha = 0.f;
+};

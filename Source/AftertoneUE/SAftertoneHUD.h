@@ -1,0 +1,77 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Styling/SlateBrush.h"
+#include "Widgets/SCompoundWidget.h"
+#include "AftertoneStoryTypes.h"
+
+class AAftertoneClinicCharacter;
+class UAftertoneStorySubsystem;
+
+class SAftertoneHUD : public SCompoundWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SAftertoneHUD) {}
+        SLATE_ARGUMENT(TWeakObjectPtr<AAftertoneClinicCharacter>, OwnerCharacter)
+        SLATE_ARGUMENT(TWeakObjectPtr<UAftertoneStorySubsystem>, StorySubsystem)
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments& InArgs);
+    void RebuildDynamicSections();
+    void PushToast(const FString& Message);
+    void ShowOpeningTitleCard(const FString& Line1, const FString& Line2, float DurationSec = 6.5f);
+
+    virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
+
+private:
+    FSlateFontInfo MakeCJKFont(int32 Size) const;
+    TSharedRef<SWidget> BuildMorseStrip(const FString& Code, const FLinearColor& BarColor) const;
+    TSharedRef<SWidget> BuildTankColumn(const FString& Label, float CurrentMPa, float MaxMPa, float TargetMPa, float VolumeL, float BoxWidth, const FLinearColor& FillColor) const;
+    TSharedRef<SWidget> BuildEndingsGalleryStrip() const;
+
+    void RebuildDuplexPanel();
+    void RebuildPressurePanel();
+    void RebuildResonancePanel();
+    void RebuildLampPanel();
+    void RebuildCircuitPanel();
+    void RebuildSignalPanel();
+    void RebuildPipePanel();
+    void RebuildTapeEditPanel();
+    void RebuildOrbitDockPanel();
+    void RebuildDeductionPanel();
+    void RebuildMorseLampPanel();
+    void RebuildEndingOverlay();
+    void RebuildIntroFilmOverlay();
+    void RebuildTitleScreenOverlay();
+    void RebuildPauseMenuOverlay();
+
+    TWeakObjectPtr<AAftertoneClinicCharacter> CharacterPtr;
+    TWeakObjectPtr<UAftertoneStorySubsystem> StoryPtr;
+
+    TSharedPtr<class SVerticalBox> ChoicesBox;
+    TSharedPtr<class SVerticalBox> JournalEntriesBox;
+    TSharedPtr<class SVerticalBox> DuplexBodyBox;
+    TSharedPtr<class SVerticalBox> PressureBodyBox;
+    TSharedPtr<class SVerticalBox> ResonanceBodyBox;
+    TSharedPtr<class SVerticalBox> LampBodyBox;
+    TSharedPtr<class SVerticalBox> CircuitBodyBox;
+    TSharedPtr<class SVerticalBox> SignalBodyBox;
+    TSharedPtr<class SVerticalBox> PipeBodyBox;
+    TSharedPtr<class SVerticalBox> TapeEditBodyBox;
+    TSharedPtr<class SVerticalBox> OrbitDockBodyBox;
+    TSharedPtr<class SVerticalBox> DeductionBodyBox;
+    TSharedPtr<class SVerticalBox> MorseLampBodyBox;
+    TSharedPtr<class SVerticalBox> EndingBodyBox;
+    TSharedPtr<class SVerticalBox> IntroBodyBox;
+    TSharedPtr<class SVerticalBox> TitleBodyBox;
+    TSharedPtr<class SVerticalBox> PauseBodyBox;
+
+    FSlateBrush EndingVideoBrush;
+
+    FString ToastMessage;
+    float ToastTimer = 0.f;
+    FString OpeningLine1;
+    FString OpeningLine2;
+    float OpeningTimer = 0.f;
+    float PulsePhase = 0.f;
+};

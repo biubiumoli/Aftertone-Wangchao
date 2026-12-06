@@ -1,0 +1,38 @@
+# Unreal Engine 5 build, cache, and local IDE artifacts
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+Dist/
+Review/
+Build/Mac/FileOpenOrder/
+Build/Mac/*.PackageVersionCounter
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.xcodeproj/
+*.xcworkspace/
+.vs/
+.vscode/
+.idea/
+*.log
+*.tmp
+*.bak
+
+# Python & OS clutter
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+Thumbs.db
+
+# Binary content & raw generated assets excluded from public Git source repo:
+# - Epic MetaHuman / Character assets (governed by Unreal Engine EULA & MetaHuman License;
+#   must NOT be redistributed unpacked in a public open-source repository)
+# - AI-assisted cutscene movies (distributed only inside standalone non-commercial release builds)
+# - Large cooked/imported binary .uasset, .umap, .wav, .fbx, and .png assets
+Content/
+RawAssets/
