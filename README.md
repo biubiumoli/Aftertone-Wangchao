@@ -41,9 +41,10 @@
 
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-以下两种渠道均为免费单文件完整包，任选其一即可（无需合并分卷）。
+以下三种渠道均为免费单文件完整包，任选其一即可（无需合并分卷）。
 
 - **itch.io 官方主页（推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载 zip 压缩包（约 2.2 GB，免注册，亦支持通过 itch 客户端一键安装）。
+- **百度网盘分流（国内直连）**：前往 [**Aftertone_v2.0.1_macOS_arm64.dmg**](https://pan.baidu.com/s/1NVIFgWb8MEtR_9u-bNJi_Q) 下载完整 `.dmg` 镜像（提取码 `2u77`，约 2.26 GiB，永久有效）。
 - **Google Drive 完整镜像分流**：前往 [**Aftertone_v2.0.1_macOS_arm64.dmg**](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing) 直接下载完整 `.dmg` 镜像（约 2.26 GiB，点击“仍要下载”即可）。
 
 1. 解压 zip 包或双击挂载 `.dmg` 镜像，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。

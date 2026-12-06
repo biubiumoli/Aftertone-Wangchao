@@ -4,9 +4,10 @@
 
 ## 下载直链（免费单文件，无需合并分卷）
 
-因成品客户端压缩包约 2.2 GB（略超 GitHub Releases 单文件 2 GiB 上限），正式试玩客户端同时提供以下两个单文件直下入口，任选其一即可：
+因成品客户端压缩包约 2.2 GB（略超 GitHub Releases 单文件 2 GiB 上限），正式试玩客户端同时提供以下三个单文件直下入口，任选其一即可：
 
 - **itch.io 官方发布页（推荐）**：https://biubiugamehit.itch.io/aftertone-wangchao （约 2.2 GB zip，免注册直下，支持 itch 客户端）
+- **百度网盘分流（国内直连）**：https://pan.baidu.com/s/1NVIFgWb8MEtR_9u-bNJi_Q （提取码 `2u77`，约 2.26 GiB `.dmg`，永久有效）
 - **Google Drive 完整镜像分流**：https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing （约 2.26 GiB `.dmg`，SHA-256 为 `10606a9f8b290a0ec831661c525cf6cd4754d31e8bd140d6dd261f6f31bd8c3e`）
 
 ## 运行环境要求
