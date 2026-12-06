@@ -8,6 +8,12 @@
 
 ## 下载与安装说明
 
+### 方式一 itch.io 单文件直下（推荐）
+
+前往 [**https://biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费直接下载完整 macOS Apple Silicon 客户端（免合并分卷），解压后将 `Aftertone.app` 拖入 Applications 文件夹，再按下方第 4 步执行一次解除隔离命令即可启动。
+
+### 方式二 本页 GitHub Releases 分卷（备用）
+
 因 GitHub Releases 单文件附件上限为 2 GiB，完整镜像 `Aftertone_v2.0.1_macOS_arm64.dmg`（2.26 GiB）已拆分为两份分卷上传。
 
 1. 将两份分卷下载至同一目录（例如 `~/Downloads`），分别为 `Aftertone_v2.0.1_macOS_arm64.dmg.part.aa`（1.46 GiB）和 `Aftertone_v2.0.1_macOS_arm64.dmg.part.ab`（811 MiB）。
@@ -25,7 +31,7 @@ cat Aftertone_v2.0.1_macOS_arm64.dmg.part.* > Aftertone_v2.0.1_macOS_arm64.dmg
 xattr -cr /Applications/Aftertone.app
 ```
 
-镜像内附带离线版中文通关手册 `全路线通关手册_WALKTHROUGH_CN.md` 与第三方许可声明。
+安装包内附带离线版中文通关手册 `全路线通关手册_WALKTHROUGH_CN.md` 与第三方许可声明。
 
 ## 文件完整性校验（SHA-256）
 
