@@ -41,11 +41,9 @@
 
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-### 方式一 itch.io 单文件直下（推荐）
+前往 itch.io 游戏发布页 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（约 2.2 GB，无需注册账号、无需合并分卷，亦支持通过 itch 客户端一键安装）。
 
-前往游戏发布页 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载 macOS Apple Silicon 完整安装包（无需注册账号、无需合并分卷，亦支持通过 itch 客户端一键安装）。
-
-1. 解压下载包，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。
+1. 双击解压下载包，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。
 2. 因个人免费开源作品未使用付费 Apple Developer 账号公证，首次双击若提示无法验证开发者或文件已损坏，请在终端执行一次以下命令解除隔离属性，随后直接双击即可进入游戏。
 
 ```bash
@@ -53,14 +51,6 @@ xattr -cr /Applications/Aftertone.app
 ```
 
 安装包内同时附带离线版《全路线通关手册》与第三方许可声明。
-
-### 方式二 GitHub Releases 镜像分卷（备用）
-
-受限于 GitHub Releases 单文件 2 GiB 上限，完整 `.dmg` 镜像（2.26 GiB）在本仓库 Releases 页面拆分为 `Aftertone_v2.0.1_macOS_arm64.dmg.part.aa`（1.46 GiB）与 `Aftertone_v2.0.1_macOS_arm64.dmg.part.ab`（811 MiB）两卷。下载后在终端执行以下命令合并，双击挂载并拖入 Applications 文件夹，再按上述方式执行一次解除隔离命令即可。
-
-```bash
-cat Aftertone_v2.0.1_macOS_arm64.dmg.part.* > Aftertone_v2.0.1_macOS_arm64.dmg
-```
 
 ## 基础键位与全路线通关手册
 
