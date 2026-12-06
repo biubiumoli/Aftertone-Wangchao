@@ -31,9 +31,11 @@ Unreal® is a trademark or registered trademark of Epic Games, Inc. in the Unite
 
 游戏内中文配音采用开源文本转语音模型 Qwen3-TTS（Alibaba Cloud Qwen Team，Apache License 2.0）在本机以纯文本描述音色（VoiceDesign）合成，未使用任何真实自然人声音克隆样本。游戏内 5 首自适应场景背景音乐（`bgm_*.wav`）与交互拟音（SFX）均由本仓库 `Scripts/` 目录内的 Python 音频合成脚本在本地程序化生成。
 
-## 5. 过场影像（AI 辅助生成与非商业免费试玩声明）
+## 5. 过场影像与概念封面（AI 辅助生成与非商业免费试玩声明）
 
-预编译成品包内含的 8 条过场短片（`intro.mp4` 及 7 条归港结局影片）使用了 AI 视频生成工具（Google Flow / Veo）辅助制作并完成音画混音，未提交至本开源代码仓库。该部分影像资产不适用 Apache-2.0 代码开源协议，仅随免费非商业试玩包面向玩家提供观影体验，禁止用于商业盈利、单独二次分发或剥离平台水印标识。
+预编译成品包内含的 8 条过场短片（`intro.mp4` 及 7 条归港结局影片）使用了 AI 视频生成工具（Google Flow / Veo）辅助制作并完成音画混音，未提交至本开源代码仓库。首页展示的概念宣传封面 `docs/screenshots/cover_key_art.jpg` 采用 AI 辅助绘制底图并结合本地排版制作，其余 `docs/screenshots/01_` 至 `05_` 均为 Unreal Engine 5.8 真实实机渲染截图。
+
+上述 AI 辅助生成的过场短片与概念封面底图不适用 Apache-2.0 代码开源协议，仅用于本作免费非商业展示与试玩体验，禁止用于商业盈利、单独二次分发或剥离平台标识。
 
 ## 6. 免责声明
 
