@@ -1,6 +1,6 @@
 # 第三方组件、授权边界与免责声明 / Third-Party Licenses & Notices
 
-《余响 / AFTERTONE》的开源代码仓库与公开发布的独立试玩安装包（Release Build）遵循严格的资产与协议隔离原则，现将涉及的所有第三方组件与分发边界说明如下。
+《余响：望潮号》（AFTERTONE: WANGCHAO）的开源代码仓库与公开发布的独立试玩安装包（Release Build）遵循严格的资产与协议隔离原则，现将涉及的所有第三方组件与分发边界说明如下。
 
 ## 1. 本仓库原创内容（Apache License 2.0）
 

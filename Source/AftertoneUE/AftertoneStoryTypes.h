@@ -337,7 +337,7 @@ struct FAftertonePipeState
     FString StatusText;
 };
 
-// NAGRA-LIVE // B1 Live 16-Second Real-Time Scrolling Tape Transport & Hold-to-Degauss Redaction (V2.0)
+// MAG/09 // B1 Live 16-Second Real-Time Scrolling Tape Transport & Hold-to-Degauss Redaction (V2.0)
 USTRUCT(BlueprintType)
 struct FAftertoneTapeEditState
 {

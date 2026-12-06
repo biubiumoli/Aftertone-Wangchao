@@ -10,7 +10,7 @@ Replaces every primitive blockout prop with museum-grade hard-surface aerospace 
                                 grooved steel cable drum, pulley sheave & forged recovery hook!
   4. SM_M3_SignalLamp.fbx     — Naval brass Aldis signaling lamp + bolted pedestal, elevation handwheel,
                                 U-yoke, top optical sight, 7 Venetian mechanical shutter blades & Fresnel lens!
-  5. SM_M4_TapeDeck.fbx       — Nagra/Studer-style sloped analog reel-to-reel recorder + 3-head bridge,
+  5. SM_M4_TapeDeck.fbx       — Sloped analog reel-to-reel recorder + 3-head bridge,
                                 brass rollers, tension arms, backlit dual VU meter, piano transport keys & dials!
   6. SM_M4_TapeReel.fbx       — 10.5-inch 3-cutout spoked brushed aluminum NAB tape reel + wound tape pack!
   7. SM_M4_CopperSeal.fbx     — Precision 24-tooth notched mechanical brass/copper timestamp seal + bolts & 00:17 dial!
@@ -459,7 +459,7 @@ def build_signal_lamp():
 
 
 # ==============================================================================
-# 5. SM_M4_TapeDeck.fbx & SM_M4_TapeReel.fbx — Nagra/Studer Analog Reel Recorder!
+# 5. SM_M4_TapeDeck.fbx & SM_M4_TapeReel.fbx — Analog Reel Recorder!
 #    Placed at (120, -245, 96); Reels at Z=146 (local Z=0.50); local +Y faces player!
 # ==============================================================================
 def build_tape_deck():

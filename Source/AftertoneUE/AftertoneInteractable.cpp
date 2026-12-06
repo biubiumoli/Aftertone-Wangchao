@@ -353,7 +353,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     {
         if (Story->HasFlag(TEXT("broadcast")) && Story->HasFlag(TEXT("seal")) && !Story->HasFlag(TEXT("signed")))
         {
-            return TEXT("操作 NAGRA-LIVE 16 秒实机走带与听觉消磁台");
+            return TEXT("操作 MAG/09 16 秒实机走带与听觉消磁台");
         }
         return Story->HasFlag(TEXT("signed")) ? TEXT("重听已合验的事故母盘（第十七分钟）") : TEXT("转动磁带盘 · 收听事故母盘（第十七分钟）");
     }

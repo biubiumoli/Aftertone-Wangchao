@@ -172,10 +172,10 @@ static void AppendSignalSolve(TArray<FWtStep>& S)
     S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
 }
 
-// V2.0 B1: Real-Time 16-Second Scrolling Tape Transport & Hold-to-Degauss (NAGRA-LIVE)
-static void AppendNagraLiveSolve(TArray<FWtStep>& S, bool bRedactChildren)
+// V2.0 B1: Real-Time 16-Second Scrolling Tape Transport & Hold-to-Degauss (MAG/09)
+static void AppendMag09Solve(TArray<FWtStep>& S, bool bRedactChildren)
 {
-    S.Add(Act(TEXT("interact"), TEXT("spool"), 1.2f));      // Opens NAGRA-LIVE (60s lockdown countdown!)
+    S.Add(Act(TEXT("interact"), TEXT("spool"), 1.2f));      // Opens MAG/09 (60s lockdown countdown!)
     S.Add(Act(TEXT("tape_start"), TEXT(""), 8.15f));        // Scroll live 0.0s -> 8.15s protecting core evidence [1][2][3] (0.0-8.0s)!
     if (bRedactChildren)
     {
@@ -372,7 +372,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
     }
 
     // =========================================================================
-    // ROUTE 4: public (B1 Full Truth — Ohm's Law 48V/30A + 16s Live NAGRA-LIVE Intact + Public Broadcast)
+    // ROUTE 4: public (B1 Full Truth — Ohm's Law 48V/30A + 16s Live MAG/09 Intact + Public Broadcast)
     // =========================================================================
     if (RouteId == TEXT("public"))
     {
@@ -400,7 +400,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
             S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
             S.Add(Move(-100, 0, 92, 120, -245, 125, 1.2f));
             S.Add(Move(120, -135, 92, 120, -245, 125, 1.2f));
-            AppendNagraLiveSolve(S, false);
+            AppendMag09Solve(S, false);
             S.Add(Move(690, 0, 92, 1380, 0, 165, 1.5f));
             S.Add(Move(955, 0, 92, 1380, 0, 165, 1.2f));
             AppendSignalSolve(S);
@@ -421,7 +421,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
     }
 
     // =========================================================================
-    // ROUTE 5: redacted (B1 Flagship — Ohm's Law 48V/30A + 16s Live NAGRA-LIVE Hold-to-Degauss!)
+    // ROUTE 5: redacted (B1 Flagship — Ohm's Law 48V/30A + 16s Live MAG/09 Hold-to-Degauss!)
     // =========================================================================
     if (RouteId == TEXT("redacted"))
     {
@@ -440,7 +440,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
             S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
             S.Add(Move(-100, 0, 92, 120, -245, 125, 1.2f));
             S.Add(Move(120, -135, 92, 120, -245, 125, 1.2f));
-            AppendNagraLiveSolve(S, true);
+            AppendMag09Solve(S, true);
             S.Add(Move(690, 0, 92, 1380, 0, 165, 1.4f));
             S.Add(Move(955, 0, 92, 1380, 0, 165, 1.2f));
             AppendSignalSolve(S);
@@ -647,7 +647,7 @@ void AAftertoneClinicCharacter::ExecuteWalkthroughAction(const FString& Action, 
     else if (Action == TEXT("pipe_scrub")) { Story->PipeToggleScrubber(); }
     else if (Action == TEXT("pipe_commit")) { Story->PipeCommitPressurize(); }
     else if (Action == TEXT("pipe_knock")) { Story->PipeTapBeatDirect(Arg == TEXT("L")); }
-    // --- Puzzle 8: NAGRA-LIVE B1 Real-Time 16s Scrolling Tape & Hold-to-Degauss ---
+    // --- Puzzle 8: MAG/09 B1 Real-Time 16s Scrolling Tape & Hold-to-Degauss ---
     else if (Action == TEXT("tape_start")) { Story->TapeEditStartTransport(); }
     else if (Action == TEXT("tape_degauss")) { Story->TapeEditSetDegaussHeld(Arg == TEXT("1")); }
     else if (Action == TEXT("tape_sel")) { Story->TapeEditSelectTrack(FCString::Atoi(*Arg)); }

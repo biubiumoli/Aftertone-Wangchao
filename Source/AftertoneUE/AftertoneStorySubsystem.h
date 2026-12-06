@@ -199,7 +199,7 @@ public:
     float GetPipeO2Pct() const { const float T = FMath::Max(1.f, GetPipeTotalKPa()); return (Pipe.O2kPa / T) * 100.f; }
     float GetPipeCO2Pct() const { const float T = FMath::Max(1.f, GetPipeTotalKPa()); return (Pipe.CO2kPa / T) * 100.f; }
 
-    // 8. NAGRA-LIVE B1 Real-Time 16-Second Scrolling Tape Redaction & Hold-to-Degauss (V2.0)
+    // 8. MAG/09 B1 Real-Time 16-Second Scrolling Tape Redaction & Hold-to-Degauss (V2.0)
     void OpenTapeEditConsole();
     void CloseTapeEditConsole();
     void TapeEditStartTransport();

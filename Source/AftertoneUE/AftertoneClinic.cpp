@@ -549,7 +549,7 @@ void AAftertoneClinicCharacter::BeginDockGameplayAfterTitle()
         if (HudWidget.IsValid())
         {
             HudWidget->ShowOpeningTitleCard(
-                TEXT("余响 // AFTERTONE   ·   望潮号（近地轨道 420 KM）"),
+                TEXT("余响：望潮号 // AFTERTONE: WANGCHAO   ·   近地轨道 420 KM"),
                 TEXT("星下点 29.4°N  125.2°E   ｜   “望潮号，全员撤离。” —— 随后舱壁响起三短一长"),
                 7.5f);
         }

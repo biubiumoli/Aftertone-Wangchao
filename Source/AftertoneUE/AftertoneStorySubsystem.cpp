@@ -402,7 +402,7 @@ FString UAftertoneStorySubsystem::GetCurrentObjective() const
     }
     if (HasFlag(TEXT("broadcast")) && !HasFlag(TEXT("signed")))
     {
-        return TEXT("已拓取 00:17 机械签章！在声纹档案库南侧 NAGRA-LIVE 实机走带消磁台校验核心铁证并决定是否 1kHz 脱敏童声真名。");
+        return TEXT("已拓取 00:17 机械签章！在声纹档案库南侧 MAG/09 实机走带消磁台校验核心铁证并决定是否 1kHz 脱敏童声真名。");
     }
     if (HasFlag(TEXT("ferry")) && !HasFlag(TEXT("transponder")))
     {
@@ -718,7 +718,7 @@ void UAftertoneStorySubsystem::TickV20RealtimeSystems(float DeltaSeconds)
         MorseLamp.HoldSec += Dt;
     }
 
-    // 4. B1 NAGRA-LIVE 60s Lockdown Countdown + Live 16-Second Scrolling Tape Playhead!
+    // 4. B1 MAG/09 60s Lockdown Countdown + Live 16-Second Scrolling Tape Playhead!
     if (TapeEdit.bOpen && !TapeEdit.bSolved)
     {
         TapeEdit.LockdownTimerSec = FMath::Max(0.0f, TapeEdit.LockdownTimerSec - Dt);
@@ -1839,14 +1839,14 @@ void UAftertoneStorySubsystem::PipeHint()
 }
 
 // ============================================================================
-// 8. NAGRA-LIVE // B1 REAL-TIME 16s SCROLLING TAPE TRANSPORT & HOLD-TO-DEGAUSS (V2.0)
+// 8. MAG/09 // B1 REAL-TIME 16s SCROLLING TAPE TRANSPORT & HOLD-TO-DEGAUSS (V2.0)
 // ============================================================================
 void UAftertoneStorySubsystem::OpenTapeEditConsole()
 {
     if (HasFlag(TEXT("signed")))
     {
         FAftertoneDialogueCard Card;
-        Card.Speaker = TEXT("NAGRA-LIVE · 封装母盘已就绪");
+        Card.Speaker = TEXT("MAG/09 · 封装母盘已就绪");
         Card.Title = HasFlag(TEXT("tapeRedacted")) ? TEXT("脱敏护童母盘已锁定") : TEXT("完整实名母盘已锁定");
         Card.Body = HasFlag(TEXT("tapeRedacted"))
             ? TEXT("00:00 假报零与 00:17 铜盘时间铁证已完整保留，六名儿童的实名求救段已实机注入 1kHz 脉冲消磁脱敏。前往外环天线观景廊发报。")
@@ -2014,9 +2014,9 @@ void UAftertoneStorySubsystem::TapeEditCommit()
         RecordJournal(
             TEXT("signed"),
             TEXT("实机走带脱敏护童母盘封装完成"),
-            TEXT("在 NAGRA-LIVE 实机走带中保护了前 7.8 秒核心铁证，并精准按住 1kHz 消磁键覆写后三段童声真名。东侧外环天线观景廊已解锁。"));
+            TEXT("在 MAG/09 实机走带中保护了前 7.8 秒核心铁证，并精准按住 1kHz 消磁键覆写后三段童声真名。东侧外环天线观景廊已解锁。"));
         FAftertoneDialogueCard Card;
-        Card.Speaker = TEXT("NAGRA-LIVE · 脱敏母盘封装完成");
+        Card.Speaker = TEXT("MAG/09 · 脱敏母盘封装完成");
         Card.Title = TEXT("留下铁证，藏起六个名字");
         Card.Body = TEXT("双盘磁带稳稳刹停，封存自毁警报解除。00:00 假报零与 00:17 机械齿痕完好无损，三段童声姓名已化作干净的 1kHz 脉冲。东侧外环天线观景廊气密门已滑开。");
         ShowCard(Card);
@@ -2028,9 +2028,9 @@ void UAftertoneStorySubsystem::TapeEditCommit()
         RecordJournal(
             TEXT("signed"),
             TEXT("完整事故母盘与 00:17 签章闭合"),
-            TEXT("在 NAGRA-LIVE 实机校验闭合了全部六段原始录音与 00:17 独立铜盘时间签章。东侧外环天线观景廊已解锁。"));
+            TEXT("在 MAG/09 实机校验闭合了全部六段原始录音与 00:17 独立铜盘时间签章。东侧外环天线观景廊已解锁。"));
         FAftertoneDialogueCard Card;
-        Card.Speaker = TEXT("NAGRA-LIVE · 完整原盘闭合");
+        Card.Speaker = TEXT("MAG/09 · 完整原盘闭合");
         Card.Title = TEXT("两段录音共用一只改不了的钟");
         Card.Body = TEXT("开盘磁带稳稳刹停，00:00 假报零、00:17 机械铜盘齿痕与六名孩子的原声一字未删、完整闭合。东侧通往外环天线观景廊的气密门已滑开。");
         ShowCard(Card);

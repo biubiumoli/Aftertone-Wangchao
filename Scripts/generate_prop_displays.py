@@ -165,7 +165,7 @@ def make_tape_vu() -> None:
         draw.line([piv, tip], fill=(24, 18, 16), width=6)
         draw.ellipse([(cx - 28, y1 - 22), (cx + 28, y1 + 34)], fill=(38, 36, 34))
 
-    draw.text((54, 386), "NAGRA-WC // 事故母盘双轨开盘机   19.05 cm/s   站时 00:17", font=f_hdr, fill=(224, 198, 144))
+    draw.text((54, 386), "MAG/09-WC // 事故母盘双轨开盘机   19.05 cm/s   站时 00:17", font=f_hdr, fill=(224, 198, 144))
     draw.text((54, 438), "[ 倒带 REW ]   [ 播放 PLAY ]   [ 锁定 SYNC ]   [ 停止 STOP ]", font=f_sm, fill=(142, 224, 214))
     img.save(OUT / "T_Prop_TapeVU.png")
     print("  wrote T_Prop_TapeVU.png")

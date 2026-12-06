@@ -1,8 +1,8 @@
-![《余响 / AFTERTONE》概念主视觉封面](docs/screenshots/cover_key_art.jpg)
+![《余响：望潮号 / AFTERTONE: WANGCHAO》概念主视觉封面](docs/screenshots/cover_key_art.jpg)
 
-# 《余响 / AFTERTONE》
+# 《余响：望潮号 / AFTERTONE: WANGCHAO》
 
-《余响 / AFTERTONE》是一款基于 Unreal Engine 5.8 制作的第一人称近地轨道声学调查与物理解谜叙事游戏。你将在反复播报“全员撤离”的 420 公里近地轨道空站中醒来，通过听觉辨别假象、操作真实物理机关，并在资源捉襟见肘的孤站里作出无法撤回的抉择，走向 7 种不同的归港结局。
+《余响：望潮号》（AFTERTONE: WANGCHAO）是一款基于 Unreal Engine 5.8 制作的第一人称近地轨道声学调查与物理解谜叙事游戏。你将在反复播报“全员撤离”的 420 公里近地轨道空站中醒来，通过听觉辨别假象、操作真实物理机关，并在资源捉襟见肘的孤站里作出无法撤回的抉择，走向 7 种不同的归港结局。
 
 ## 故事背景与人物
 
@@ -33,22 +33,22 @@
 | --- | --- |
 | ![第七苗圃实机画面](docs/screenshots/03_a1_nursery_kids.jpg) | ![上层 3D 通风管实机画面](docs/screenshots/05_a2_vent_tunnel.jpg) |
 
-| B1 线 · 声纹档案库 16 秒走带与实时消磁 | B2 线 · 270° 落地窗手打摩斯光信号引航潮汛号 |
+| B2 线 · CX-NAV 开普勒轨道交会与窗外实时潮汛号 | B2 线 · 270° 落地窗手打摩斯光信号引航潮汛号 |
 | --- | --- |
-| ![声纹档案库实机画面](docs/screenshots/04_b1_nagra_degauss.jpg) | ![270° 落地窗摩斯光信号实机画面](docs/screenshots/02_b2_morse_window.jpg) |
+| ![开普勒轨道交会实机画面](docs/screenshots/04_b2_kepler_orbit.jpg) | ![270° 落地窗摩斯光信号实机画面](docs/screenshots/02_b2_morse_window.jpg) |
 
 ## 下载与游玩（macOS Apple Silicon）
 
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-1. 前往本仓库的 Releases 页面下载 v2.0.1 的两份分卷文件 `Aftertone_v2.0.1_macOS_arm64.dmg.part.aa`（1.46 GiB）与 `Aftertone_v2.0.1_macOS_arm64.dmg.part.ab`（746 MiB）。完整镜像约 2.19 GiB，受限于 GitHub Releases 单文件 2 GiB 上限而拆分为两卷（后续同步上线单文件镜像下载站后将在此补充直链）。
+1. 前往本仓库的 Releases 页面下载 v2.0.1 的两份分卷文件 `Aftertone_v2.0.1_macOS_arm64.dmg.part.aa`（1.46 GiB）与 `Aftertone_v2.0.1_macOS_arm64.dmg.part.ab`（811 MiB）。完整镜像约 2.26 GiB，受限于 GitHub Releases 单文件 2 GiB 上限而拆分为两卷（后续同步上线单文件镜像下载站后将在此补充直链）。
 2. 在下载目录打开终端，执行以下命令合并还原为完整镜像。
 
 ```bash
 cat Aftertone_v2.0.1_macOS_arm64.dmg.part.* > Aftertone_v2.0.1_macOS_arm64.dmg
 ```
 
-3. 双击 `Aftertone_v2.0.1_macOS_arm64.dmg`，将里面的 `Aftertone.app`（系统显示名「余响 AFTERTONE」）拖入 Applications 文件夹。
+3. 双击 `Aftertone_v2.0.1_macOS_arm64.dmg`，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。
 4. 因个人免费开源作品未使用付费 Apple Developer 账号公证，首次双击若提示无法验证开发者或文件已损坏，请在终端执行一次以下命令解除隔离属性，随后直接双击即可进入游戏。
 
 ```bash
@@ -71,7 +71,7 @@ xattr -cr /Applications/Aftertone.app
 | F5 / F9 | 快速保存 / 快速读取存档 |
 | Esc | 关闭当前控制台或打开暂停菜单 |
 
-遇到解谜瓶颈或希望收齐全部 7 重结局，可查阅完整中文攻略 [**《余响 / AFTERTONE》全路线与 7 结局通关手册**](docs/WALKTHROUGH_CN.md)。
+遇到解谜瓶颈或希望收齐全部 7 重结局，可查阅完整中文攻略 [**《余响：望潮号》全路线与 7 结局通关手册**](docs/WALKTHROUGH_CN.md)。
 
 ## 开源仓库结构与构建说明
 

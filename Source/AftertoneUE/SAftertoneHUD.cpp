@@ -249,7 +249,7 @@ private:
     TWeakObjectPtr<UAftertoneStorySubsystem> StoryPtr;
 };
 
-// Live 60fps 6-segment scrolling magnetic tape oscilloscope with LIVE PLAYHEAD for NAGRA-LIVE (B1 Exclusive - V2.0)
+// Live 60fps 6-segment scrolling magnetic tape oscilloscope with LIVE PLAYHEAD for MAG/09 (B1 Exclusive - V2.0)
 class STapeWaveformEditWidget : public SLeafWidget
 {
 public:
@@ -927,7 +927,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             ]
         ]
 
-        // 5H. CENTER: NAGRA-EDIT Master Tape 6-Segment Waveform Redaction Overlay (B1 Exclusive)
+        // 5H. CENTER: MAG/09 Master Tape 6-Segment Waveform Redaction Overlay (B1 Exclusive)
         + SOverlay::Slot()
         .HAlign(HAlign_Center)
         .VAlign(VAlign_Center)
@@ -1261,7 +1261,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             ]
         ]
 
-        // 11. FULLSCREEN: Title Screen (《余响 / AFTERTONE》) over live lit Orbital Dock
+        // 11. FULLSCREEN: Title Screen (《余响：望潮号 / AFTERTONE: WANGCHAO》) over live lit Orbital Dock
         + SOverlay::Slot()
         .HAlign(HAlign_Fill)
         .VAlign(VAlign_Fill)
@@ -2444,7 +2444,7 @@ void SAftertoneHUD::RebuildTapeEditPanel()
     [
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1.f)
-        [ SNew(STextBlock).Font(MakeCJKFont(18)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("声纹档案库 // NAGRA-LIVE · 16 秒实机走带与听觉消磁台"))) ]
+        [ SNew(STextBlock).Font(MakeCJKFont(18)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("声纹档案库 // MAG/09 · 16 秒实机走带与听觉消磁台"))) ]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.20f, 0.24f, 0.25f, 1.f))
@@ -3058,7 +3058,7 @@ void SAftertoneHUD::RebuildIntroFilmOverlay()
             + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
             [
                 SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(TextMuted)
-                .Text(FText::FromString(TEXT("《余响 / AFTERTONE》 · 序幕：望潮号近地轨道封存回收工单")))
+                .Text(FText::FromString(TEXT("《余响：望潮号》 · 序幕：望潮号近地轨道封存回收工单")))
             ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
             [
@@ -3104,15 +3104,20 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
                     SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Teal)
                     .Text(FText::FromString(TEXT("ORBITAL STATION WANGCHAO // 420 KM LEO · 29.4°N 125.2°E")))
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 10.f, 0.f, 4.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 10.f, 0.f, 2.f))
                 [
-                    SNew(STextBlock).Font(MakeCJKFont(42)).ColorAndOpacity(TextPrimary)
-                    .Text(FText::FromString(TEXT("余 响   /   AFTERTONE")))
+                    SNew(STextBlock).Font(MakeCJKFont(40)).ColorAndOpacity(TextPrimary)
+                    .Text(FText::FromString(TEXT("余响：望潮号")))
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 20.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+                [
+                    SNew(STextBlock).Font(MakeCJKFont(18)).ColorAndOpacity(Teal)
+                    .Text(FText::FromString(TEXT("AFTERTONE : WANGCHAO")))
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 20.f))
                 [
                     SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(Amber)
-                    .Text(FText::FromString(TEXT("东海近地轨道封存站 · 第一人称双声道叙事悬疑 · 完整版 v1.0")))
+                    .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v2.0.1")))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 22.f))
                 [

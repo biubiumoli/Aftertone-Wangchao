@@ -8,7 +8,7 @@ and contact-mic acoustic gameplay without ever clashing or feeling intrusive.
 Tracks (each 48.0 seconds, seamless crossfade-looped):
   1. bgm_orbital_drift.wav  : Airlock, Tidal Commons, Cargo Lift, Voice Archive (D minor vast orbital solitude)
   2. bgm_warm_memory.wav    : Cryo Clinic C-07, Crew Quarters, Seventh Nursery (F major / Dm felt piano + warm cello)
-  3. bgm_crisis_pulse.wav   : A2 90s Depressurization + 3D Vent Tunnel / B1 60s NAGRA-LIVE / Pump Steam Leak (96 BPM dark pulse)
+  3. bgm_crisis_pulse.wav   : A2 90s Depressurization + 3D Vent Tunnel / B1 60s MAG/09 / Pump Steam Leak (96 BPM dark pulse)
   4. bgm_panorama_orbit.wav : 270 deg Outer Antenna Gallery, Kepler Rendezvous, Escape Pod Bay (C maj / Am celestial horizon swell)
   5. bgm_epilogue_shore.wav : Title Screen & East China Sea Recovery Port Arrival Report (G maj / Em dawn shore felt piano)
 """
@@ -229,7 +229,7 @@ def build_warm_memory() -> tuple[np.ndarray, np.ndarray]:
 
 
 def build_crisis_pulse() -> tuple[np.ndarray, np.ndarray]:
-    """3. Taut industrial thriller pulse for A2 90s Depressurization Vent Tunnel & B1 60s NAGRA-LIVE (96 BPM)."""
+    """3. Taut industrial thriller pulse for A2 90s Depressurization Vent Tunnel & B1 60s MAG/09 (96 BPM)."""
     n = int(round(TOTAL_SEC * SR))
     bl, br = np.zeros(n, dtype=np.float32), np.zeros(n, dtype=np.float32)
     beat = 60.0 / 96.0  # 0.625s -> 76.8 beats -> use exact 96 beats at 0.50s (120 BPM half-time = 60 BPM) for exact loop wrap!
