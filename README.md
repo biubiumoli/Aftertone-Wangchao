@@ -46,7 +46,8 @@
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
 - **itch.io 官方主页（v2.1.0 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2629668`，约 2.4 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
-- **历史版本留档（v2.0.1）**：旧版代码与文档完整保留在 [`release/v2.0.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.0.1) 分支（国内百度网盘 `v2.0.1` 镜像 [`Aftertone_v2.0.1_macOS_arm64.dmg`](https://pan.baidu.com/s/1NVIFgWb8MEtR_9u-bNJi_Q) 提取码 `2u77`，Google Drive `v2.0.1` 镜像 [`Aftertone_v2.0.1_macOS_arm64.dmg`](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing)；`v2.1.0` 网盘镜像补传后将同步更新至此处）。
+- **百度网盘分流（v2.1.0 国内直连）**：前往 [**Aftertone_v2.1.0_macOS_arm64.dmg**](https://pan.baidu.com/s/1pqmfvM74IAUSnX8n7ZNQOQ) 下载完整 `.dmg` 镜像（提取码 `q5w4`，约 2.44 GiB，永久有效，SHA-256 `b0e82908ff16c8ab455d1c446a6682bc017d97723f6b191cd01673f5b592cace`）。
+- **历史版本留档（v2.0.1）**：旧版代码与文档完整保留在 [`release/v2.0.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.0.1) 分支（Google Drive 旧版 `v2.0.1` 镜像 [`Aftertone_v2.0.1_macOS_arm64.dmg`](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing)）。
 
 1. 解压 zip 包或双击挂载 `.dmg` 镜像，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。
 2. 因个人免费开源作品未使用付费 Apple Developer 账号公证，首次双击若提示无法验证开发者或文件已损坏，请在终端执行一次以下命令解除隔离属性，随后直接双击即可进入游戏。

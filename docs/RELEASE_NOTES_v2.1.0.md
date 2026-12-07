@@ -15,7 +15,7 @@
 因成品客户端压缩包约 2.4 GB（超过 GitHub Releases 单文件 2 GiB 上限），正式试玩客户端通过以下直下入口免费分发（无需合并分卷）：
 
 - **itch.io 官方发布页（v2.1.0 最新版，推荐）**：https://biubiugamehit.itch.io/aftertone-wangchao （Build `#2629668`，约 2.4 GB，免注册直下，支持 itch 客户端增量更新）
-- **本地 DMG 校验和（`Aftertone_v2.1.0_macOS_arm64.dmg`）**：SHA-256 `b0e82908ff16c8ab455d1c446a6682bc017d97723f6b191cd01673f5b592cace`（国内百度网盘与 Google Drive `v2.1.0` 单文件镜像补充完成后将同步追加至本页与 README）
+- **百度网盘分流（v2.1.0 国内直连）**：https://pan.baidu.com/s/1pqmfvM74IAUSnX8n7ZNQOQ （提取码 `q5w4`，约 2.44 GiB `.dmg`，永久有效，SHA-256 `b0e82908ff16c8ab455d1c446a6682bc017d97723f6b191cd01673f5b592cace`）
 
 ## 运行环境要求与首次启动说明
 
