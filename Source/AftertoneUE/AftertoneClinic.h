@@ -66,6 +66,10 @@ public:
     void ReturnToTitleFromUI();
     void QuitGameFromUI();
 
+    // 4-Tier Graphics Quality Preset API (0=Low, 1=Medium, 2=High, 3=Cinematic)
+    int32 GetGraphicsQualityPreset() const;
+    void SetGraphicsQualityPreset(int32 PresetIndex, bool bShowToast = true);
+
 protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

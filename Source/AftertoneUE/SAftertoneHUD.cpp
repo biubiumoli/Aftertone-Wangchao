@@ -3332,7 +3332,7 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 20.f))
                 [
                     SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(Amber)
-                    .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v2.0.1")))
+                    .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v2.2.0")))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 22.f))
                 [
@@ -3408,11 +3408,66 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
                         [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(TextPrimary).Text(FText::FromString(TEXT("✕ 退出游戏"))) ]
                     ]
                 ]
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 16.f))
+                [ BuildGraphicsQualityBar() ]
                 + SVerticalBox::Slot().AutoHeight()
                 [ BuildEndingsGalleryStrip() ],
                 FLinearColor(0.014f, 0.032f, 0.042f, 0.84f), Teal, FMargin(40.f, 34.f), 10.f, 16.f)
         ]
     ];
+}
+
+TSharedRef<SWidget> SAftertoneHUD::BuildGraphicsQualityBar()
+{
+    const FLinearColor Teal(0.36f, 0.88f, 0.80f, 1.f);
+    const FLinearColor Amber(0.96f, 0.78f, 0.36f, 1.f);
+    const FLinearColor TextPrimary(0.93f, 0.95f, 0.93f, 1.f);
+    const FLinearColor TextMuted(0.66f, 0.74f, 0.74f, 1.f);
+
+    const int32 CurPreset = CharacterPtr.IsValid() ? CharacterPtr->GetGraphicsQualityPreset() : 2;
+    static const TCHAR* Names[4] = { TEXT("低 · 流畅"), TEXT("中 · 均衡"), TEXT("高 · 推荐"), TEXT("影视 · 极致") };
+    static const TCHAR* Hints[4] = {
+        TEXT("关闭 Lumen 全局光照与反射 · 适配轻薄本高帧率"),
+        TEXT("平衡级 Lumen 动态光照 · 85% TSR 超分辨率"),
+        TEXT("全动态 Lumen 光照与虚拟阴影 · Apple Silicon 推荐"),
+        TEXT("影视级 Lumen 终聚与精细接触阴影 · 旗舰画质")
+    };
+
+    TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+    for (int32 i = 0; i < 4; ++i)
+    {
+        const bool bActive = (CurPreset == i);
+        Row->AddSlot().FillWidth(1.f).Padding(FMargin(i == 0 ? 0.f : 6.f, 0.f, 0.f, 0.f))
+        [
+            SNew(SButton)
+            .ButtonColorAndOpacity(bActive ? FLinearColor(0.14f, 0.44f, 0.38f, 1.f) : FLinearColor(0.08f, 0.13f, 0.16f, 0.95f))
+            .ContentPadding(FMargin(8.f, 7.f))
+            .OnClicked_Lambda([this, i]()
+            {
+                if (CharacterPtr.IsValid()) CharacterPtr->SetGraphicsQualityPreset(i, true);
+                return FReply::Handled();
+            })
+            [
+                SNew(STextBlock)
+                .Font(MakeCJKFont(13))
+                .Justification(ETextJustify::Center)
+                .ColorAndOpacity(bActive ? FLinearColor::White : TextMuted)
+                .Text(FText::FromString(Names[i]))
+            ]
+        ];
+    }
+
+    return SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+        [
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(STextBlock).Font(MakeCJKFont(12)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("画面预设 // "))) ]
+            + SHorizontalBox::Slot().FillWidth(1.f)
+            [ SNew(STextBlock).Font(MakeCJKFont(12)).ColorAndOpacity(Amber).Text(FText::FromString(Hints[FMath::Clamp(CurPreset, 0, 3)])) ]
+        ]
+        + SVerticalBox::Slot().AutoHeight()
+        [ Row ];
 }
 
 void SAftertoneHUD::RebuildPauseMenuOverlay()
@@ -3460,6 +3515,8 @@ void SAftertoneHUD::RebuildPauseMenuOverlay()
                     .OnClicked_Lambda([this]() { if (CharacterPtr.IsValid()) CharacterPtr->QuickLoadFromUI(); return FReply::Handled(); })
                     [ SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(bHasSave ? Amber : TextMuted).Text(FText::FromString(TEXT("↺ 读取上次存档 [F9]"))) ]
                 ]
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 14.f))
+                [ BuildGraphicsQualityBar() ]
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))
                 [
                     SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.12f, 0.16f, 0.18f, 1.f)).ContentPadding(FMargin(16.f, 11.f))

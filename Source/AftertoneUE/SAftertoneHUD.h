@@ -44,6 +44,7 @@ private:
     void RebuildIntroFilmOverlay();
     void RebuildTitleScreenOverlay();
     void RebuildPauseMenuOverlay();
+    TSharedRef<SWidget> BuildGraphicsQualityBar();
 
     TWeakObjectPtr<AAftertoneClinicCharacter> CharacterPtr;
     TWeakObjectPtr<UAftertoneStorySubsystem> StoryPtr;

@@ -18,6 +18,7 @@
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/GameUserSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
@@ -130,6 +131,16 @@ void AAftertoneClinicCharacter::BeginPlay()
 {
     Super::BeginPlay();
     DoorThresholdCooldown = 2.5f;
+
+    // Restore persisted 4-tier graphics quality preset on session startup
+    if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+    {
+        const int32 SavedLevel = Settings->GetOverallScalabilityLevel();
+        if (SavedLevel >= 0 && SavedLevel <= 3)
+        {
+            SetGraphicsQualityPreset(SavedLevel, false);
+        }
+    }
 
     const FString MapName = GetWorld() ? GetWorld()->GetMapName() : FString();
     bIsClinicLevel = MapName.Contains(TEXT("Clinic"), ESearchCase::IgnoreCase);
@@ -669,6 +680,78 @@ void AAftertoneClinicCharacter::QuitGameFromUI()
 {
     if (EndingMediaPlayer) EndingMediaPlayer->Close();
     UKismetSystemLibrary::QuitGame(this, Cast<APlayerController>(GetController()), EQuitPreference::Quit, false);
+}
+
+int32 AAftertoneClinicCharacter::GetGraphicsQualityPreset() const
+{
+    if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+    {
+        const int32 Level = Settings->GetOverallScalabilityLevel();
+        if (Level >= 0 && Level <= 3)
+        {
+            return Level;
+        }
+    }
+    return 2; // Default: High (Recommended)
+}
+
+void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool bShowToast)
+{
+    const int32 Idx = FMath::Clamp(PresetIndex, 0, 3);
+    if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+    {
+        Settings->SetOverallScalabilityLevel(Idx);
+        Settings->ApplySettings(false);
+        if (bShowToast)
+        {
+            Settings->SaveSettings();
+        }
+    }
+
+    if (GEngine && GetWorld())
+    {
+        if (Idx == 0)
+        {
+            // Low: disable Lumen GI/reflections & lower internal resolution for maximum FPS on fanless / base M1 Macs
+            GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 0"));
+            GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 2"));
+            GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 75"));
+        }
+        else if (Idx == 1)
+        {
+            // Medium: balanced Lumen GI with 85% TSR scaling
+            GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 1"));
+            GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 1"));
+            GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 85"));
+        }
+        else if (Idx == 2)
+        {
+            // High (Recommended): full dynamic Lumen GI & reflections at 100% scale
+            GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 1"));
+            GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 1"));
+            GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 100"));
+        }
+        else
+        {
+            // Cinematic: full Lumen GI + reflections + maximum contact shadow fidelity
+            GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 1"));
+            GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 1"));
+            GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 100"));
+            GEngine->Exec(GetWorld(), TEXT("r.ContactShadows 1"));
+        }
+    }
+
+    if (bShowToast && HudWidget.IsValid())
+    {
+        static const TCHAR* Labels[4] = {
+            TEXT("低 · 流畅模式（关闭 Lumen 以优先高帧率）"),
+            TEXT("中 · 均衡模式（Lumen 光照 + 85% 渲染缩放）"),
+            TEXT("高 · 推荐模式（全动态 Lumen 光照与虚拟阴影）"),
+            TEXT("影视 · 极致模式（最高级 Lumen 与精细接触阴影）")
+        };
+        HudWidget->PushToast(FString::Printf(TEXT("画质预设已切换：%s"), Labels[Idx]));
+        HudWidget->RebuildDynamicSections();
+    }
 }
 
 void AAftertoneClinicCharacter::TriggerOpeningHullKnock()

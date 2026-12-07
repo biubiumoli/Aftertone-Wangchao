@@ -25,29 +25,31 @@
 - **用真实物理规律替代找钥匙开门**。站内所有核心关卡均建立在真实物理与工程模型之上，涵盖玻意耳等温气量守恒均压（HYD/04）、48V 直流母线欧姆减载（PWR/06）、航天生保安全混气窗口（ECLSS-07）、双基线无线电测向（RF/17）、实拍国际摩斯光信号应答，以及需要逆轨降高才能追上相位差的开普勒轨道交会（CX-NAV）。
 - **没有两全其美的标准答案**。全站只剩一枚检修电芯、一罐高压储气与一条唯一出站载波。先去低温诊疗室救人还是先去货运升降井取证，把有限空气送给检修井还是第七苗圃，公开事故母盘时是否实时消磁抹去六个孩子的姓名，每一次选择都直接改变人物命运并永久计入跨周目结局图鉴。
 
-## 实机画面一览（v2.1.0 视觉换代实拍）
+## 实机画面一览（v2.2.0 角色重制与场景精修实拍）
 
-![望潮号外环 270° 观景廊实机全景：三层 3D NASA 轨道地球、哑光控制台与实拍磨损雷达碟和潮汛号](docs/screenshots/01_orbital_270_panorama.jpg)
+![望潮号外环 270° 观景廊实机全景：三层 3D NASA 轨道地球、3D 倒角控制台与实拍磨损雷达碟和潮汛号](docs/screenshots/01_orbital_270_panorama.jpg)
 
-| 潮汐泵房 · 3D 铆接压力罐、模拟气压表与丝印铸铁信息板 | A2 线 · 红橙体积湍流蒸汽与实拍波纹铁皮维修通风管 |
+| A1 线 · 第七苗圃重制角色群像、实木粉笔槽黑板、几何流苏地毯与满格书架 | 声纹档案室 MAG/09 · 倒角百叶控制台、连续贝塞尔线束与满载母带书架 |
+| --- | --- |
+| ![第七苗圃实机画面](docs/screenshots/03_a1_nursery_kids.jpg) | ![声纹档案室实机画面](docs/screenshots/08_archive_tapedecks.jpg) |
+
+| 潮汐泵房 · 3D 铆接压力罐、倒角控制台与丝印铸铁信息板 | A2 线 · 红橙体积湍流蒸汽与实拍波纹铁皮维修通风管 |
 | --- | --- |
 | ![潮汐泵房实机画面](docs/screenshots/02_pumps_boilers_plaques.jpg) | ![上层 3D 通风管实机画面](docs/screenshots/05_a2_vent_tunnel.jpg) |
 
-| 潮汐大厅 · 全景舷窗外 3D NASA 地球、潮汛号与铆接配电柜 | A1 线 · 第七苗圃暖色实木墙板、梁秋与六名孩童 |
+| 潮汐大厅 · 全景舷窗外 3D NASA 地球、潮汛号与铆接配电柜 | 实时毛玻璃航天 HUD · COM/02 双工声学控制台与 3D 锻造工牌 |
 | --- | --- |
-| ![潮汐大厅实机画面](docs/screenshots/04_commons_3d_earth.jpg) | ![第七苗圃实机画面](docs/screenshots/03_a1_nursery_kids.jpg) |
+| ![潮汐大厅实机画面](docs/screenshots/04_commons_3d_earth.jpg) | ![毛玻璃控制台实机画面](docs/screenshots/07_com02_frosted_hud.jpg) |
 
-| 3D 物件检视 · 锻造做旧铁质旧工牌与动态光学浅景深 | 实时毛玻璃航天 HUD · COM/02 双工声学控制台 |
-| --- | --- |
-| ![锻造铁质工牌浅景深实机画面](docs/screenshots/06_forged_pass_dof.jpg) | ![毛玻璃控制台实机画面](docs/screenshots/07_com02_frosted_hud.jpg) |
-
-## 下载与游玩（v2.1.0 · macOS Apple Silicon）
+## 下载与游玩（v2.2.0 · macOS Apple Silicon）
 
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-- **itch.io 官方主页（v2.1.0 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2629668`，约 2.4 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
-- **百度网盘分流（v2.1.0 国内直连）**：前往 [**Aftertone_v2.1.0_macOS_arm64.dmg**](https://pan.baidu.com/s/1pqmfvM74IAUSnX8n7ZNQOQ) 下载完整 `.dmg` 镜像（提取码 `q5w4`，约 2.44 GiB，永久有效，SHA-256 `b0e82908ff16c8ab455d1c446a6682bc017d97723f6b191cd01673f5b592cace`）。
-- **历史版本留档（v2.0.1）**：旧版代码与文档完整保留在 [`release/v2.0.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.0.1) 分支（Google Drive 旧版 `v2.0.1` 镜像 [`Aftertone_v2.0.1_macOS_arm64.dmg`](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing)）。
+- **itch.io 官方主页（v2.2.0 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2631137`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
+- **版本分支与历史镜像留档**：
+  - `v2.2.0` 代码与脚本对应 [`release/v2.2.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.2.0) 分支与 [`v2.2.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.2.0)（本地 `.dmg` 镜像 SHA-256 `deb59f194265dba1217f223ec1e68fbc9b1ba6aa59021f694e10a2e4bf4af61a`，2.47 GiB）。
+  - `v2.1.0` 代码与文档保留在 [`release/v2.1.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.1.0) 分支（国内百度网盘 `v2.1.0` 留档镜像 [**Aftertone_v2.1.0_macOS_arm64.dmg**](https://pan.baidu.com/s/1pqmfvM74IAUSnX8n7ZNQOQ)，提取码 `q5w4`，SHA-256 `b0e82908ff16c8ab455d1c446a6682bc017d97723f6b191cd01673f5b592cace`）。
+  - `v2.0.1` 代码与文档保留在 [`release/v2.0.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.0.1) 分支（Google Drive 旧版 `v2.0.1` 镜像 [`Aftertone_v2.0.1_macOS_arm64.dmg`](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing)）。
 
 1. 解压 zip 包或双击挂载 `.dmg` 镜像，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。
 2. 因个人免费开源作品未使用付费 Apple Developer 账号公证，首次双击若提示无法验证开发者或文件已损坏，请在终端执行一次以下命令解除隔离属性，随后直接双击即可进入游戏。
@@ -70,7 +72,7 @@ xattr -cr /Applications/Aftertone.app
 | C / Z | 蹲下 / 拉近镜头 |
 | Tab | 打开随身手记 |
 | F5 / F9 | 快速保存 / 快速读取存档 |
-| Esc | 关闭当前控制台或打开暂停菜单 |
+| Esc | 关闭当前控制台或打开暂停 / 四档画质预设菜单 |
 
 遇到解谜瓶颈或希望收齐全部 7 重结局，可查阅完整中文攻略 [**《余响：望潮号》全路线与 7 结局通关手册**](docs/WALKTHROUGH_CN.md)。
 
