@@ -25,27 +25,28 @@
 - **用真实物理规律替代找钥匙开门**。站内所有核心关卡均建立在真实物理与工程模型之上，涵盖玻意耳等温气量守恒均压（HYD/04）、48V 直流母线欧姆减载（PWR/06）、航天生保安全混气窗口（ECLSS-07）、双基线无线电测向（RF/17）、实拍国际摩斯光信号应答，以及需要逆轨降高才能追上相位差的开普勒轨道交会（CX-NAV）。
 - **没有两全其美的标准答案**。全站只剩一枚检修电芯、一罐高压储气与一条唯一出站载波。先去低温诊疗室救人还是先去货运升降井取证，把有限空气送给检修井还是第七苗圃，公开事故母盘时是否实时消磁抹去六个孩子的姓名，每一次选择都直接改变人物命运并永久计入跨周目结局图鉴。
 
-## 实机画面一览
+## 实机画面一览（v2.1.0 视觉换代实拍）
 
-![望潮号外环 270° 观景廊实机全景与窗外货驳潮汛号](docs/screenshots/01_orbital_270_panorama.jpg)
+![望潮号外环 270° 观景廊实机全景：三层 3D NASA 轨道地球、哑光控制台与实拍磨损雷达碟和潮汛号](docs/screenshots/01_orbital_270_panorama.jpg)
 
-| A1 线 · 第七苗圃六名儿童与撤离编组抉择 | A2 线 · 90 秒失压穿行上层 3D 维修通风管 |
+| 潮汐泵房 · 3D 铆接压力罐、模拟气压表与丝印铸铁信息板 | A2 线 · 红橙体积湍流蒸汽与实拍波纹铁皮维修通风管 |
 | --- | --- |
-| ![第七苗圃实机画面](docs/screenshots/03_a1_nursery_kids.jpg) | ![上层 3D 通风管实机画面](docs/screenshots/05_a2_vent_tunnel.jpg) |
+| ![潮汐泵房实机画面](docs/screenshots/02_pumps_boilers_plaques.jpg) | ![上层 3D 通风管实机画面](docs/screenshots/05_a2_vent_tunnel.jpg) |
 
-| B2 线 · CX-NAV 开普勒轨道交会与窗外实时潮汛号 | B2 线 · 270° 落地窗手打摩斯光信号引航潮汛号 |
+| 潮汐大厅 · 全景舷窗外 3D NASA 地球、潮汛号与铆接配电柜 | A1 线 · 第七苗圃暖色实木墙板、梁秋与六名孩童 |
 | --- | --- |
-| ![开普勒轨道交会实机画面](docs/screenshots/04_b2_kepler_orbit.jpg) | ![270° 落地窗摩斯光信号实机画面](docs/screenshots/02_b2_morse_window.jpg) |
+| ![潮汐大厅实机画面](docs/screenshots/04_commons_3d_earth.jpg) | ![第七苗圃实机画面](docs/screenshots/03_a1_nursery_kids.jpg) |
 
-## 下载与游玩（macOS Apple Silicon）
+| 3D 物件检视 · 锻造做旧铁质旧工牌与动态光学浅景深 | 实时毛玻璃航天 HUD · COM/02 双工声学控制台 |
+| --- | --- |
+| ![锻造铁质工牌浅景深实机画面](docs/screenshots/06_forged_pass_dof.jpg) | ![毛玻璃控制台实机画面](docs/screenshots/07_com02_frosted_hud.jpg) |
+
+## 下载与游玩（v2.1.0 · macOS Apple Silicon）
 
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-以下三种渠道均为免费单文件完整包，任选其一即可（无需合并分卷）。
-
-- **itch.io 官方主页（推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载 zip 压缩包（约 2.2 GB，免注册，亦支持通过 itch 客户端一键安装）。
-- **百度网盘分流（国内直连）**：前往 [**Aftertone_v2.0.1_macOS_arm64.dmg**](https://pan.baidu.com/s/1NVIFgWb8MEtR_9u-bNJi_Q) 下载完整 `.dmg` 镜像（提取码 `2u77`，约 2.26 GiB，永久有效）。
-- **Google Drive 完整镜像分流**：前往 [**Aftertone_v2.0.1_macOS_arm64.dmg**](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing) 直接下载完整 `.dmg` 镜像（约 2.26 GiB，点击“仍要下载”即可）。
+- **itch.io 官方主页（v2.1.0 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2629668`，约 2.4 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
+- **历史版本留档（v2.0.1）**：旧版代码与文档完整保留在 [`release/v2.0.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.0.1) 分支（国内百度网盘 `v2.0.1` 镜像 [`Aftertone_v2.0.1_macOS_arm64.dmg`](https://pan.baidu.com/s/1NVIFgWb8MEtR_9u-bNJi_Q) 提取码 `2u77`，Google Drive `v2.0.1` 镜像 [`Aftertone_v2.0.1_macOS_arm64.dmg`](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing)；`v2.1.0` 网盘镜像补传后将同步更新至此处）。
 
 1. 解压 zip 包或双击挂载 `.dmg` 镜像，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。
 2. 因个人免费开源作品未使用付费 Apple Developer 账号公证，首次双击若提示无法验证开发者或文件已损坏，请在终端执行一次以下命令解除隔离属性，随后直接双击即可进入游戏。
@@ -89,4 +90,4 @@ docs/                       玩家通关手册与实机展示图
 
 ## 许可协议与合规声明
 
-本仓库原创源码、配置、脚本与文档采用 Apache License 2.0 协议开源，完整条款见 [LICENSE](LICENSE)。概念封面图、预编译成品包内的 Unreal Engine 5.8 与 MetaHuman 运行时组件、Google Droid Sans Fallback（Apache-2.0）中文字体、本地 Qwen3-TTS（Apache-2.0）合成配音以及 AI 辅助生成的过场短片，详细授权边界与非商业试玩声明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+本仓库原创源码、配置、脚本与文档采用 Apache License 2.0 协议开源，完整条款见 [LICENSE](LICENSE)。概念封面图、预编译成品包内的 Unreal Engine 5.8 与 MetaHuman 运行时组件、Poly Haven（CC0 1.0）实拍 PBR 与 3D 模型、NASA Visible Earth（公有领域）地球纹理、Google Droid Sans Fallback（Apache-2.0）中文字体、本地 Qwen3-TTS（Apache-2.0）合成配音以及 AI 辅助生成的过场短片，详细授权边界与非商业试玩声明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。

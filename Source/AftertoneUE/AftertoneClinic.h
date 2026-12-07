@@ -329,4 +329,10 @@ private:
     EAftertoneInspectProp ActiveInspectProp = EAftertoneInspectProp::None;
     FRotator InspectTargetRot = FRotator::ZeroRotator;
     float ChartSheetLiftAlpha = 0.f;
+
+    // P0 Cinematic camera feel & photographic inspection depth-of-field state
+    float CurrentEyeHeight = 72.f;
+    float CameraBobPhase = 0.f;
+    float BreathPhase = 0.f;
+    float InspectDofAlpha = 0.f;
 };

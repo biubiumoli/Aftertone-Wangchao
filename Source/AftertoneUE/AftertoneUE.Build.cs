@@ -18,7 +18,8 @@ public class AftertoneUE : ModuleRules
             "MediaAssets",
             "MediaUtils",
             "Json",
-            "JsonUtilities"
+            "JsonUtilities",
+            "Niagara"
         });
     }
 }

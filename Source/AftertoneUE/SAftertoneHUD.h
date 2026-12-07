@@ -74,4 +74,10 @@ private:
     FString OpeningLine2;
     float OpeningTimer = 0.f;
     float PulsePhase = 0.f;
+
+    // P0 Smooth HUD panel reveal alphas (0..1)
+    float ConsoleFadeAlpha = 0.f;
+    float DialogueFadeAlpha = 0.f;
+    float InspectFadeAlpha = 0.f;
+    float JournalFadeAlpha = 0.f;
 };

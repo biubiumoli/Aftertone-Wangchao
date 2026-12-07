@@ -62,6 +62,14 @@
     {
       "Name": "ElectraPlayer",
       "Enabled": true
+    },
+    {
+      "Name": "Niagara",
+      "Enabled": true
+    },
+    {
+      "Name": "Fab",
+      "Enabled": true
     }
   ]
 }

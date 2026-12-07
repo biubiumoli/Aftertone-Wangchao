@@ -20,23 +20,27 @@
 
 Unreal® is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere.
 
-## 3. 内置中文字体（Apache License 2.0）
+## 3. 开源实拍 PBR 材质、3D 模型与卫星地球纹理（CC0 / 公有领域）
+
+自 `v2.1.0` 起，预编译成品包内包含的 2K 真实摄影扫描 PBR 贴图与高精度工业/生活 3D 模型（共 7 套 PBR 材质组、12 套 3D 模型）来自开源资产平台 **Poly Haven**，均采用 **CC0 1.0 Universal（公有领域奉献）** 许可协议；窗外三层 3D 轨道地球所使用的卫星地表、旋涡云层与高光掩码纹理来自 **NASA Visible Earth（Blue Marble: Next Generation）**，属于美国国家航空航天局（NASA）公有领域影像素材。上述二进制纹理与模型资产存放于 `.gitignore` 忽略目录，未提交至本源码仓库，可由 `Scripts/26_cc0_photoreal_overhaul.py` 自动化装配。
+
+## 4. 内置中文字体（Apache License 2.0）
 
 游戏成品包内嵌的中文字体文件 `AftertoneCJK.ttf` 来源为 Google 的 Droid Sans Fallback。
 
 - Copyright: Digitized data copyright Google Corporation © 2006
 - License: Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
 
-## 4. 配音与环境背景音乐（本地生成）
+## 5. 配音与环境背景音乐（本地生成）
 
 游戏内中文配音采用开源文本转语音模型 Qwen3-TTS（Alibaba Cloud Qwen Team，Apache License 2.0）在本机以纯文本描述音色（VoiceDesign）合成，未使用任何真实自然人声音克隆样本。游戏内 5 首自适应场景背景音乐（`bgm_*.wav`）与交互拟音（SFX）均由本仓库 `Scripts/` 目录内的 Python 音频合成脚本在本地程序化生成。
 
-## 5. 过场影像与概念封面（AI 辅助生成与非商业免费试玩声明）
+## 6. 过场影像与概念封面（AI 辅助生成与非商业免费试玩声明）
 
-预编译成品包内含的 8 条过场短片（`intro.mp4` 及 7 条归港结局影片）使用了 AI 视频生成工具（Google Flow / Veo）辅助制作并完成音画混音，未提交至本开源代码仓库。首页展示的概念宣传封面 `docs/screenshots/cover_key_art.jpg` 采用 AI 辅助绘制底图并结合本地排版制作，其余 `docs/screenshots/01_` 至 `05_` 均为 Unreal Engine 5.8 真实实机渲染截图。
+预编译成品包内含的 8 条过场短片（`intro.mp4` 及 7 条归港结局影片）使用了 AI 视频生成工具（Google Flow / Veo）辅助制作并完成音画混音，未提交至本开源代码仓库。首页展示的概念宣传封面 `docs/screenshots/cover_key_art.jpg` 采用 AI 辅助绘制底图并结合本地排版制作，其余 `docs/screenshots/01_` 至 `06_` 均为 Unreal Engine 5.8 真实实机渲染截图。
 
 上述 AI 辅助生成的过场短片与概念封面底图不适用 Apache-2.0 代码开源协议，仅用于本作免费非商业展示与试玩体验，禁止用于商业盈利、单独二次分发或剥离平台标识。
 
-## 6. 免责声明
+## 7. 免责声明
 
 本作（含源码与预编译试玩客户端）按“现状（AS IS）”免费提供，不附带任何明示或暗示的担保。故事、人物、机构名称与近地轨道站「望潮号」均为虚构创作，与现实中的任何个人、团体或航运实体无关。

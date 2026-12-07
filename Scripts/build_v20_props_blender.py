@@ -115,24 +115,136 @@ def build_red_valve_wheel():
 
 
 def build_steam_plume():
+    """Smooth multi-layered UV + VertexColor volumetric steam plume (2 nested open-ended
+    parabolic shells + 3 intersecting soft-edged billow ribbons) along +Y (length ~1.48 m).
+    Vertex Color R = smooth longitudinal & edge fade (0 at nozzle tip & far tip & ribbon edges);
+    Vertex Color G = 1.0 on shells (apply grazing Fresnel fade), 0.0 on ribbons (no Fresnel kill).
+    """
     clear_scene()
     m_steam = make_mat("V20_SteamGlow", (0.88, 0.94, 0.98, 1.0))
     objs = []
-    # Layered translucent billowing jet along +Y (length ~1.4m, widens gracefully)
-    specs = [
-        (0.0, 0.20, 0.0, 0.05, 0.14, 0.36),
-        (0.02, 0.52, 0.03, 0.11, 0.24, 0.42),
-        (-0.03, 0.88, 0.07, 0.18, 0.34, 0.48),
-        (0.02, 1.25, 0.12, 0.24, 0.42, 0.50),
-    ]
-    for idx, (x, y, z, r1, r2, h) in enumerate(specs):
-        bpy.ops.mesh.primitive_cone_add(vertices=18, radius1=r1, radius2=r2, depth=h, location=(x, y, z))
-        o = bpy.context.active_object
-        o.name = f"Plume_{idx}"
-        o.rotation_euler = (-math.pi / 2.0, 0.0, 0.0)
-        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
-        o.data.materials.append(m_steam)
-        objs.append(o)
+
+    def long_fade(v):
+        # Smooth ramp-in at nozzle (0..0.08), dense turbulent body, soft dissipation to 0 at far tip (1.0)
+        in_f = min(1.0, max(0.0, v / 0.08))
+        in_s = in_f * in_f * (3.0 - 2.0 * in_f)
+        out_s = pow(max(0.0, 1.0 - v), 1.35)
+        return in_s * out_s
+
+    def add_shell(name, length, r0, r1, rings, segs, u_off, rise_z, amp_gain):
+        bm = bmesh.new()
+        uv_layer = bm.loops.layers.uv.new("UVMap")
+        col_layer = bm.loops.layers.color.new("Col")
+
+        grid = []
+        for i in range(rings + 1):
+            v = i / float(rings)
+            y = 0.02 + v * length
+            rad = r0 + (r1 - r0) * pow(v, 0.82)
+            zc = rise_z * (v * v)
+            row = []
+            for j in range(segs + 1):
+                u = j / float(segs)
+                ang = u * 2.0 * math.pi
+                # Subtle organic cross-section undulation so it never reads as a geometric cylinder
+                wobble = 1.0 + 0.08 * math.sin(ang * 3.0 + v * 5.0)
+                x = math.cos(ang) * rad * wobble
+                z = zc + math.sin(ang) * rad * wobble
+                row.append(bm.verts.new((x, y, z)))
+            grid.append(row)
+
+        bm.verts.ensure_lookup_table()
+        for i in range(rings):
+            v0 = i / float(rings)
+            v1 = (i + 1) / float(rings)
+            f0 = long_fade(v0) * amp_gain
+            f1 = long_fade(v1) * amp_gain
+            for j in range(segs):
+                u0 = j / float(segs)
+                u1 = (j + 1) / float(segs)
+                try:
+                    face = bm.faces.new((grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]))
+                    face.smooth = True
+                    uvs = [(u0 * 2.0 + u_off, v0), (u1 * 2.0 + u_off, v0), (u1 * 2.0 + u_off, v1), (u0 * 2.0 + u_off, v1)]
+                    cols = [(f0, 1.0, 1.0, 1.0), (f0, 1.0, 1.0, 1.0), (f1, 1.0, 1.0, 1.0), (f1, 1.0, 1.0, 1.0)]
+                    for lp, uv_val, col_val in zip(face.loops, uvs, cols):
+                        lp[uv_layer].uv = uv_val
+                        lp[col_layer] = col_val
+                except ValueError:
+                    pass
+
+        mesh = bpy.data.meshes.new(name)
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new(name, mesh)
+        bpy.context.collection.objects.link(obj)
+        obj.data.materials.append(m_steam)
+        objs.append(obj)
+
+    def add_ribbon(name, length, w0, w1, angle_deg, rings, rise_z, u_off, amp_gain):
+        bm = bmesh.new()
+        uv_layer = bm.loops.layers.uv.new("UVMap")
+        col_layer = bm.loops.layers.color.new("Col")
+        ca = math.cos(math.radians(angle_deg))
+        sa = math.sin(math.radians(angle_deg))
+        across = 6  # smooth cross-width vertex color falloff (0 at edges, 1 at center)
+        grid = []
+        for i in range(rings + 1):
+            v = i / float(rings)
+            y = 0.02 + v * length
+            hw = 0.5 * (w0 + (w1 - w0) * pow(v, 0.85))
+            zc = rise_z * (v * v)
+            row = []
+            for j in range(across + 1):
+                s = j / float(across)
+                off = (s * 2.0 - 1.0) * hw
+                x = off * ca
+                z = zc + off * sa
+                row.append(bm.verts.new((x, y, z)))
+            grid.append(row)
+
+        bm.verts.ensure_lookup_table()
+        for i in range(rings):
+            v0 = i / float(rings)
+            v1 = (i + 1) / float(rings)
+            lf0 = long_fade(v0) * amp_gain
+            lf1 = long_fade(v1) * amp_gain
+            for j in range(across):
+                s0 = j / float(across)
+                s1 = (j + 1) / float(across)
+                ef0 = pow(max(0.0, math.sin(math.pi * s0)), 1.45)
+                ef1 = pow(max(0.0, math.sin(math.pi * s1)), 1.45)
+                try:
+                    face = bm.faces.new((grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]))
+                    face.smooth = True
+                    uvs = [(s0 + u_off, v0), (s1 + u_off, v0), (s1 + u_off, v1), (s0 + u_off, v1)]
+                    cols = [
+                        (lf0 * ef0, 0.0, 1.0, 1.0),
+                        (lf0 * ef1, 0.0, 1.0, 1.0),
+                        (lf1 * ef1, 0.0, 1.0, 1.0),
+                        (lf1 * ef0, 0.0, 1.0, 1.0),
+                    ]
+                    for lp, uv_val, col_val in zip(face.loops, uvs, cols):
+                        lp[uv_layer].uv = uv_val
+                        lp[col_layer] = col_val
+                except ValueError:
+                    pass
+
+        mesh = bpy.data.meshes.new(name)
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new(name, mesh)
+        bpy.context.collection.objects.link(obj)
+        obj.data.materials.append(m_steam)
+        objs.append(obj)
+
+    # Outer billowing volumetric shell + denser offset inner core + 3 soft cross-ribbons
+    add_shell("Plume_OuterShell", length=1.48, r0=0.045, r1=0.38, rings=18, segs=24, u_off=0.0, rise_z=0.11, amp_gain=0.88)
+    add_shell("Plume_InnerCore", length=1.18, r0=0.028, r1=0.20, rings=14, segs=18, u_off=0.47, rise_z=0.07, amp_gain=1.00)
+    add_ribbon("Plume_Ribbon_0", length=1.45, w0=0.09, w1=0.68, angle_deg=0.0, rings=16, rise_z=0.10, u_off=0.15, amp_gain=0.82)
+    add_ribbon("Plume_Ribbon_60", length=1.42, w0=0.09, w1=0.66, angle_deg=60.0, rings=16, rise_z=0.10, u_off=0.48, amp_gain=0.82)
+    add_ribbon("Plume_Ribbon_120", length=1.42, w0=0.09, w1=0.66, angle_deg=120.0, rings=16, rise_z=0.10, u_off=0.79, amp_gain=0.82)
+
     export_objs(objs, OUT / "SM_V20_SteamPlume.fbx")
 
 
@@ -229,18 +341,45 @@ def build_low_pedestal_console():
 
 
 def build_plaque_board():
-    """120 x 70 cm wall-mounted brushed steel reference plaque with clean 0..1 planar UVs on front face (-Y)."""
+    """120 x 70 cm heavy industrial bolted recessed steel wall plaque with clean 0..1 planar UVs on front face (-Y).
+    Features a thick protruding outer bezel (casts real contact shadows onto the recessed enamel plate!),
+    8 protruding 3D hex corner/edge bolts + steel mounting brackets so it looks physically bolted into the bulkhead.
+    """
     clear_scene()
     m_frame = make_mat("V20_PlaqueFrame", (0.18, 0.22, 0.25, 1.0))
     m_face = make_mat("V20_PlaqueFace", (0.85, 0.85, 0.85, 1.0))
     objs = []
-    add_box("Frame", 0.0, 0.02, 0.0, 1.26, 0.04, 0.74, m_frame, objs)
 
-    # Custom UV-mapped quad facing -Y (so X goes right->left or left->right cleanly)
+    w, h = 0.60, 0.345
+    bw = 0.042  # outer bezel lip width
+    # Solid steel backing plate
+    add_box("BackPlate", 0.0, 0.022, 0.0, (w + bw) * 2.0, 0.036, (h + bw) * 2.0, m_frame, objs)
+    # 4 heavy protruding outer bezel rails (step forward to Y = -0.028 so overhead lights cast real shadow onto plate!)
+    add_box("BezelTop", 0.0, -0.008, h + bw * 0.5, (w + bw) * 2.0 + 0.01, 0.044, bw + 0.012, m_frame, objs)
+    add_box("BezelBot", 0.0, -0.008, -(h + bw * 0.5), (w + bw) * 2.0 + 0.01, 0.044, bw + 0.012, m_frame, objs)
+    add_box("BezelL", -(w + bw * 0.5), -0.008, 0.0, bw + 0.012, 0.044, h * 2.0 + 0.01, m_frame, objs)
+    add_box("BezelR", (w + bw * 0.5), -0.008, 0.0, bw + 0.012, 0.044, h * 2.0 + 0.01, m_frame, objs)
+
+    # Heavy corner reinforcement gussets + 8 protruding 3D hex mounting bolts
+    bolt_xy = [
+        (-w - 0.020, h + 0.020), (w + 0.020, h + 0.020),
+        (-w - 0.020, -h - 0.020), (w + 0.020, -h - 0.020),
+        (0.0, h + 0.022), (0.0, -h - 0.022),
+        (-w - 0.022, 0.0), (w + 0.022, 0.0),
+    ]
+    for bi, (bx, bz) in enumerate(bolt_xy):
+        add_cyl(f"BoltWasher_{bi}", bx, -0.031, bz, 0.018, 0.006, m_frame, objs, axis="Y", segs=12)
+        add_cyl(f"BoltHead_{bi}", bx, -0.038, bz, 0.012, 0.014, m_frame, objs, axis="Y", segs=6)
+
+    # Top & bottom steel mounting brackets visually anchoring the frame to the bulkhead
+    for sx in (-0.42, 0.42):
+        add_box(f"CleatTop_{sx}", sx, 0.015, h + bw + 0.024, 0.075, 0.028, 0.055, m_frame, objs)
+        add_box(f"CleatBot_{sx}", sx, 0.015, -(h + bw + 0.024), 0.075, 0.028, 0.055, m_frame, objs)
+
+    # Custom UV-mapped recessed enamel quad facing -Y (sits inside the bezel at Y = -0.004!)
     mesh = bpy.data.meshes.new("PlaqueQuad")
     bm = bmesh.new()
     uv_layer = bm.loops.layers.uv.new("UVMap")
-    w, h = 0.60, 0.345
     v0 = bm.verts.new((-w, -0.004, -h))
     v1 = bm.verts.new((w, -0.004, -h))
     v2 = bm.verts.new((w, -0.004, h))

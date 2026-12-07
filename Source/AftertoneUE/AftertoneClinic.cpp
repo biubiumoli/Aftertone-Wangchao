@@ -30,6 +30,7 @@
 #include "MediaSoundComponent.h"
 #include "MediaTexture.h"
 #include "Misc/Paths.h"
+#include "NiagaraComponent.h"
 #include "Sound/AmbientSound.h"
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
@@ -984,6 +985,7 @@ void AAftertoneClinicCharacter::HandleVentTeleport(bool bEnteringVent)
         }
         if (Eyes)
         {
+            CurrentEyeHeight = 32.f;
             Eyes->SetRelativeLocation(FVector(0.f, 0.f, 32.f));
         }
         SetActorLocation(FVector(-455.f, 0.f, 438.f), false, nullptr, ETeleportType::TeleportPhysics);
@@ -1000,6 +1002,7 @@ void AAftertoneClinicCharacter::HandleVentTeleport(bool bEnteringVent)
         }
         if (Eyes)
         {
+            CurrentEyeHeight = 72.f;
             Eyes->SetRelativeLocation(FVector(0.f, 0.f, 72.f));
         }
         SetActorLocation(FVector(-20.f, -45.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
@@ -1627,6 +1630,7 @@ void AAftertoneClinicCharacter::HandleQuickLoad()
         }
         if (Eyes)
         {
+            CurrentEyeHeight = 72.f;
             Eyes->SetRelativeLocation(FVector(0.f, 0.f, 72.f));
         }
 
@@ -1910,18 +1914,27 @@ void AAftertoneClinicCharacter::UpdateV20WorldEffects(float DeltaSeconds)
         }
     }
 
-    // 2. Toggle & pulse high-pressure steam plumes & crimson alert lights on faulty valves 0 (NW) & 2 (SE)!
+    // 2. Toggle & pulse high-pressure steam plumes (Niagara VFX preferred, legacy mesh fallback) & crimson alert lights on faulty valves 0 (NW) & 2 (SE)!
     static const int32 LeakValveIdx[2] = { 0, 2 };
     for (int32 k = 0; k < 2; ++k)
     {
         const bool bLeaking = !Story->IsPumpValveFixed(LeakValveIdx[k]);
         if (SteamValveActors[k].IsValid())
         {
-            SteamValveActors[k]->SetActorHiddenInGame(!bLeaking);
-            if (bLeaking)
+            if (UNiagaraComponent* NC = SteamValveActors[k]->FindComponentByClass<UNiagaraComponent>())
             {
-                const float Billow = 1.0f + 0.14f * FMath::Sin(T * 11.5f + k * 1.9f);
-                SteamValveActors[k]->SetActorScale3D(FVector(Billow, 1.15f * Billow, Billow));
+                SteamValveActors[k]->SetActorHiddenInGame(false);
+                if (bLeaking && !NC->IsActive()) NC->Activate(true);
+                else if (!bLeaking && NC->IsActive()) NC->Deactivate();
+            }
+            else
+            {
+                SteamValveActors[k]->SetActorHiddenInGame(!bLeaking);
+                if (bLeaking)
+                {
+                    const float Billow = 1.0f + 0.14f * FMath::Sin(T * 11.5f + k * 1.9f);
+                    SteamValveActors[k]->SetActorScale3D(FVector(Billow, 1.15f * Billow, Billow));
+                }
             }
         }
         if (ValveAlertLights[k].IsValid())
@@ -1931,19 +1944,28 @@ void AAftertoneClinicCharacter::UpdateV20WorldEffects(float DeltaSeconds)
         }
     }
 
-    // 3. Animate periodic 4.0s Steam Jet Hazards & flickering crimson lights inside 3D Upper Maintenance Vent Tunnel!
+    // 3. Animate periodic 4.0s Steam Jet Hazards (Niagara VFX preferred) & flickering crimson lights inside 3D Upper Maintenance Vent Tunnel!
     for (int32 j = 0; j < 2; ++j)
     {
         if (VentJetActors[j].IsValid())
         {
             const float Phase = FMath::Fmod(T + j * 2.0f, 4.0f);
             const bool bJetOn = (Phase >= 2.15f);
-            VentJetActors[j]->SetActorHiddenInGame(!bJetOn);
-            if (bJetOn)
+            if (UNiagaraComponent* NC = VentJetActors[j]->FindComponentByClass<UNiagaraComponent>())
             {
-                const float Ramp = FMath::Clamp((Phase - 2.15f) / 0.25f, 0.2f, 1.0f);
-                const float Billow = 1.0f + 0.12f * FMath::Sin(T * 15.f + j);
-                VentJetActors[j]->SetActorScale3D(FVector(0.85f * Ramp * Billow, 1.12f * Ramp, 0.85f * Ramp * Billow));
+                VentJetActors[j]->SetActorHiddenInGame(false);
+                if (bJetOn && !NC->IsActive()) NC->Activate(true);
+                else if (!bJetOn && NC->IsActive()) NC->Deactivate();
+            }
+            else
+            {
+                VentJetActors[j]->SetActorHiddenInGame(!bJetOn);
+                if (bJetOn)
+                {
+                    const float Ramp = FMath::Clamp((Phase - 2.15f) / 0.25f, 0.2f, 1.0f);
+                    const float Billow = 1.0f + 0.12f * FMath::Sin(T * 15.f + j);
+                    VentJetActors[j]->SetActorScale3D(FVector(0.85f * Ramp * Billow, 1.12f * Ramp, 0.85f * Ramp * Billow));
+                }
             }
         }
     }
@@ -2536,8 +2558,48 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
         }
     }
 
-    const float TargetFov = IsInspectingProp() ? 52.f : (bZoomInspect ? 31.f : 67.f);
-    Eyes->SetFieldOfView(FMath::FInterpTo(Eyes->FieldOfView, TargetFov, DeltaSeconds, 9.f));
+    // P0 Organic first-person camera feel: smooth crouch eye height, subtle breathing & footstep headbob,
+    // gentle console lean-in FOV, and photographic shallow-DOF bokeh during 3D prop inspection!
+    const bool bInVent = (Story && Story->IsInsideVentTunnel());
+    const float TargetBaseEyeZ = bInVent ? 32.f : (bIsCrouched ? 46.f : 72.f);
+    CurrentEyeHeight = FMath::FInterpTo(CurrentEyeHeight, TargetBaseEyeZ, DeltaSeconds, 9.5f);
+
+    const bool bConsoleOpen = Story && Story->IsAnyConsoleOpen();
+    const bool bWindowConsole = Story && (Story->IsOrbitDockOpen() || Story->IsMorseLampOpen());
+    const bool bFreeWalk = !IsSystemOverlayActive() && !IsInspectingProp() && !bJournalOpen
+        && !bConsoleOpen && !(Story && (Story->IsEndingActive() || Story->IsWalkthroughActive() || Story->HasActiveDialogue()));
+
+    BreathPhase += DeltaSeconds;
+    const float Speed2D = GetVelocity().Size2D();
+    if (bFreeWalk && Speed2D > 10.f)
+    {
+        CameraBobPhase += DeltaSeconds * FMath::Clamp(Speed2D / 24.f, 4.2f, 8.2f);
+    }
+    const float WalkBlend = bFreeWalk ? FMath::Clamp(Speed2D / 145.f, 0.f, 1.f) : 0.f;
+    const float BreathZ = bFreeWalk ? (0.30f * FMath::Sin(BreathPhase * 1.65f)) : 0.f;
+    const float BobZ = WalkBlend * 1.35f * FMath::Sin(CameraBobPhase * 2.0f);
+    const float BobY = WalkBlend * 0.60f * FMath::Cos(CameraBobPhase);
+    if (Eyes)
+    {
+        Eyes->SetRelativeLocation(FVector(0.f, BobY, CurrentEyeHeight + BreathZ + BobZ));
+
+        const float TargetFov = IsInspectingProp() ? 50.f
+            : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 61.f : 67.f));
+        Eyes->SetFieldOfView(FMath::FInterpTo(Eyes->FieldOfView, TargetFov, DeltaSeconds, 8.5f));
+
+        const float TargetDof = IsInspectingProp() ? 1.0f : 0.0f;
+        InspectDofAlpha = FMath::FInterpTo(InspectDofAlpha, TargetDof, DeltaSeconds, 8.0f);
+        Eyes->PostProcessBlendWeight = InspectDofAlpha;
+        const float PropFocusCm = InspectPivot ? FMath::Max(16.f, InspectPivot->GetRelativeLocation().X) : 32.f;
+        Eyes->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
+        Eyes->PostProcessSettings.DepthOfFieldFocalDistance = PropFocusCm;
+        Eyes->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
+        Eyes->PostProcessSettings.DepthOfFieldFstop = FMath::Lerp(16.f, 3.2f, InspectDofAlpha);
+        Eyes->PostProcessSettings.bOverride_DepthOfFieldSensorWidth = true;
+        Eyes->PostProcessSettings.DepthOfFieldSensorWidth = 36.f;
+        Eyes->PostProcessSettings.bOverride_VignetteIntensity = true;
+        Eyes->PostProcessSettings.VignetteIntensity = FMath::Lerp(0.30f, 0.50f, InspectDofAlpha);
+    }
 
     if (bIsClinicLevel && bWakeTriggered && ActiveCenYaoPlayer)
     {
