@@ -2,6 +2,7 @@
 #include "AftertoneInteractable.h"
 #include "AftertoneStorySubsystem.h"
 #include "SAftertoneHUD.h"
+#include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -10,12 +11,15 @@
 #include "Components/PointLightComponent.h"
 #include "Components/RectLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/PointLight.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "UnrealClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameUserSettings.h"
@@ -30,10 +34,13 @@
 #include "MediaPlayer.h"
 #include "MediaSoundComponent.h"
 #include "MediaTexture.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "NiagaraComponent.h"
 #include "Sound/AmbientSound.h"
 #include "Sound/SoundBase.h"
+#include "Sound/SoundWave.h"
 #include "TimerManager.h"
 #include "Widgets/SViewport.h"
 #include "Widgets/SWeakWidget.h"
@@ -54,9 +61,88 @@ AAftertoneClinicCharacter::AAftertoneClinicCharacter()
     Eyes = CreateDefaultSubobject<UCameraComponent>(TEXT("PlayerEyes"));
     Eyes->SetupAttachment(GetCapsuleComponent());
     Eyes->SetRelativeLocation(FVector(0.f, 0.f, 72.f));
-    Eyes->bUsePawnControlRotation = true;
+    Eyes->bUsePawnControlRotation = false;
     Eyes->SetFieldOfView(67.f);
+    // UE 5.8 Native First-Person Rendering: 58-deg portrait viewmodel lens (zero 67-deg wide-angle hand distortion!)
+    // + 0.42 depth-range scale (keeps true 1.0x world-scale arms 100% inside 27cm capsule with zero wall clipping!).
+    Eyes->bEnableFirstPersonFieldOfView = true;
+    Eyes->FirstPersonFieldOfView = 58.0f;
+    Eyes->bEnableFirstPersonScale = true;
+    Eyes->FirstPersonScale = 0.42f;
     bUseControllerRotationYaw = true;
+
+    // v2.3.0 Native UE 5.8 First-Person Bare MetaHuman Hands (with live ABP_Body_PostProcess RBF deformer),
+    // Tailored Woven Work-Jacket Sleeves (LeaderPose sync) & Tactical Worklight
+    FPArmsRoot = CreateDefaultSubobject<USceneComponent>(TEXT("FPArmsRoot"));
+    FPArmsRoot->SetupAttachment(Eyes);
+    FPArmsRoot->SetRelativeLocation(FVector::ZeroVector);
+
+    FPArmsHands = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FPArmsHands"));
+    FPArmsHands->SetupAttachment(FPArmsRoot);
+    FPArmsHands->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    FPArmsHands->SetCastShadow(false);
+    FPArmsHands->bAffectDistanceFieldLighting = false;
+    FPArmsHands->bAffectDynamicIndirectLighting = false;
+    FPArmsHands->LightingChannels.bChannel0 = true;
+    FPArmsHands->LightingChannels.bChannel1 = true;
+    FPArmsHands->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+    FPArmsHands->SetOnlyOwnerSee(true);
+    FPArmsHands->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    FPArmsHands->bReceivesDecals = false;
+
+    FPArmsSleeves = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FPArmsSleeves"));
+    FPArmsSleeves->SetupAttachment(FPArmsHands);
+    FPArmsSleeves->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    FPArmsSleeves->SetCastShadow(false);
+    FPArmsSleeves->bAffectDistanceFieldLighting = false;
+    FPArmsSleeves->bAffectDynamicIndirectLighting = false;
+    FPArmsSleeves->LightingChannels.bChannel0 = true;
+    FPArmsSleeves->LightingChannels.bChannel1 = true;
+    FPArmsSleeves->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+    FPArmsSleeves->SetOnlyOwnerSee(true);
+    FPArmsSleeves->bReceivesDecals = false;
+
+    FPFlashlightMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("FPFlashlightMesh"));
+    FPFlashlightMesh->SetupAttachment(FPArmsHands);
+    FPFlashlightMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    FPFlashlightMesh->SetCastShadow(false);
+    FPFlashlightMesh->bAffectDistanceFieldLighting = false;
+    FPFlashlightMesh->bAffectDynamicIndirectLighting = false;
+    FPFlashlightMesh->LightingChannels.bChannel0 = true;
+    FPFlashlightMesh->LightingChannels.bChannel1 = true;
+    FPFlashlightMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+    FPFlashlightMesh->SetOnlyOwnerSee(true);
+    FPFlashlightMesh->SetVisibility(false);
+    FPFlashlightMesh->bReceivesDecals = false;
+
+    // Channel-1-only gentle non-inverse-square softbox fill at true 1.0x scale: eliminates dark-Archive Lumen speckle
+    // while preserving natural room-driven shading with ZERO highlight blowout in bright cabins!
+    FPRimFillLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("FPRimFillLight"));
+    FPRimFillLight->SetupAttachment(Eyes);
+    FPRimFillLight->SetRelativeLocation(FVector(34.f, 4.f, 26.f));
+    FPRimFillLight->SetLightColor(FLinearColor(1.0f, 0.95f, 0.90f));
+    FPRimFillLight->bUseInverseSquaredFalloff = false;
+    FPRimFillLight->LightFalloffExponent = 1.0f;
+    FPRimFillLight->SetIntensityUnits(ELightUnits::Unitless);
+    FPRimFillLight->SetIntensity(0.07f);
+    FPRimFillLight->SetSourceRadius(45.f);
+    FPRimFillLight->SetAttenuationRadius(150.f);
+    FPRimFillLight->SetCastShadows(false);
+    FPRimFillLight->LightingChannels.bChannel0 = false;
+    FPRimFillLight->LightingChannels.bChannel1 = true;
+
+    TacticalFlashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("TacticalFlashlight"));
+    TacticalFlashlight->SetupAttachment(Eyes);
+    TacticalFlashlight->SetRelativeLocation(FVector(16.f, -8.5f, -5.0f));
+    TacticalFlashlight->SetLightColor(FLinearColor(1.0f, 0.94f, 0.84f));
+    TacticalFlashlight->SetIntensityUnits(ELightUnits::Lumens);
+    TacticalFlashlight->SetIntensity(0.f);
+    TacticalFlashlight->SetInnerConeAngle(13.5f);
+    TacticalFlashlight->SetOuterConeAngle(31.5f);
+    TacticalFlashlight->SetAttenuationRadius(1650.f);
+    TacticalFlashlight->SetVolumetricScatteringIntensity(1.65f);
+    TacticalFlashlight->SetCastShadows(true);
+    TacticalFlashlight->ContactShadowLength = 0.06f;
 
     InspectPivot = CreateDefaultSubobject<USceneComponent>(TEXT("InspectPivot"));
     InspectPivot->SetupAttachment(Eyes);
@@ -192,6 +278,7 @@ void AAftertoneClinicCharacter::BeginPlay()
 
     // Locate ambient vent, hovering Chao Xun freighter, M3 signal lights, M3 living cast, and V2.0 props
     M3CastActors.Empty();
+    M3CastBaseYaw.Empty();
     M3MorphMeshes.Empty();
     PumpValveActors.SetNum(4);
     PumpValveSpinRemaining.Init(0.f, 4);
@@ -290,6 +377,7 @@ void AAftertoneClinicCharacter::BeginPlay()
             if (Tag.ToString().StartsWith(TEXT("Cast_")))
             {
                 M3CastActors.Add(Tag, A);
+                M3CastBaseYaw.Add(Tag, A->GetActorRotation().Yaw);
                 if (USkeletalMeshComponent* Sk = A->FindComponentByClass<USkeletalMeshComponent>())
                 {
                     M3MorphMeshes.Add(Sk);
@@ -539,6 +627,109 @@ void AAftertoneClinicCharacter::BeginPlay()
     }
 
     RefreshAllInteractables(false);
+    InitFirstPersonRig();
+    if (VoiceAudio)
+    {
+        VoiceAudio->OnAudioSingleEnvelopeValue.AddDynamic(this, &AAftertoneClinicCharacter::HandleVoiceEnvelope);
+    }
+
+    // Check optional CLI preview capture mode (inactive during normal play)
+    FString PreviewMode;
+    if (FParse::Value(FCommandLine::Get(), TEXT("V23Preview="), PreviewMode))
+    {
+        bV23PreviewMode = true;
+        bTitleScreenActive = false;
+        FParse::Value(FCommandLine::Get(), TEXT("V23Shot="), V23PreviewShotPath);
+        if (Story)
+        {
+            Story->MarkTitleScreenDismissed();
+            Story->MarkOpeningPlayed();
+            if (bIsMedicalLowerLevel)
+            {
+                Story->SetFlag(TEXT("rescuedLiang"));
+                Story->SetFlag(TEXT("resonance"));
+                Story->SetFlag(TEXT("nursery"));
+                RefreshM3CastVisibility();
+            }
+            if (PreviewMode.Contains(TEXT("rec")))
+            {
+                Story->SetRecLampOn(true);
+            }
+        }
+        // Position camera deterministically for each v2.3 live Metal GPU preview angle (mouse drift locked!)
+        if (PreviewMode.Contains(TEXT("dock")))
+        {
+            SetActorLocation(FVector(-660.f, 40.f, 92.f));
+            V23PreviewRot = FRotator(-6.f, -38.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("pumps")))
+        {
+            SetActorLocation(FVector(-660.f, -15.f, 92.f));
+            V23PreviewRot = FRotator(-5.f, 42.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("archive")))
+        {
+            SetActorLocation(FVector(290.f, 85.f, 92.f));
+            V23PreviewRot = FRotator(-7.f, -90.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("nursery")))
+        {
+            SetActorLocation(FVector(430.f, -35.f, 92.f));
+            V23PreviewRot = FRotator(-2.f, 114.f, 0.f);
+            ActiveHeroSpeakerTag = TEXT("Cast_LiangQiu_Garden");
+            HeroSpeechTimer = 10.f;
+            CurrentVoiceEnvelope = 0.25f;
+        }
+        if (AController* Ctrl = GetController()) Ctrl->SetControlRotation(V23PreviewRot);
+        if (PreviewMode.Contains(TEXT("flash")))
+        {
+            bFlashlightOn = true;
+            if (TacticalFlashlight) TacticalFlashlight->SetIntensity(4200.f);
+            if (FPFlashlightMesh) FPFlashlightMesh->SetVisibility(true);
+            if (FPArmsHands && FPAnimFlashlight)
+            {
+                FPArmsHands->PlayAnimation(FPAnimFlashlight, true);
+                CurrentPlayingFPAnim = TEXT("flashlight");
+            }
+            RefreshFPDeviceMaterials();
+        }
+        else if (PreviewMode.Contains(TEXT("press")))
+        {
+            PlayFPAction(TEXT("press"), 10.f);
+            if (FPArmsHands && FPAnimInteractPress)
+            {
+                FPArmsHands->PlayAnimation(FPAnimInteractPress, false);
+                FPArmsHands->SetPosition(0.36f, false);
+                FPArmsHands->SetPlayRate(0.f);
+            }
+        }
+        else if (PreviewMode.Contains(TEXT("valve")))
+        {
+            PlayFPAction(TEXT("valve"), 10.f);
+            if (FPArmsHands && FPAnimValveTurn)
+            {
+                FPArmsHands->PlayAnimation(FPAnimValveTurn, false);
+                FPArmsHands->SetPosition(0.65f, false);
+                FPArmsHands->SetPlayRate(0.f);
+            }
+        }
+    }
+    else if (Story && Story->HasDismissedTitleScreen() && !Story->IsWalkthroughActive() && !bTitleScreenActive)
+    {
+        // Smooth physical airlock arrival reveal when transitioning from another station module
+        bAirlockTransitionIn = true;
+        AirlockFadeAlpha = 1.0f;
+        AirlockStatusText = FString::Printf(TEXT("舱压平衡完成 · 抵达 %s"), *Story->GetCurrentRoomDisplayName());
+        PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_airlock_open"), 0.72f);
+        AddCameraShake(0.20f);
+    }
+
+    if (Eyes)
+    {
+        Eyes->SetWorldRotation(GetControlRotation());
+        FlashlightLagRot = GetControlRotation();
+    }
+
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
     UpdateCursorMode();
     if (IConsoleVariable* MacMouseCVar = IConsoleManager::Get().FindConsoleVariable(TEXT("Slate.MacUseNewMouseControllerMovement")))
@@ -819,6 +1010,7 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
 
     Input->BindKey(EKeys::Q, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleEarpiece);
     Input->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleEarpiece);
+    Input->BindKey(EKeys::F, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleFlashlight);
     Input->BindKey(EKeys::R, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleRecLamp);
     Input->BindKey(EKeys::G, IE_Pressed, this, &AAftertoneClinicCharacter::HandleTogglePassInspect);
     Input->BindKey(EKeys::Tab, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleJournal);
@@ -845,17 +1037,19 @@ void AAftertoneClinicCharacter::Forward(float Value)
 
 void AAftertoneClinicCharacter::Strafe(float Value)
 {
+    StrafeInputAxis = 0.f;
     if (Story && Story->IsWalkthroughActive()) return;
     const bool bModal = IsSystemOverlayActive() || IsInspectingProp() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()));
     if (!bModal && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
     {
+        StrafeInputAxis = FMath::Clamp(Value, -1.f, 1.f);
         AddMovementInput(GetActorRightVector(), Value);
     }
 }
 
 void AAftertoneClinicCharacter::TurnInput(float Value)
 {
-    if (Story && Story->IsWalkthroughActive()) return;
+    if (bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
     if (IsSystemOverlayActive()) return;
     if (IsInspectingProp())
     {
@@ -866,12 +1060,13 @@ void AAftertoneClinicCharacter::TurnInput(float Value)
     if (!bModal)
     {
         AddControllerYawInput(Value);
+        FPSwayOffset.X = FMath::Clamp(FPSwayOffset.X - Value * 0.55f, -3.2f, 3.2f);
     }
 }
 
 void AAftertoneClinicCharacter::LookInput(float Value)
 {
-    if (Story && Story->IsWalkthroughActive()) return;
+    if (bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
     if (IsSystemOverlayActive()) return;
     if (IsInspectingProp())
     {
@@ -882,6 +1077,7 @@ void AAftertoneClinicCharacter::LookInput(float Value)
     if (!bModal)
     {
         AddControllerPitchInput(Value);
+        FPSwayOffset.Y = FMath::Clamp(FPSwayOffset.Y + Value * 0.45f, -2.4f, 2.4f);
     }
 }
 
@@ -913,6 +1109,12 @@ void AAftertoneClinicCharacter::HandlePrimaryInteract()
     if (FocusedActor.IsValid())
     {
         const FName Id = FocusedActor->InteractId;
+        const bool bIsValve = Id.ToString().StartsWith(TEXT("valve_"));
+        if (!bIsValve)
+        {
+            PlayFPAction(TEXT("press"), 0.78f);
+            PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_hand_rustle"), 0.40f);
+        }
         if (Id == TEXT("cen"))
         {
             if (!bWakeTriggered) StartCenYaoAwakening();
@@ -1031,6 +1233,26 @@ void AAftertoneClinicCharacter::PlayCenYaoVoiceAndLipSync(const FString& VoiceAs
 
     if (USoundBase* Voice = LoadObject<USoundBase>(nullptr, *VoiceAssetPath))
     {
+        if (bIsMedicalLowerLevel)
+        {
+            const FString Lower = VoiceAssetPath.ToLower();
+            if (Lower.Contains(TEXT("liang")))
+            {
+                const bool bInGarden = Story && Story->HasFlag(TEXT("resonance"));
+                ActiveHeroSpeakerTag = bInGarden ? TEXT("Cast_LiangQiu_Garden") : TEXT("Cast_LiangQiu_Pumps");
+                HeroSpeechTimer = FMath::Max(Voice->GetDuration(), 3.5f);
+            }
+            else if (Lower.Contains(TEXT("xiaosui")) || Lower.Contains(TEXT("kid")))
+            {
+                ActiveHeroSpeakerTag = TEXT("Cast_XiaoSui_Garden");
+                HeroSpeechTimer = FMath::Max(Voice->GetDuration(), 3.5f);
+            }
+            else
+            {
+                ActiveHeroSpeakerTag = NAME_None;
+                HeroSpeechTimer = 0.f;
+            }
+        }
         if (VoiceAudio)
         {
             if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
@@ -1056,6 +1278,9 @@ void AAftertoneClinicCharacter::HandleValveTurned(int32 ValveIdx)
     {
         PumpValveSpinRemaining[ValveIdx] += 360.f;
     }
+    PlayFPAction(TEXT("valve"), 1.18f);
+    PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_hand_rustle"), 0.55f);
+    AddCameraShake(0.24f);
 }
 
 void AAftertoneClinicCharacter::HandleVentTeleport(bool bEnteringVent)
@@ -1105,7 +1330,27 @@ void AAftertoneClinicCharacter::OnRequestTravel(FName TargetMapName)
 {
     if (VoiceAudio && VoiceAudio->IsPlaying()) VoiceAudio->Stop();
     if (EndingMediaPlayer) EndingMediaPlayer->Close();
-    UGameplayStatics::OpenLevel(this, TargetMapName);
+
+    // CLI walkthrough remains instant; interactive play uses physical airlock seal & pressure-equalization sequence!
+    if ((Story && Story->IsWalkthroughActive()) || bV23PreviewMode)
+    {
+        UGameplayStatics::OpenLevel(this, TargetMapName);
+        return;
+    }
+    if (bAirlockTransitionOut) return;
+
+    bAirlockTransitionOut = true;
+    bAirlockTransitionIn = false;
+    PendingTravelMap = TargetMapName;
+
+    const FString M = TargetMapName.ToString();
+    if (M.Contains(TEXT("Clinic"))) AirlockStatusText = TEXT("正在泄压闭锁气闸 · 前往 低温诊疗室");
+    else if (M.Contains(TEXT("Medical"))) AirlockStatusText = TEXT("正在泄压闭锁气闸 · 前往 下层医疗区与潮汐泵房");
+    else if (M.Contains(TEXT("Relay"))) AirlockStatusText = TEXT("正在泄压闭锁气闸 · 前往 上层中继区与货运升降井");
+    else AirlockStatusText = TEXT("正在泄压闭锁气闸 · 返回 望潮号公共通道");
+
+    PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_airlock_seal"), 0.85f);
+    AddCameraShake(0.36f);
 }
 
 void AAftertoneClinicCharacter::OnPlayCadence(const FString& CadenceCode)
@@ -1243,7 +1488,26 @@ void AAftertoneClinicCharacter::HandleToggleEarpiece()
     {
         Story->ToggleEarpieceMode();
         PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_earpiece_mode"), 0.72f);
+        PlayFPAction(TEXT("earpiece"), 0.76f);
+        PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_hand_rustle"), 0.42f);
+        RefreshFPDeviceMaterials();
     }
+}
+
+void AAftertoneClinicCharacter::HandleToggleFlashlight()
+{
+    if (IsSystemOverlayActive() || bJournalOpen || IsInspectingProp()
+        || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive())))
+    {
+        return;
+    }
+    bFlashlightOn = !bFlashlightOn;
+    PlayOneShotSfx(bFlashlightOn ? TEXT("/Game/V23/Audio/sfx_flashlight_on") : TEXT("/Game/V23/Audio/sfx_flashlight_off"), 0.75f);
+    if (FPFlashlightMesh)
+    {
+        FPFlashlightMesh->SetVisibility(bFlashlightOn);
+    }
+    RefreshFPDeviceMaterials();
 }
 
 void AAftertoneClinicCharacter::HandleToggleRecLamp()
@@ -2113,6 +2377,14 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
     {
         HeroSpeechTimer = FMath::Max(0.f, HeroSpeechTimer - DeltaSeconds);
     }
+    const bool bVoiceActive = (VoiceAudio && VoiceAudio->IsPlaying());
+    if (!bVoiceActive)
+    {
+        CurrentVoiceEnvelope = 0.f;
+    }
+    SmoothedVoiceEnvelope = FMath::FInterpTo(SmoothedVoiceEnvelope, CurrentVoiceEnvelope, DeltaSeconds, 18.f);
+
+    const FVector PlayerEyePos = Eyes ? Eyes->GetComponentLocation() : (GetActorLocation() + FVector(0.f, 0.f, 72.f));
 
     int32 Idx = 0;
     for (const TPair<FName, TWeakObjectPtr<AActor>>& Pair : M3CastActors)
@@ -2120,6 +2392,43 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
         ++Idx;
         AActor* A = Pair.Value.Get();
         if (!A || A->IsHidden()) continue;
+
+        const bool bIsXiaoSui = Pair.Key.ToString().Contains(TEXT("XiaoSui"));
+        const bool bIsLiang = Pair.Key.ToString().Contains(TEXT("LiangQiu"));
+        const bool bIsPodCast = Pair.Key.ToString().Contains(TEXT("Pod"));
+
+        // 1. Living procedural stance look-at toward player when nearby (< 460 cm), clamped gently around base yaw!
+        float ResidualYawDeg = 0.f;
+        float ResidualPitchDeg = 0.f;
+        if (!bIsPodCast)
+        {
+            const float* BaseYawPtr = M3CastBaseYaw.Find(Pair.Key);
+            const float BaseYaw = BaseYawPtr ? *BaseYawPtr : A->GetActorRotation().Yaw;
+            const FVector CharHeadPos = A->GetActorLocation() + FVector(0.f, 0.f, bIsLiang ? 152.f : 112.f);
+            const FVector ToPlayer = PlayerEyePos - CharHeadPos;
+            const float Dist2D = ToPlayer.Size2D();
+            float TargetYaw = BaseYaw;
+            if (Dist2D > 40.f && Dist2D < 460.f)
+            {
+                const float LookYaw = ToPlayer.Rotation().Yaw;
+                // MetaHuman actors face +Y (actor Yaw + 90 deg), whereas Kid skeletal meshes also orient facing +Y!
+                const float FacingOffset = 90.f;
+                const float DesiredActorYaw = LookYaw - FacingOffset;
+                const float DeltaFromBase = FMath::FindDeltaAngleDegrees(BaseYaw, DesiredActorYaw);
+                const float MaxBodyTurn = bIsLiang ? 28.f : 22.f;
+                if (FMath::Abs(DeltaFromBase) < 95.f)
+                {
+                    const float ClampedTurn = FMath::Clamp(DeltaFromBase, -MaxBodyTurn, MaxBodyTurn);
+                    TargetYaw = BaseYaw + ClampedTurn;
+                    ResidualYawDeg = FMath::Clamp(DeltaFromBase - ClampedTurn, -32.f, 32.f);
+                    ResidualPitchDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(ToPlayer.Z, Dist2D)), -22.f, 22.f);
+                }
+            }
+            FRotator CurRot = A->GetActorRotation();
+            CurRot.Yaw = FMath::FixedTurn(CurRot.Yaw, TargetYaw, DeltaSeconds * (bIsLiang ? 38.f : 30.f));
+            A->SetActorRotation(CurRot);
+        }
+
         USkeletalMeshComponent* Sk = nullptr;
         TArray<USkeletalMeshComponent*> SkComps;
         A->GetComponents<USkeletalMeshComponent>(SkComps);
@@ -2134,47 +2443,337 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
         if (!Sk && SkComps.Num() > 0) Sk = SkComps[0];
         if (!Sk) continue;
 
-        // Natural asynchronous blinking every ~3.8-4.7 seconds per character
-        const float Period = 3.7f + (Idx % 5) * 0.35f;
+        // 2. Natural asynchronous blinking every ~3.5-5.0 seconds per character
+        const float Period = 3.5f + (Idx % 5) * 0.38f;
         const float Phase = FMath::Fmod(T + Idx * 1.13f, Period);
         float Blink = 0.f;
         if (Phase < 0.16f)
         {
             Blink = FMath::Sin((Phase / 0.16f) * PI);
         }
-        Sk->SetMorphTarget(TEXT("AK_09_EyeBlinkLeft"), Blink);
-        Sk->SetMorphTarget(TEXT("AK_10_EyeBlinkRight"), Blink);
 
-        // Warm gentle micro-expression
-        const bool bIsXiaoSui = Pair.Key.ToString().Contains(TEXT("XiaoSui"));
-        const bool bIsLiang = Pair.Key.ToString().Contains(TEXT("LiangQiu"));
-        if (bIsLiang || bIsXiaoSui)
-        {
-            Sk->SetMorphTarget(TEXT("AK_44_MouthSmileLeft"), 0.14f);
-            Sk->SetMorphTarget(TEXT("AK_45_MouthSmileRight"), 0.14f);
-        }
-
-        // Smooth Mandarin speech articulation using verified imported ARKit + Viseme morph targets
         const bool bSpeaking = (HeroSpeechTimer > 0.f && Pair.Key == ActiveHeroSpeakerTag)
-            || (VoiceAudio && VoiceAudio->IsPlaying() && bIsLiang);
-        if (bSpeaking)
+            && (bVoiceActive || (Story && Story->HasActiveDialogue()));
+        const float EnvGain = bVoiceActive
+            ? FMath::Clamp(SmoothedVoiceEnvelope * 2.8f, 0.08f, 1.0f)
+            : (0.45f + 0.40f * FMath::Sin(T * 13.0f) * FMath::Cos(T * 5.7f));
+        const float JawAmt = bSpeaking ? FMath::Clamp(EnvGain * 0.56f, 0.f, 0.62f) : 0.f;
+        const float FunnelAmt = bSpeaking ? (FMath::Max(0.f, FMath::Sin(T * 7.8f)) * EnvGain * 0.42f) : 0.f;
+        const float SpreadAmt = bSpeaking ? (FMath::Max(0.f, FMath::Cos(T * 9.1f)) * EnvGain * 0.36f) : 0.f;
+
+        if (bIsLiang)
         {
-            const float Syllable = 0.5f + 0.5f * FMath::Sin(T * 14.5f) * FMath::Cos(T * 6.3f);
-            const float PhraseGate = FMath::Clamp(0.35f + 0.65f * FMath::Sin(T * 2.7f + 0.4f), 0.f, 1.f);
-            const float Open = Syllable * PhraseGate * 0.52f;
-            const float Funnel = FMath::Max(0.f, FMath::Sin(T * 8.1f)) * PhraseGate * 0.42f;
-            const float Spread = FMath::Max(0.f, FMath::Cos(T * 9.4f)) * PhraseGate * 0.36f;
-            Sk->SetMorphTarget(TEXT("AK_25_JawOpen"), Open);
-            Sk->SetMorphTarget(TEXT("AA_VI_10_aa"), Open * 0.78f);
-            Sk->SetMorphTarget(TEXT("AK_32_MouthFunnel"), Funnel);
-            Sk->SetMorphTarget(TEXT("AA_VI_11_E"), Spread);
+            // Authentic UE 5.8 MetaHuman FaceMesh morph targets!
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_blink_L"), Blink);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_blink_R"), Blink);
+
+            // Live eyeball gaze tracking toward player eyes!
+            const float GazeR = FMath::Clamp(ResidualYawDeg / 30.f, 0.f, 0.85f);
+            const float GazeL = FMath::Clamp(-ResidualYawDeg / 30.f, 0.f, 0.85f);
+            const float GazeU = FMath::Clamp(ResidualPitchDeg / 22.f, 0.f, 0.70f);
+            const float GazeD = FMath::Clamp(-ResidualPitchDeg / 22.f, 0.f, 0.70f);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_lookRight_L"), GazeR);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_lookRight_R"), GazeR);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_lookLeft_L"), GazeL);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_lookLeft_R"), GazeL);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_lookUp_L"), GazeU);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_lookUp_R"), GazeU);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_lookDown_L"), GazeD);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_lookDown_R"), GazeD);
+
+            // Warm subtle reassuring expression + real-time voice-envelope lip-sync
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__mouth_cornerPull_left"), 0.16f);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__mouth_cornerPull_right"), 0.16f);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__jaw_open"), JawAmt);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__mouth_funnel_UL"), FunnelAmt);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__mouth_funnel_UR"), FunnelAmt);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__mouth_funnel_DL"), FunnelAmt);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__mouth_funnel_DR"), FunnelAmt);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__mouth_stretch_left"), SpreadAmt);
+            Sk->SetMorphTarget(TEXT("head_lod0_mesh__mouth_stretch_right"), SpreadAmt);
         }
-        else if (bIsLiang || bIsXiaoSui)
+        else
         {
-            Sk->SetMorphTarget(TEXT("AK_25_JawOpen"), 0.f);
-            Sk->SetMorphTarget(TEXT("AA_VI_10_aa"), 0.f);
-            Sk->SetMorphTarget(TEXT("AK_32_MouthFunnel"), 0.f);
-            Sk->SetMorphTarget(TEXT("AA_VI_11_E"), 0.f);
+            // All 6 children: verified ARKit + Viseme morph targets + live envelope articulation
+            Sk->SetMorphTarget(TEXT("AK_09_EyeBlinkLeft"), Blink);
+            Sk->SetMorphTarget(TEXT("AK_10_EyeBlinkRight"), Blink);
+            if (bIsXiaoSui)
+            {
+                Sk->SetMorphTarget(TEXT("AK_44_MouthSmileLeft"), 0.16f);
+                Sk->SetMorphTarget(TEXT("AK_45_MouthSmileRight"), 0.16f);
+            }
+            Sk->SetMorphTarget(TEXT("AK_25_JawOpen"), JawAmt);
+            Sk->SetMorphTarget(TEXT("AA_VI_10_aa"), JawAmt * 0.78f);
+            Sk->SetMorphTarget(TEXT("AK_32_MouthFunnel"), FunnelAmt);
+            Sk->SetMorphTarget(TEXT("AA_VI_11_E"), SpreadAmt);
+        }
+    }
+}
+
+void AAftertoneClinicCharacter::HandleVoiceEnvelope(const USoundWave* PlayingSoundWave, const float EnvelopeValue)
+{
+    CurrentVoiceEnvelope = FMath::Clamp(EnvelopeValue, 0.f, 1.f);
+}
+
+void AAftertoneClinicCharacter::InitFirstPersonRig()
+{
+    if (!FPArmsHands) return;
+
+    USkeletalMesh* BodySk = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/MetaHumans/CenYao/Body/SKM_MHC_CenYao_BodyMesh.SKM_MHC_CenYao_BodyMesh"));
+    USkeletalMesh* SleevesSk = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/V23/SK_V23_FPSleeves.SK_V23_FPSleeves"));
+    UMaterialInterface* SkinMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/V23/M_V23_FP_SkinBare.M_V23_FP_SkinBare"));
+    UStaticMesh* FlashSm = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/V23/SM_V23_Flashlight.SM_V23_Flashlight"));
+
+    FPAnimIdle = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/V23/AS_V23_FP_Idle.AS_V23_FP_Idle"));
+    FPAnimFlashlight = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/V23/AS_V23_FP_FlashlightIdle.AS_V23_FP_FlashlightIdle"));
+    FPAnimInteractPress = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/V23/AS_V23_FP_InteractPress.AS_V23_FP_InteractPress"));
+    FPAnimValveTurn = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/V23/AS_V23_FP_ValveTurn.AS_V23_FP_ValveTurn"));
+    FPAnimEarpieceTap = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/V23/AS_V23_FP_EarpieceTap.AS_V23_FP_EarpieceTap"));
+
+    MatFlashLensOn = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/V23/M_V23_FlashLens_On.M_V23_FlashLens_On"));
+    MatFlashLensOff = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/V23/M_V23_FlashLens_Off.M_V23_FlashLens_Off"));
+
+    if (BodySk)
+    {
+        FPArmsHands->SetSkeletalMesh(BodySk);
+        FPArmsHands->SetForcedLOD(1); // Keep full LOD0 anatomical hands & fingernails at all times
+        FPArmsHands->SetDisablePostProcessBlueprint(false); // Run Epic's live 220-bone ABP_Body_PostProcess RBF deformer!
+        if (SkinMat)
+        {
+            FPArmsHands->SetMaterial(0, SkinMat);
+        }
+        // True 1.0x physical human scale! Sleek lower-foreground framing (+4.4cm forward, -5.2cm below eye line)
+        // under 58-deg portrait FP lens so hands sit naturally in lower thirds without crowding crosshair!
+        FPArmsHands->SetBoundsScale(4.0f);
+        FPArmsHands->StreamingDistanceMultiplier = 10.0f;
+        FPArmsHands->SetRelativeLocation(FVector(-4.0f, 0.f, -161.2f));
+        FPArmsHands->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
+        FPArmsHands->SetRelativeScale3D(FVector(1.0f));
+        FPArmsHands->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+        if (FPAnimIdle)
+        {
+            FPArmsHands->PlayAnimation(FPAnimIdle, true);
+            CurrentPlayingFPAnim = TEXT("idle");
+        }
+    }
+    if (FPArmsSleeves && SleevesSk && BodySk)
+    {
+        FPArmsSleeves->SetSkeletalMesh(SleevesSk);
+        FPArmsSleeves->SetLeaderPoseComponent(FPArmsHands);
+        FPArmsSleeves->SetBoundsScale(4.0f);
+        FPArmsSleeves->StreamingDistanceMultiplier = 10.0f;
+        FPArmsSleeves->SetRelativeLocation(FVector::ZeroVector);
+        FPArmsSleeves->SetRelativeRotation(FRotator::ZeroRotator);
+        FPArmsSleeves->SetRelativeScale3D(FVector(1.0f));
+    }
+    if (FPFlashlightMesh && FlashSm && BodySk)
+    {
+        FPFlashlightMesh->SetStaticMesh(FlashSm);
+        FPFlashlightMesh->SetBoundsScale(6.0f);
+        // Mounted on `hand_l` using exact Blender->UE contact-verified relative transform (zero skeleton mutation!)
+        FPFlashlightMesh->AttachToComponent(FPArmsHands, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_l"));
+        FPFlashlightMesh->SetRelativeLocation(FVector(7.9871f, -3.0782f, -2.1303f));
+        FPFlashlightMesh->SetRelativeRotation(FQuat(-0.743259f, 0.251927f, -0.169221f, -0.596208f));
+        FPFlashlightMesh->SetRelativeScale3D(FVector(1.0f));
+        FPFlashlightMesh->SetVisibility(bFlashlightOn);
+    }
+    RefreshFPDeviceMaterials();
+}
+
+void AAftertoneClinicCharacter::RefreshFPDeviceMaterials()
+{
+    if (FPFlashlightMesh)
+    {
+        const TArray<FName> Slots = FPFlashlightMesh->GetMaterialSlotNames();
+        for (int32 i = 0; i < Slots.Num(); ++i)
+        {
+            if (Slots[i].ToString().ToLower().Contains(TEXT("lens")))
+            {
+                if (UMaterialInterface* M = bFlashlightOn ? MatFlashLensOn : MatFlashLensOff)
+                {
+                    FPFlashlightMesh->SetMaterial(i, M);
+                }
+                break;
+            }
+        }
+    }
+}
+
+void AAftertoneClinicCharacter::PlayFPAction(FName ActionName, float DurationSec)
+{
+    ActiveFPAction = ActionName;
+    FPActionTimer = DurationSec;
+    if (!FPArmsHands) return;
+    UAnimSequence* TargetAnim = nullptr;
+    if (ActionName == TEXT("press")) TargetAnim = FPAnimInteractPress;
+    else if (ActionName == TEXT("valve")) TargetAnim = FPAnimValveTurn;
+    else if (ActionName == TEXT("earpiece")) TargetAnim = FPAnimEarpieceTap;
+    if (TargetAnim)
+    {
+        FPArmsHands->SetPlayRate(1.f);
+        FPArmsHands->PlayAnimation(TargetAnim, false);
+        CurrentPlayingFPAnim = ActionName;
+    }
+}
+
+void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float Speed2D, bool bFreeWalk)
+{
+    if (!FPArmsRoot || !FPArmsHands) return;
+
+    // Hide hands cleanly during menus, consoles, 3D prop inspection, endings, or automated walkthrough shots
+    const bool bShouldHide = IsSystemOverlayActive() || IsInspectingProp() || bJournalOpen
+        || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive() || Story->IsWalkthroughActive()));
+    const float TargetHide = bShouldHide ? 1.f : 0.f;
+    FPArmsHideAlpha = FMath::FInterpTo(FPArmsHideAlpha, TargetHide, DeltaSeconds, 10.f);
+
+    const bool bVisible = (FPArmsHideAlpha < 0.96f);
+    FPArmsHands->SetVisibility(bVisible, true);
+    if (FPFlashlightMesh)
+    {
+        FPFlashlightMesh->SetVisibility(bVisible && bFlashlightOn);
+    }
+
+    // Advance one-shot interaction action timers -> return smoothly to Idle or FlashlightIdle
+    if (FPActionTimer > 0.f && !bV23PreviewMode)
+    {
+        FPActionTimer = FMath::Max(0.f, FPActionTimer - DeltaSeconds);
+        if (FPActionTimer <= 0.f)
+        {
+            ActiveFPAction = NAME_None;
+        }
+    }
+    if (ActiveFPAction.IsNone() && !bV23PreviewMode)
+    {
+        const FName WantAnim = bFlashlightOn ? TEXT("flashlight") : TEXT("idle");
+        if (CurrentPlayingFPAnim != WantAnim)
+        {
+            UAnimSequence* Anim = bFlashlightOn ? FPAnimFlashlight : FPAnimIdle;
+            if (Anim)
+            {
+                FPArmsHands->SetPlayRate(1.f);
+                FPArmsHands->PlayAnimation(Anim, true);
+                CurrentPlayingFPAnim = WantAnim;
+            }
+        }
+    }
+
+    // Spring-damped turn sway + figure-8 walking swing + smooth hide drop (calibrated for true 1.0x world scale)
+    FPSwayOffset = FMath::Vector2DInterpTo(FPSwayOffset, FVector2D::ZeroVector, DeltaSeconds, 9.0f);
+    const float WalkBlend = bFreeWalk ? FMath::Clamp(Speed2D / 145.f, 0.f, 1.f) : 0.f;
+    const float SwayBobY = WalkBlend * 0.85f * FMath::Cos(CameraBobPhase);
+    const float SwayBobZ = WalkBlend * 0.72f * FMath::Sin(CameraBobPhase * 2.0f) + 0.24f * FMath::Sin(BreathPhase * 1.65f);
+    const float HideDropZ = -36.0f * FPArmsHideAlpha;
+    FPArmsRoot->SetRelativeLocation(FVector(0.f, SwayBobY + FPSwayOffset.X * 0.55f, SwayBobZ + HideDropZ + FPSwayOffset.Y * 0.45f));
+    FPArmsRoot->SetRelativeRotation(FRotator(FPSwayOffset.Y * 0.8f - 12.f * FPArmsHideAlpha, FPSwayOffset.X * 1.1f, -StrafeRollDeg * 1.15f));
+
+    // Smooth tactical worklight beam with natural Alien:Isolation-style hand-turn lag!
+    if (TacticalFlashlight && Eyes)
+    {
+        const float TargetLumens = (bFlashlightOn && bVisible) ? 4200.f : 0.f;
+        const float CurLumens = TacticalFlashlight->Intensity;
+        TacticalFlashlight->SetIntensity(FMath::FInterpTo(CurLumens, TargetLumens, DeltaSeconds, 18.f));
+        FlashlightLagRot = FMath::RInterpTo(FlashlightLagRot, Eyes->GetComponentRotation(), DeltaSeconds, 14.5f);
+        TacticalFlashlight->SetWorldRotation(FlashlightLagRot);
+    }
+}
+
+void AAftertoneClinicCharacter::AddCameraShake(float Trauma)
+{
+    CameraTrauma = FMath::Clamp(CameraTrauma + Trauma, 0.f, 1.f);
+}
+
+void AAftertoneClinicCharacter::PlaySurfaceFootstep(bool bInVent)
+{
+    const FName Room = Story ? Story->GetCurrentRoom() : NAME_None;
+    const TCHAR* Prefix = TEXT("/Game/V23/Audio/sfx_step_grate_0");
+    float BaseVol = 0.44f;
+    if (bInVent)
+    {
+        Prefix = TEXT("/Game/V23/Audio/sfx_step_vent_0");
+        BaseVol = 0.48f;
+    }
+    else if (Room == TEXT("nursery") || Room == TEXT("quarters"))
+    {
+        Prefix = TEXT("/Game/V23/Audio/sfx_step_wood_0");
+        BaseVol = 0.42f;
+    }
+    else if (Room == TEXT("pumps") || Room == TEXT("pod"))
+    {
+        Prefix = TEXT("/Game/V23/Audio/sfx_step_wet_0");
+        BaseVol = 0.46f;
+    }
+    if (bIsCrouched && !bInVent)
+    {
+        BaseVol *= 0.62f;
+    }
+    int32 Take = FMath::RandRange(1, 4);
+    if (Take == LastFootstepIdx) Take = (Take % 4) + 1;
+    LastFootstepIdx = Take;
+    const FString Path = FString::Printf(TEXT("%s%d"), Prefix, Take);
+    if (USoundBase* Sfx = LoadObject<USoundBase>(nullptr, *Path))
+    {
+        const float Pitch = FMath::FRandRange(0.95f, 1.05f);
+        UGameplayStatics::PlaySound2D(this, Sfx, BaseVol, Pitch);
+    }
+}
+
+void AAftertoneClinicCharacter::UpdateTactileFootstepsAndShake(float DeltaSeconds, float Speed2D, bool bFreeWalk, bool bInVent)
+{
+    // 1. Trigger surface-aware footstep exactly at CameraBobPhase*2.0 trough (-1 crossing)
+    if (bFreeWalk && Speed2D > 26.f)
+    {
+        const float CurSin = FMath::Sin(CameraBobPhase * 2.0f);
+        if (PrevBobSin > -0.78f && CurSin <= -0.78f)
+        {
+            PlaySurfaceFootstep(bInVent);
+        }
+        PrevBobSin = CurSin;
+    }
+    else
+    {
+        PrevBobSin = 0.f;
+    }
+
+    // 2. Smooth Strafe Roll bank (+/-1.15 deg)
+    const float TargetRoll = (bFreeWalk && Speed2D > 15.f) ? (StrafeInputAxis * 1.15f) : 0.f;
+    StrafeRollDeg = FMath::FInterpTo(StrafeRollDeg, TargetRoll, DeltaSeconds, 9.5f);
+
+    // 3. Subtle proximity machinery rumble near active steam leaks or ascending lift
+    if (bIsMedicalLowerLevel && Story && Story->IsDepressurizeActive())
+    {
+        CameraTrauma = FMath::Max(CameraTrauma, 0.14f);
+    }
+    if (bIsRelayUpperLevel && Story && Story->HasFlag(TEXT("circuit")) && RelayLiftPlatformActor.IsValid())
+    {
+        if (!RelayLiftPlatformActor->GetActorLocation().Equals(LiftPlatformRaisedLoc, 2.f))
+        {
+            CameraTrauma = FMath::Max(CameraTrauma, 0.18f);
+        }
+    }
+
+    CameraTrauma = FMath::Max(0.f, CameraTrauma - DeltaSeconds * 1.15f);
+}
+
+void AAftertoneClinicCharacter::UpdateAirlockTransition(float DeltaSeconds)
+{
+    if (bAirlockTransitionOut)
+    {
+        AirlockFadeAlpha = FMath::Clamp(AirlockFadeAlpha + DeltaSeconds * 1.25f, 0.f, 1.f);
+        if (AirlockFadeAlpha >= 0.99f && !PendingTravelMap.IsNone())
+        {
+            const FName Dest = PendingTravelMap;
+            PendingTravelMap = NAME_None;
+            bAirlockTransitionOut = false;
+            UGameplayStatics::OpenLevel(this, Dest);
+        }
+    }
+    else if (bAirlockTransitionIn)
+    {
+        AirlockFadeAlpha = FMath::Clamp(AirlockFadeAlpha - DeltaSeconds * 1.35f, 0.f, 1.f);
+        if (AirlockFadeAlpha <= 0.01f)
+        {
+            AirlockFadeAlpha = 0.f;
+            bAirlockTransitionIn = false;
         }
     }
 }
@@ -2664,7 +3263,27 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
     const float BobY = WalkBlend * 0.60f * FMath::Cos(CameraBobPhase);
     if (Eyes)
     {
-        Eyes->SetRelativeLocation(FVector(0.f, BobY, CurrentEyeHeight + BreathZ + BobZ));
+        UpdateTactileFootstepsAndShake(DeltaSeconds, Speed2D, bFreeWalk, bInVent);
+        const float TNow = GetWorld()->GetTimeSeconds();
+        const float ShakeSq = CameraTrauma * CameraTrauma;
+        const float ShakePitch = ShakeSq * 1.45f * FMath::Sin(TNow * 37.f);
+        const float ShakeYaw = ShakeSq * 1.10f * FMath::Cos(TNow * 29.f);
+        const float ShakeRoll = ShakeSq * 1.95f * FMath::Sin(TNow * 43.f + 0.8f);
+        const float ShakeZ = ShakeSq * 0.85f * FMath::Cos(TNow * 51.f);
+
+        Eyes->SetRelativeLocation(FVector(0.f, BobY, CurrentEyeHeight + BreathZ + BobZ + ShakeZ));
+        if (bV23PreviewMode)
+        {
+            if (AController* Ctrl = GetController()) Ctrl->SetControlRotation(V23PreviewRot);
+        }
+        FRotator CamRot = bV23PreviewMode ? V23PreviewRot : GetControlRotation();
+        CamRot.Pitch += ShakePitch;
+        CamRot.Yaw += ShakeYaw;
+        CamRot.Roll += StrafeRollDeg + ShakeRoll;
+        Eyes->SetWorldRotation(CamRot);
+
+        UpdateFirstPersonArms(DeltaSeconds, Speed2D, bFreeWalk);
+        UpdateAirlockTransition(DeltaSeconds);
 
         const float TargetFov = IsInspectingProp() ? 50.f
             : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 61.f : 67.f));
@@ -2787,5 +3406,18 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
     if (Story && Story->IsWalkthroughActive())
     {
         TickWalkthrough(DeltaSeconds);
+    }
+    if (bV23PreviewMode && !V23PreviewShotPath.IsEmpty())
+    {
+        V23PreviewTimer += DeltaSeconds;
+        if (!bV23PreviewShotTaken && V23PreviewTimer >= 2.6f)
+        {
+            bV23PreviewShotTaken = true;
+            FScreenshotRequest::RequestScreenshot(V23PreviewShotPath, true, false);
+        }
+        else if (bV23PreviewShotTaken && V23PreviewTimer >= 3.4f)
+        {
+            FPlatformMisc::RequestExit(false);
+        }
     }
 }

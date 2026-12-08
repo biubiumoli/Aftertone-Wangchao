@@ -769,7 +769,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                     SNew(STextBlock)
                     .Font(MakeCJKFont(11))
                     .ColorAndOpacity(FLinearColor(0.72f, 0.82f, 0.84f, 0.88f))
-                    .Text(FText::FromString(TEXT("[Q/右键] 耳机   [R] 录音   [G] 工牌   [Tab] 手记   [F5/F9] 存读   [Esc] 菜单"))),
+                    .Text(FText::FromString(TEXT("[Q/右键] 耳机   [F] 工作灯   [R] 录音   [G] 工牌   [Tab] 手记   [F5/F9] 存读   [Esc] 菜单"))),
                     FLinearColor(0.015f, 0.032f, 0.042f, 0.56f),
                     FLinearColor(0.36f, 0.84f, 0.82f, 0.55f),
                     FMargin(13.f, 6.f),
@@ -826,6 +826,21 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                             {
                                 const bool bOn = StoryPtr.IsValid() && StoryPtr->IsRecLampOn();
                                 return FText::FromString(bOn ? TEXT("● REC") : TEXT("○ OFF"));
+                            })
+                        ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(FMargin(14.f, 0.f, 0.f, 0.f)).VAlign(VAlign_Center)
+                        [
+                            SNew(STextBlock)
+                            .Font(MakeCJKFont(12))
+                            .ColorAndOpacity_Lambda([this, AccentAmber]()
+                            {
+                                const bool bLamp = CharacterPtr.IsValid() && CharacterPtr->IsFlashlightOn();
+                                return FSlateColor(bLamp ? AccentAmber : FLinearColor(0.42f, 0.48f, 0.50f, 1.f));
+                            })
+                            .Text_Lambda([this]()
+                            {
+                                const bool bLamp = CharacterPtr.IsValid() && CharacterPtr->IsFlashlightOn();
+                                return FText::FromString(bLamp ? TEXT("◆ 灯开") : TEXT("◇ 灯关"));
                             })
                         ]
                     ]
@@ -1518,6 +1533,55 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             .VAlign(VAlign_Center)
             [
                 SAssignNew(PauseBodyBox, SVerticalBox)
+            ]
+        ]
+
+        // 13. TOPMOST CURTAIN: Physical Airlock Cross-Level Transition Fade & Telemetry
+        + SOverlay::Slot()
+        .HAlign(HAlign_Fill)
+        .VAlign(VAlign_Fill)
+        [
+            SNew(SBorder)
+            .Visibility_Lambda([this]()
+            {
+                return (CharacterPtr.IsValid() && CharacterPtr->GetAirlockFadeAlpha() > 0.01f)
+                    ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+            })
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor_Lambda([this]()
+            {
+                const float A = CharacterPtr.IsValid() ? FMath::Clamp(CharacterPtr->GetAirlockFadeAlpha(), 0.f, 1.f) : 0.f;
+                return FSlateColor(FLinearColor(0.008f, 0.015f, 0.020f, A));
+            })
+            .HAlign(HAlign_Center)
+            .VAlign(VAlign_Center)
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                [
+                    SNew(STextBlock)
+                    .Font(MakeCJKFont(13))
+                    .ColorAndOpacity_Lambda([this, AccentTeal]()
+                    {
+                        const float A = CharacterPtr.IsValid() ? FMath::Clamp((CharacterPtr->GetAirlockFadeAlpha() - 0.25f) * 1.4f, 0.f, 1.f) : 0.f;
+                        return FSlateColor(FLinearColor(AccentTeal.R, AccentTeal.G, AccentTeal.B, A));
+                    })
+                    .Text(FText::FromString(TEXT("AIRLOCK PRESSURE EQUALIZATION // 望潮号气闸舱转运")))
+                ]
+                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 10.f, 0.f, 0.f))
+                [
+                    SNew(STextBlock)
+                    .Font(MakeCJKFont(20))
+                    .ColorAndOpacity_Lambda([this, AccentAmber]()
+                    {
+                        const float A = CharacterPtr.IsValid() ? FMath::Clamp((CharacterPtr->GetAirlockFadeAlpha() - 0.25f) * 1.4f, 0.f, 1.f) : 0.f;
+                        return FSlateColor(FLinearColor(AccentAmber.R, AccentAmber.G, AccentAmber.B, A));
+                    })
+                    .Text_Lambda([this]()
+                    {
+                        return CharacterPtr.IsValid() ? FText::FromString(CharacterPtr->GetAirlockStatusText()) : FText::GetEmpty();
+                    })
+                ]
             ]
         ]
     ];
@@ -3332,7 +3396,7 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 20.f))
                 [
                     SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(Amber)
-                    .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v2.2.0")))
+                    .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v2.3.0")))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 22.f))
                 [

@@ -91,6 +91,7 @@ def make_mat_shell(name, blend=ue.BlendMode.BLEND_OPAQUE, shading=ue.MaterialSha
     mat.set_editor_property("two_sided", bool(two_sided))
     if skel:
         mat.set_editor_property("used_with_skeletal_mesh", True)
+        mat.set_editor_property("used_with_morph_targets", True)
     return mat
 
 

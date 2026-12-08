@@ -9,10 +9,12 @@
 class AAftertoneInteractableActor;
 class ALevelSequenceActor;
 class SAftertoneHUD;
+class UAnimSequence;
 class UAftertoneStorySubsystem;
 class UAudioComponent;
 class UCameraComponent;
 class ULevelSequencePlayer;
+class UMaterialInterface;
 class UMediaPlayer;
 class UMediaSoundComponent;
 class UMediaTexture;
@@ -20,6 +22,8 @@ class UExponentialHeightFogComponent;
 class UPointLightComponent;
 class URectLightComponent;
 class USkeletalMeshComponent;
+class USoundWave;
+class USpotLightComponent;
 class UStaticMeshComponent;
 
 UCLASS()
@@ -70,6 +74,11 @@ public:
     int32 GetGraphicsQualityPreset() const;
     void SetGraphicsQualityPreset(int32 PresetIndex, bool bShowToast = true);
 
+    // v2.3.0 Tactical Worklight & Physical Airlock Transition HUD API
+    bool IsFlashlightOn() const { return bFlashlightOn; }
+    float GetAirlockFadeAlpha() const { return AirlockFadeAlpha; }
+    FString GetAirlockStatusText() const { return AirlockStatusText; }
+
 protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -90,6 +99,7 @@ private:
     // Interaction & tactile systems
     void HandlePrimaryInteract();
     void HandleToggleEarpiece();
+    void HandleToggleFlashlight();
     void HandleToggleRecLamp();
     void HandleTogglePassInspect();
     void HandleToggleJournal();
@@ -141,6 +151,19 @@ private:
     UFUNCTION()
     void HandleEndingMediaEnded();
 
+    UFUNCTION()
+    void HandleVoiceEnvelope(const USoundWave* PlayingSoundWave, const float EnvelopeValue);
+
+    // v2.3.0 First-Person Arms, Worklight, Tactile Footsteps, Camera Shake & Airlock Transitions
+    void InitFirstPersonRig();
+    void PlayFPAction(FName ActionName, float DurationSec);
+    void UpdateFirstPersonArms(float DeltaSeconds, float Speed2D, bool bFreeWalk);
+    void UpdateTactileFootstepsAndShake(float DeltaSeconds, float Speed2D, bool bFreeWalk, bool bInVent);
+    void UpdateAirlockTransition(float DeltaSeconds);
+    void AddCameraShake(float Trauma);
+    void PlaySurfaceFootstep(bool bInVent);
+    void RefreshFPDeviceMaterials();
+
     void TriggerOpeningHullKnock();
     void UpdateRoomTracking();
     void UpdateChaoXunHover(float DeltaSeconds);
@@ -162,6 +185,24 @@ private:
 
     UPROPERTY(VisibleAnywhere)
     UCameraComponent* Eyes = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    USceneComponent* FPArmsRoot = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    USkeletalMeshComponent* FPArmsHands = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    USkeletalMeshComponent* FPArmsSleeves = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UStaticMeshComponent* FPFlashlightMesh = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    USpotLightComponent* TacticalFlashlight = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UPointLightComponent* FPRimFillLight = nullptr;
 
     UPROPERTY(VisibleAnywhere)
     USceneComponent* InspectPivot = nullptr;
@@ -262,6 +303,7 @@ private:
 
     // Cached M3 living skeletal actors (Liang Qiu, Xiao Sui, 6 children, Cen Yao pod)
     TMap<FName, TWeakObjectPtr<AActor>> M3CastActors;
+    TMap<FName, float> M3CastBaseYaw;
     TArray<TWeakObjectPtr<USkeletalMeshComponent>> M3MorphMeshes;
 
     // Cached V2.0 interactive 3D world props (Steam Valves, Vent Tunnel Hazards, Live Chao Xun Nav Light)
@@ -339,4 +381,54 @@ private:
     float CameraBobPhase = 0.f;
     float BreathPhase = 0.f;
     float InspectDofAlpha = 0.f;
+
+    // v2.3.0 First-person arms, worklight, tactile footsteps, shake, airlock & live voice envelope state
+    UPROPERTY(Transient)
+    UAnimSequence* FPAnimIdle = nullptr;
+
+    UPROPERTY(Transient)
+    UAnimSequence* FPAnimFlashlight = nullptr;
+
+    UPROPERTY(Transient)
+    UAnimSequence* FPAnimInteractPress = nullptr;
+
+    UPROPERTY(Transient)
+    UAnimSequence* FPAnimValveTurn = nullptr;
+
+    UPROPERTY(Transient)
+    UAnimSequence* FPAnimEarpieceTap = nullptr;
+
+    UPROPERTY(Transient)
+    UMaterialInterface* MatFlashLensOn = nullptr;
+
+    UPROPERTY(Transient)
+    UMaterialInterface* MatFlashLensOff = nullptr;
+
+    bool bFlashlightOn = false;
+    FName ActiveFPAction = NAME_None;
+    FName CurrentPlayingFPAnim = NAME_None;
+    float FPActionTimer = 0.f;
+    float FPArmsHideAlpha = 0.f;
+    FVector2D FPSwayOffset = FVector2D::ZeroVector;
+    FRotator FlashlightLagRot = FRotator::ZeroRotator;
+
+    float StrafeInputAxis = 0.f;
+    float StrafeRollDeg = 0.f;
+    float CameraTrauma = 0.f;
+    float PrevBobSin = 0.f;
+    int32 LastFootstepIdx = -1;
+
+    bool bAirlockTransitionOut = false;
+    bool bAirlockTransitionIn = false;
+    float AirlockFadeAlpha = 0.f;
+    FName PendingTravelMap = NAME_None;
+    FString AirlockStatusText;
+
+    float CurrentVoiceEnvelope = 0.f;
+    float SmoothedVoiceEnvelope = 0.f;
+    bool bV23PreviewMode = false;
+    FString V23PreviewShotPath;
+    FRotator V23PreviewRot = FRotator::ZeroRotator;
+    float V23PreviewTimer = 0.f;
+    bool bV23PreviewShotTaken = false;
 };

@@ -25,13 +25,17 @@
 - **用真实物理规律替代找钥匙开门**。站内所有核心关卡均建立在真实物理与工程模型之上，涵盖玻意耳等温气量守恒均压（HYD/04）、48V 直流母线欧姆减载（PWR/06）、航天生保安全混气窗口（ECLSS-07）、双基线无线电测向（RF/17）、实拍国际摩斯光信号应答，以及需要逆轨降高才能追上相位差的开普勒轨道交会（CX-NAV）。
 - **没有两全其美的标准答案**。全站只剩一枚检修电芯、一罐高压储气与一条唯一出站载波。先去低温诊疗室救人还是先去货运升降井取证，把有限空气送给检修井还是第七苗圃，公开事故母盘时是否实时消磁抹去六个孩子的姓名，每一次选择都直接改变人物命运并永久计入跨周目结局图鉴。
 
-## 实机画面一览（v2.2.0 角色重制与场景精修实拍）
+## 实机画面一览（v2.3.0 第一人称沉浸交互与活体表现实拍）
 
 ![望潮号外环 270° 观景廊实机全景：三层 3D NASA 轨道地球、3D 倒角控制台与实拍磨损雷达碟和潮汛号](docs/screenshots/01_orbital_270_panorama.jpg)
 
-| A1 线 · 第七苗圃重制角色群像、实木粉笔槽黑板、几何流苏地毯与满格书架 | 声纹档案室 MAG/09 · 倒角百叶控制台、连续贝塞尔线束与满载母带书架 |
+| v2.3.0 · UE 5.8 原生 58° 第一人称左手战术工作灯与干爽真皮/平缝工装袖 | v2.3.0 · 第一人称右手 3/4 拧动阀门实机动作与 MetaHuman RBF 肌肉矫正 |
 | --- | --- |
-| ![第七苗圃实机画面](docs/screenshots/03_a1_nursery_kids.jpg) | ![声纹档案室实机画面](docs/screenshots/08_archive_tapedecks.jpg) |
+| ![第一人称左手战术工作灯](docs/screenshots/09_v23_fp_flashlight.jpg) | ![第一人称右手拧动阀门](docs/screenshots/10_v23_fp_valve_hand.jpg) |
+
+| v2.3.0 · 第七苗圃 NPC 活体视线追踪、自然眨眼与语音口型同步 | 声纹档案室 MAG/09 · 倒角百叶控制台、连续贝塞尔线束与满载母带书架 |
+| --- | --- |
+| ![第七苗圃活体视线与口型同步](docs/screenshots/11_v23_npc_living_lookat.jpg) | ![声纹档案室实机画面](docs/screenshots/08_archive_tapedecks.jpg) |
 
 | 潮汐泵房 · 3D 铆接压力罐、倒角控制台与丝印铸铁信息板 | A2 线 · 红橙体积湍流蒸汽与实拍波纹铁皮维修通风管 |
 | --- | --- |
@@ -41,12 +45,13 @@
 | --- | --- |
 | ![潮汐大厅实机画面](docs/screenshots/04_commons_3d_earth.jpg) | ![毛玻璃控制台实机画面](docs/screenshots/07_com02_frosted_hud.jpg) |
 
-## 下载与游玩（v2.2.0 · macOS Apple Silicon）
+## 下载与游玩（v2.3.0 · macOS Apple Silicon）
 
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-- **itch.io 官方主页（v2.2.0 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2631137`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
+- **itch.io 官方主页（v2.3.0 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2641755`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
 - **版本分支与历史镜像留档**：
+  - `v2.3.0` 代码与脚本对应 [`release/v2.3.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.0) 分支与 [`v2.3.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.0)（本地 `.dmg` 镜像 SHA-256 `dc2e756847bffddda0466e739b9cf30aa4dd45d70d25aa9b8c06b9e2e54fc772`，约 2.5 GB）。
   - `v2.2.0` 代码与脚本对应 [`release/v2.2.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.2.0) 分支与 [`v2.2.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.2.0)（本地 `.dmg` 镜像 SHA-256 `deb59f194265dba1217f223ec1e68fbc9b1ba6aa59021f694e10a2e4bf4af61a`，2.47 GiB）。
   - `v2.1.0` 代码与文档保留在 [`release/v2.1.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.1.0) 分支（国内百度网盘 `v2.1.0` 留档镜像 [**Aftertone_v2.1.0_macOS_arm64.dmg**](https://pan.baidu.com/s/1pqmfvM74IAUSnX8n7ZNQOQ)，提取码 `q5w4`，SHA-256 `b0e82908ff16c8ab455d1c446a6682bc017d97723f6b191cd01673f5b592cace`）。
   - `v2.0.1` 代码与文档保留在 [`release/v2.0.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.0.1) 分支（Google Drive 旧版 `v2.0.1` 镜像 [`Aftertone_v2.0.1_macOS_arm64.dmg`](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing)）。
@@ -68,6 +73,7 @@ xattr -cr /Applications/Aftertone.app
 | 鼠标 / 触控板 / 方向键 ← → ↑ ↓ | 转动视角（检视物件时旋转物件） |
 | E | 交互或推进对话 |
 | Q / 鼠标右键 | 切换公开无线电与接触式听诊耳机 |
+| F | 开关左手战术工作灯（HUD 同步显示 `◆ 灯开 / ◇ 灯关`） |
 | R / G | 开关录音红灯 / 举起检视旧工牌 |
 | C / Z | 蹲下 / 拉近镜头 |
 | Tab | 打开随身手记 |
