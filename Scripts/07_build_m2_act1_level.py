@@ -349,7 +349,7 @@ def build():
             box_extent=(28, 28, 32), box_offset=(0, 0, 20), hide_flag="cell",
         ),
         spawn_interact(
-            "Interact_Buoy", "buoy", "COM/02 浮标回线校验台",
+            "Interact_Buoy", "buoy", "COM/02 信标回线校验台",
             loc=(-640, -215, 96), rot=(0, 0, 180), mesh=meshes["SM_Act1_BuoyConsole"],
             box_extent=(56, 36, 36), box_offset=(0, 0, 22),
         ),

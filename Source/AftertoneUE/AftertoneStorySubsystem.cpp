@@ -76,7 +76,7 @@ void UAftertoneStorySubsystem::ResetNewVoyage()
     RecordJournal(
         TEXT("arrival"),
         TEXT("舱壁上的敲击"),
-        TEXT("港务台让你到望潮号取回浮标。全员撤离的播报刚停，舱壁里面就响了三短一长。你是阿澄，望潮号从前的报务员。这次登站，要查清谁还留在里面，设法把人接回地面。"));
+        TEXT("港务台让你到望潮号取回轨道信标。全员撤离的播报刚停，舱壁里面就响了三短一长。你是阿澄，望潮号从前的报务员。这次登站，要查清谁还留在里面，设法把人接回地面。"));
 
     OnStateChanged.Broadcast();
 }
@@ -270,7 +270,7 @@ FString UAftertoneStorySubsystem::GetCurrentObjective() const
     {
         return HasFlag(TEXT("duplex"))
             ? TEXT("回线里有个女孩要你去大厅找她母亲陆禾。先取出检修电芯解锁气闸内门。")
-            : TEXT("广播仍在循环报零，舱壁却在敲响。可先在浮标回线台校验谁在回话，再取出检修电芯进站。");
+            : TEXT("广播仍在循环报零，舱壁却在敲响。可先在信标回线台校验谁在回话，再取出检修电芯进站。");
     }
     if (Route.IsNone())
     {
@@ -535,7 +535,7 @@ void UAftertoneStorySubsystem::OpenDuplexConsole()
     if (HasFlag(TEXT("duplex")))
     {
         FAftertoneDialogueCard Card;
-        Card.Speaker = TEXT("浮标回线 · COM/02");
+        Card.Speaker = TEXT("信标回线 · COM/02");
         Card.Title = TEXT("两张嘴");
         Card.Body = TEXT("一边还在用你的声音报“全员撤离”。另一边有个女孩会跟着你改节拍。去潮汐大厅的全景舷窗边，用短波台找她母亲陆禾。");
         ShowCard(Card);
@@ -611,7 +611,7 @@ void UAftertoneStorySubsystem::DuplexVerifyLine(int32 LineIndex)
             TEXT("广播反复报零。停掉回放后，另一路能照着你临时改的节奏回答。对方要你到潮汐大厅，用短波找“潮汛号”的陆禾。"));
 
         FAftertoneDialogueCard Card;
-        Card.Speaker = TEXT("浮标缓存 · 实况回线");
+        Card.Speaker = TEXT("信标缓存 · 实况回线");
         Card.Title = TEXT("第七次录制");
         Card.Body = TEXT("“望潮号，全员撤离。”你自己当年录的第七遍，又播了一次。刚才跟着你改节奏的那一路却没有断。耳机里响起一个女孩轻却清楚的声音：“他们说是我妈按的。你到大厅问她，别说是我让你问的。”");
         Card.VoiceAssetPath = TEXT("/Game/Audio/Voices/buoy");
@@ -2715,7 +2715,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             FAftertoneDialogueCard Card;
             Card.Speaker = TEXT("随身物品");
             Card.Title = TEXT("检修电芯已取出");
-            Card.Body = TEXT("电芯从对接座滑出，艇上表盘暗下去，气闸内门绿灯亮起并向侧方滑开。浮标靠着自己的独立电池又播了一遍“全员撤离”。");
+            Card.Body = TEXT("电芯从对接座滑出，艇上表盘暗下去，气闸内门绿灯亮起并向侧方滑开。信标靠着自己的独立电池又播了一遍“全员撤离”。");
             ShowCard(Card);
         }
         return;
@@ -2837,16 +2837,16 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         RecordJournal(
             TEXT("shortwave"),
             TEXT("守听的潮汛号"),
-            TEXT("窗外慢吞吞悬停着货驳“潮汛号”。频道里一个女人急得声音发颤，让你先关掉报零喇叭，从短波台可直接联测气闸浮标。"));
+            TEXT("窗外慢吞吞悬停着货驳“潮汛号”。频道里一个女人急得声音发颤，让你先关掉报零喇叭，从短波台可直接联测气闸信标。"));
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("大厅短波 · 有人在听");
         Card.Title = TEXT("先关掉报零喇叭");
-        Card.Body = TEXT("舷窗外，地球蓝白晨昏线正从“潮汛号”灰白船身下掠过。一个女人急得声音发颤：“先把报零的喇叭关上。我想听清底下是谁。”短波台可以直接联测泊舱浮标的两条回线。");
+        Card.Body = TEXT("舷窗外，地球蓝白晨昏线正从“潮汛号”灰白船身下掠过。一个女人急得声音发颤：“先把报零的喇叭关上。我想听清底下是谁。”短波台可以直接联测泊舱信标的两条回线。");
 
         FAftertoneDialogueChoice C1;
         C1.Id = TEXT("patchBuoy");
-        C1.Label = TEXT("接入浮标，立刻做一次回话试验");
-        C1.Detail = TEXT("打开 COM/02 浮标回线校验台，找出跟着你改拍的活人线路。");
+        C1.Label = TEXT("接入信标，立刻做一次回话试验");
+        C1.Detail = TEXT("打开 COM/02 信标回线校验台，找出跟着你改拍的活人线路。");
         C1.HotkeyHint = TEXT("1");
         Card.Choices.Add(C1);
 
@@ -2876,8 +2876,8 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         }
 
         FString ExtraHint = !HasFlag(TEXT("duplex"))
-            ? TEXT("窗边短波台还连着浮标——你可以先松手，查清是谁在用你的声音报零。")
-            : (Channel.IsNone() ? TEXT("浮标里的女孩让你去窗边问问她母亲陆禾，短波频道正亮着绿灯。") : TEXT("陆禾仍在那条短波回线上等你。"));
+            ? TEXT("窗边短波台还连着信标——你可以先松手，查清是谁在用你的声音报零。")
+            : (Channel.IsNone() ? TEXT("信标回线里的女孩让你去窗边问问她母亲陆禾，短波频道正亮着绿灯。") : TEXT("陆禾仍在那条短波回线上等你。"));
 
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("主配电台 · 最后一块电芯");

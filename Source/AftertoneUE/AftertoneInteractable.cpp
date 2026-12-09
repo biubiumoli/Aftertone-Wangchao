@@ -93,7 +93,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     }
     if (InteractId == TEXT("buoy"))
     {
-        return Story->HasFlag(TEXT("duplex")) ? TEXT("重听浮标实况回线") : TEXT("操作 COM/02 浮标回线校验台");
+        return Story->HasFlag(TEXT("duplex")) ? TEXT("重听信标实况回线") : TEXT("操作 COM/02 信标回线校验台");
     }
     if (InteractId == TEXT("locker"))
     {

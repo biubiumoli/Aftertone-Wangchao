@@ -79,7 +79,7 @@ def make_buoy_crt() -> None:
 
     f_hdr = load_font(28, bold=True)
     f_sm = load_font(22, bold=False)
-    draw.text((52, 24), "COM / 02  ·  望潮号通讯浮标双工监听", font=f_hdr, fill=(116, 246, 232))
+    draw.text((52, 24), "COM / 02  ·  望潮号通讯信标双工监听", font=f_hdr, fill=(116, 246, 232))
     draw.text((740, 28), "420.17 MHz", font=f_sm, fill=(255, 198, 92))
     draw.text((64, 90), "CH-A  循环封存带 #07 [回放中]", font=f_sm, fill=(92, 232, 214))
     draw.text((64, 258), "CH-B  舱体拾音回线   [三短一长 · 实况]", font=f_sm, fill=(255, 192, 86))
@@ -104,12 +104,12 @@ def make_buoy_label() -> None:
     f_hdr = load_font(44, bold=True)
     f_mid = load_font(34, bold=False)
     f_note = load_font(40, bold=True)
-    draw.text((48, 40), "东海港务局  //  COM-02 浮标检定签", font=f_hdr, fill=(238, 234, 220))
+    draw.text((48, 40), "东海港务局  //  COM-02 信标检定签", font=f_hdr, fill=(238, 234, 220))
     draw.text((48, 148), "站号：WANGCHAO-420   频段：VHF / 17", font=f_mid, fill=(46, 54, 58))
     draw.text((48, 206), "封存演习带：第 7 次录制（循环锁存）", font=f_mid, fill=(46, 54, 58))
     draw.line([(48, 278), (W - 48, 278)], fill=(120, 114, 102), width=3)
     draw.text((48, 312), "手写备注：先关掉红键，再按节拍回敲！", font=f_note, fill=(176, 48, 34))
-    draw.text((48, 384), "— 切勿直接拆走浮标，里面有人", font=f_mid, fill=(150, 44, 34))
+    draw.text((48, 384), "— 切勿直接拆走信标，里面有人", font=f_mid, fill=(150, 44, 34))
     img.save(OUT / "T_Prop_BuoyLabel.png")
     print("  wrote T_Prop_BuoyLabel.png")
 

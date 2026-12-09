@@ -6,7 +6,7 @@
 
 ## 故事背景与人物
 
-420 公里高空的「望潮号」是一座老旧的近地轨道中继与补给站。港务台对外通报全站已完成撤离、搜救船随即掉头返航，只派你独自登站回收最后一只轨道浮标。
+420 公里高空的「望潮号」是一座老旧的近地轨道中继与补给站。港务台对外通报全站已完成撤离、搜救船随即掉头返航，只派你独自登站回收最后一只轨道信标。
 
 你扮演望潮号从前的报务员**阿澄**。刚进气闸舱，无线电里循环回荡的那句“望潮号，全员撤离”，竟然是你自己当年录下的第七遍演习原声。而在死录循环停顿的瞬间，钢制舱壁深处传来清晰的三短一长敲击声。接通跟着你改变节拍的实况回线后，耳机里响起一个女孩克制却清楚的声音，让你去大厅找窗外货驳上的母亲。
 
@@ -45,12 +45,13 @@
 | --- | --- |
 | ![潮汐大厅实机画面](docs/screenshots/04_commons_3d_earth.jpg) | ![毛玻璃控制台实机画面](docs/screenshots/07_com02_frosted_hud.jpg) |
 
-## 下载与游玩（v2.3.1 · macOS Apple Silicon）
+## 下载与游玩（v2.3.2 · macOS Apple Silicon）
 
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-- **itch.io 官方主页（v2.3.1 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2647278`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
+- **itch.io 官方主页（v2.3.2 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2652470`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
 - **版本分支与历史镜像留档**：
+  - `v2.3.2` 代码与脚本对应 [`release/v2.3.2`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.2) 分支与 [`v2.3.2` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.2)（本地 `.dmg` 镜像 SHA-256 `af3a310e4a2e070a7ae73338e6e5187db4047d32500aa3c18ef990d7d6b0682f`，约 2.5 GB）。
   - `v2.3.1` 代码与脚本对应 [`release/v2.3.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.1) 分支与 [`v2.3.1` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.1)（本地 `.dmg` 镜像 SHA-256 `bf6abe0d2f57f7c55935d7dafad33eb7ecdcc65acedc066254e00da245a9b33f`，约 2.5 GB）。
   - `v2.3.0` 代码与脚本对应 [`release/v2.3.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.0) 分支与 [`v2.3.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.0)（本地 `.dmg` 镜像 SHA-256 `dc2e756847bffddda0466e739b9cf30aa4dd45d70d25aa9b8c06b9e2e54fc772`，约 2.5 GB）。
   - `v2.2.0` 代码与脚本对应 [`release/v2.2.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.2.0) 分支与 [`v2.2.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.2.0)（本地 `.dmg` 镜像 SHA-256 `deb59f194265dba1217f223ec1e68fbc9b1ba6aa59021f694e10a2e4bf4af61a`，2.47 GiB）。

@@ -207,7 +207,7 @@ renderImage(width: 1024, height: 768, filename: "T_Dock_LockerTag.png") { cg, w,
     fillRect(cg, 0, 0, w, 130, NSColor(calibratedRed: 0.14, green: 0.24, blue: 0.26, alpha: 1))
     drawText("望潮号轴心气闸 · 例行轨道维护与封存工单", x: 56, y: 40, w: w - 112, h: 52,
              font: makeFont(sansBold, size: 36, bold: true), color: NSColor.white)
-    drawText("1. 上周：无人姿控完成最近一次近地抬轨（420 km）［已签收］\n\n2. 隔离期状态：外环长距上行损坏，例行靠泊撤销，\n   仅浮标独立电池循环播报“全员撤离”。\n\n3. 本次封存回收工单：取回通讯浮标即返航\n   指派取件人：阿澄（原站内值班报务员）",
+    drawText("1. 上周：无人姿控完成最近一次近地抬轨（420 km）［已签收］\n\n2. 隔离期状态：外环长距上行损坏，例行靠泊撤销，\n   仅信标独立电池循环播报“全员撤离”。\n\n3. 本次封存回收工单：取回通讯信标即返航\n   指派取件人：阿澄（原站内值班报务员）",
              x: 64, y: 184, w: w - 128, h: 480, font: makeFont(serifReg, size: 28), color: ink, lineSpacing: 12)
 }
 

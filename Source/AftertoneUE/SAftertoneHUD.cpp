@@ -1779,7 +1779,7 @@ void SAftertoneHUD::RebuildDuplexPanel()
     [
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1.f)
-        [ SNew(STextBlock).Font(MakeCJKFont(19)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("望潮号 // COM/02  浮标回线校验台"))) ]
+        [ SNew(STextBlock).Font(MakeCJKFont(19)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("望潮号 // COM/02  信标回线校验台"))) ]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.20f, 0.24f, 0.25f, 1.f))
