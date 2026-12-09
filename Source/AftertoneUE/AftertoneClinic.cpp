@@ -83,7 +83,7 @@ AAftertoneClinicCharacter::AAftertoneClinicCharacter()
     FPArmsHands->SetCastShadow(false);
     FPArmsHands->bAffectDistanceFieldLighting = false;
     FPArmsHands->bAffectDynamicIndirectLighting = false;
-    FPArmsHands->LightingChannels.bChannel0 = true;
+    FPArmsHands->LightingChannels.bChannel0 = false;
     FPArmsHands->LightingChannels.bChannel1 = true;
     FPArmsHands->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
     FPArmsHands->SetOnlyOwnerSee(true);
@@ -96,7 +96,7 @@ AAftertoneClinicCharacter::AAftertoneClinicCharacter()
     FPArmsSleeves->SetCastShadow(false);
     FPArmsSleeves->bAffectDistanceFieldLighting = false;
     FPArmsSleeves->bAffectDynamicIndirectLighting = false;
-    FPArmsSleeves->LightingChannels.bChannel0 = true;
+    FPArmsSleeves->LightingChannels.bChannel0 = false;
     FPArmsSleeves->LightingChannels.bChannel1 = true;
     FPArmsSleeves->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
     FPArmsSleeves->SetOnlyOwnerSee(true);
@@ -108,24 +108,25 @@ AAftertoneClinicCharacter::AAftertoneClinicCharacter()
     FPFlashlightMesh->SetCastShadow(false);
     FPFlashlightMesh->bAffectDistanceFieldLighting = false;
     FPFlashlightMesh->bAffectDynamicIndirectLighting = false;
-    FPFlashlightMesh->LightingChannels.bChannel0 = true;
+    FPFlashlightMesh->LightingChannels.bChannel0 = false;
     FPFlashlightMesh->LightingChannels.bChannel1 = true;
     FPFlashlightMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
     FPFlashlightMesh->SetOnlyOwnerSee(true);
     FPFlashlightMesh->SetVisibility(false);
     FPFlashlightMesh->bReceivesDecals = false;
 
-    // Channel-1-only gentle non-inverse-square softbox fill at true 1.0x scale: eliminates dark-Archive Lumen speckle
-    // while preserving natural room-driven shading with ZERO highlight blowout in bright cabins!
+    // Channel-1-only gentle non-inverse-square sculpted key fill: pairs with real-time Lumen room GI
+    // (which illuminates Channel 1 automatically with authentic room color/alarm tint) while preventing
+    // nearby high-intensity industrial lamps or the Channel-0 TacticalFlashlight from blowing out fair skin!
     FPRimFillLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("FPRimFillLight"));
     FPRimFillLight->SetupAttachment(Eyes);
-    FPRimFillLight->SetRelativeLocation(FVector(34.f, 4.f, 26.f));
+    FPRimFillLight->SetRelativeLocation(FVector(12.f, 22.f, 28.f));
     FPRimFillLight->SetLightColor(FLinearColor(1.0f, 0.95f, 0.90f));
     FPRimFillLight->bUseInverseSquaredFalloff = false;
     FPRimFillLight->LightFalloffExponent = 1.0f;
     FPRimFillLight->SetIntensityUnits(ELightUnits::Unitless);
-    FPRimFillLight->SetIntensity(0.07f);
-    FPRimFillLight->SetSourceRadius(45.f);
+    FPRimFillLight->SetIntensity(0.24f);
+    FPRimFillLight->SetSourceRadius(42.f);
     FPRimFillLight->SetAttenuationRadius(150.f);
     FPRimFillLight->SetCastShadows(false);
     FPRimFillLight->LightingChannels.bChannel0 = false;
@@ -133,14 +134,18 @@ AAftertoneClinicCharacter::AAftertoneClinicCharacter()
 
     TacticalFlashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("TacticalFlashlight"));
     TacticalFlashlight->SetupAttachment(Eyes);
+    // Keep spotlight safely inside the 34cm collision capsule (never clips walls) and strictly on Channel 0
+    // while FP hands/sleeves live on Channel 1 (lit by real-time Lumen GI + FPRimFillLight) -> ZERO self-blowout!
     TacticalFlashlight->SetRelativeLocation(FVector(16.f, -8.5f, -5.0f));
     TacticalFlashlight->SetLightColor(FLinearColor(1.0f, 0.94f, 0.84f));
     TacticalFlashlight->SetIntensityUnits(ELightUnits::Lumens);
     TacticalFlashlight->SetIntensity(0.f);
-    TacticalFlashlight->SetInnerConeAngle(13.5f);
-    TacticalFlashlight->SetOuterConeAngle(31.5f);
+    TacticalFlashlight->SetInnerConeAngle(15.0f);
+    TacticalFlashlight->SetOuterConeAngle(34.0f);
     TacticalFlashlight->SetAttenuationRadius(1650.f);
     TacticalFlashlight->SetVolumetricScatteringIntensity(1.65f);
+    TacticalFlashlight->LightingChannels.bChannel0 = true;
+    TacticalFlashlight->LightingChannels.bChannel1 = false;
     TacticalFlashlight->SetCastShadows(true);
     TacticalFlashlight->ContactShadowLength = 0.06f;
 
@@ -661,6 +666,11 @@ void AAftertoneClinicCharacter::BeginPlay()
         {
             SetActorLocation(FVector(-660.f, 40.f, 92.f));
             V23PreviewRot = FRotator(-6.f, -38.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("winch")))
+        {
+            SetActorLocation(FVector(-480.f, 65.f, 92.f));
+            V23PreviewRot = FRotator(-14.f, -90.f, 0.f);
         }
         else if (PreviewMode.Contains(TEXT("pumps")))
         {
@@ -2620,9 +2630,9 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
 {
     if (!FPArmsRoot || !FPArmsHands) return;
 
-    // Hide hands cleanly during menus, consoles, 3D prop inspection, endings, or automated walkthrough shots
-    const bool bShouldHide = IsSystemOverlayActive() || IsInspectingProp() || bJournalOpen
-        || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive() || Story->IsWalkthroughActive()));
+    // Hide hands cleanly during menus, consoles, 3D prop inspection, endings, or arrival epilogue screen
+    const bool bShouldHide = IsSystemOverlayActive() || IsInspectingProp() || bJournalOpen || WtEndingArrivalMode
+        || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()));
     const float TargetHide = bShouldHide ? 1.f : 0.f;
     FPArmsHideAlpha = FMath::FInterpTo(FPArmsHideAlpha, TargetHide, DeltaSeconds, 10.f);
 
@@ -2630,7 +2640,7 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
     FPArmsHands->SetVisibility(bVisible, true);
     if (FPFlashlightMesh)
     {
-        FPFlashlightMesh->SetVisibility(bVisible && bFlashlightOn);
+        FPFlashlightMesh->SetVisibility(bVisible && bFlashlightOn && ActiveFPAction.IsNone());
     }
 
     // Advance one-shot interaction action timers -> return smoothly to Idle or FlashlightIdle
@@ -2669,7 +2679,7 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
     // Smooth tactical worklight beam with natural Alien:Isolation-style hand-turn lag!
     if (TacticalFlashlight && Eyes)
     {
-        const float TargetLumens = (bFlashlightOn && bVisible) ? 4200.f : 0.f;
+        const float TargetLumens = (bFlashlightOn && bVisible) ? 3800.f : 0.f;
         const float CurLumens = TacticalFlashlight->Intensity;
         TacticalFlashlight->SetIntensity(FMath::FInterpTo(CurLumens, TargetLumens, DeltaSeconds, 18.f));
         FlashlightLagRot = FMath::RInterpTo(FlashlightLagRot, Eyes->GetComponentRotation(), DeltaSeconds, 14.5f);
@@ -2710,6 +2720,10 @@ void AAftertoneClinicCharacter::PlaySurfaceFootstep(bool bInVent)
     if (Take == LastFootstepIdx) Take = (Take % 4) + 1;
     LastFootstepIdx = Take;
     const FString Path = FString::Printf(TEXT("%s%d"), Prefix, Take);
+    if (Story && Story->IsWalkthroughActive())
+    {
+        Story->LogWalkthroughAudio(*Path, BaseVol);
+    }
     if (USoundBase* Sfx = LoadObject<USoundBase>(nullptr, *Path))
     {
         const float Pitch = FMath::FRandRange(0.95f, 1.05f);
@@ -3248,11 +3262,12 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
 
     const bool bConsoleOpen = Story && Story->IsAnyConsoleOpen();
     const bool bWindowConsole = Story && (Story->IsOrbitDockOpen() || Story->IsMorseLampOpen());
-    const bool bFreeWalk = !IsSystemOverlayActive() && !IsInspectingProp() && !bJournalOpen
-        && !bConsoleOpen && !(Story && (Story->IsEndingActive() || Story->IsWalkthroughActive() || Story->HasActiveDialogue()));
+    const bool bWtActive = (Story && Story->IsWalkthroughActive());
+    const bool bFreeWalk = !IsSystemOverlayActive() && !IsInspectingProp() && !bJournalOpen && !WtEndingArrivalMode
+        && !bConsoleOpen && !(Story && (Story->IsEndingActive() || Story->HasActiveDialogue()));
 
     BreathPhase += DeltaSeconds;
-    const float Speed2D = GetVelocity().Size2D();
+    const float Speed2D = bWtActive ? WtMoveSpeed2D : GetVelocity().Size2D();
     if (bFreeWalk && Speed2D > 10.f)
     {
         CameraBobPhase += DeltaSeconds * FMath::Clamp(Speed2D / 24.f, 4.2f, 8.2f);

@@ -60,13 +60,14 @@ static void AppendDuplexSolve(TArray<FWtStep>& S)
 // V2.0 A1: 3D Acoustic Steam Leak Hunt (Close 2 leaking 3D red handwheel valves in Pumps!)
 static void AppendSteamValveHunt(TArray<FWtStep>& S)
 {
-    S.Add(Act(TEXT("toggle_earpiece"), TEXT(""), 0.65f)); // Switch to [Q] Contact Mic!
+    S.Add(Act(TEXT("flashlight_on"), TEXT(""), 0.55f)); // Raise [F] left-hand tactical worklight in dark Pumps!
+    S.Add(Act(TEXT("toggle_earpiece"), TEXT(""), 0.75f)); // Switch to [Q] Contact Mic!
     S.Add(Move(-735, 190, 92, -775, 312, 134, 1.5f)); // Walk to NW leaking 3D Red Valve V-01
     S.Add(Act(TEXT("interact"), TEXT("valve_0"), 1.6f)); // Turn 360 deg & kill steam plume!
     S.Add(Move(-480, -80, 92, -150, -312, 134, 1.6f)); // Sweep across Pumps toward SE V-03
     S.Add(Move(-200, -185, 92, -150, -312, 134, 1.3f));
     S.Add(Act(TEXT("interact"), TEXT("valve_2"), 1.8f)); // Turn 360 deg & seal steam network!
-    S.Add(Act(TEXT("toggle_earpiece"), TEXT(""), 0.45f)); // Back to Radio
+    S.Add(Act(TEXT("toggle_earpiece"), TEXT(""), 0.60f)); // Back to Radio
 }
 
 // V2.0 A1: Boyle's Law Asymmetric Volume Equalization (20L / 60L / Bypass + N2 Booster = 320 MPa*L -> 4.00 MPa!)
@@ -115,6 +116,7 @@ static void AppendVentAndEclssSolve(TArray<FWtStep>& S)
     S.Add(Act(TEXT("interact"), TEXT("door_garden"), 2.0f));
     S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
     // Run to NE Yellow Emergency Vent Ladder Hatch & climb into 3D Vent Tunnel!
+    S.Add(Act(TEXT("flashlight_on"), TEXT(""), 0.50f)); // Switch on [F] tactical worklight for dark vent crawl!
     S.Add(Move(-230, 165, 92, -126, 175, 125, 1.3f));
     S.Add(Act(TEXT("interact"), TEXT("vent_entry"), 1.1f)); // Teleports to (-455, 0, 438) crouched!
     // Crawl smoothly through 3D Upper Vent Tunnel past crimson lights & 2 periodic steam jet hazards!
@@ -149,6 +151,7 @@ static void AppendVentAndEclssSolve(TArray<FWtStep>& S)
 // V2.0 B1: Ohm's Law 48V / 30A (1440W) Load Shedding + Megohmmeter Isolation (PWR/06)
 static void AppendOhmCircuitSolve(TArray<FWtStep>& S)
 {
+    S.Add(Act(TEXT("flashlight_on"), TEXT(""), 0.50f)); // Raise [F] tactical worklight in dark Cargo Lift!
     S.Add(Move(-450, 175, 92, -450, 298, 152, 1.3f)); // Glance at Ohm's Law 48V / 30A Wall Plaque
     S.Add(Move(-620, 195, 92, -620, 316, 152, 1.2f));
     S.Add(Act(TEXT("interact"), TEXT("bus"), 1.0f));
@@ -299,6 +302,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
         }
         else if (Phase == 6) // L_Medical_Lower: Winch Liang -> ACU/12 -> NUR-07 Obra-Dinn Deduction -> Pod Launch!
         {
+            S.Add(Act(TEXT("flashlight_on"), TEXT(""), 0.45f));
             S.Add(Move(-480, 65, 92, -480, -90, 118, 1.4f));
             S.Add(Act(TEXT("interact"), TEXT("winch"), 3.4f));
             S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
@@ -308,6 +312,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
             S.Add(Move(-100, 0, 92, 50, -60, 145, 1.2f));
             S.Add(Move(-20, -140, 92, 50, -145, 148, 1.1f));
             AppendResonanceSolve(S);
+            S.Add(Act(TEXT("flashlight_off"), TEXT(""), 0.35f));
             S.Add(Move(65, 0, 92, 290, 40, 112, 1.0f));
             AppendDeductionSolve(S);
             S.Add(Move(700, 0, 92, 1260, 30, 120, 1.5f));
@@ -324,6 +329,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
     // =========================================================================
     if (RouteId == TEXT("lifeline"))
     {
+        S.Add(Act(TEXT("flashlight_on"), TEXT(""), 0.50f));
         AppendBoyleHydraulicsSolve(S);
         S.Add(Move(-300, 185, 92, -300, 316, 152, 1.2f));
         S.Add(Act(TEXT("interact"), TEXT("diverter"), 1.8f));
@@ -335,6 +341,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
         S.Add(Move(-100, 0, 92, 50, -60, 145, 1.2f));
         S.Add(Move(-20, -140, 92, 50, -145, 148, 1.0f));
         AppendResonanceSolve(S);
+        S.Add(Act(TEXT("flashlight_off"), TEXT(""), 0.35f));
         S.Add(Move(65, 0, 92, 290, 40, 112, 1.0f));
         S.Add(Move(112, 25, 92, 340, 20, 108, 1.2f));
         S.Add(Act(TEXT("interact"), TEXT("xiaosui_garden"), 2.4f));
@@ -358,6 +365,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
         S.Add(Act(TEXT("choice"), TEXT("nursery"), 4.6f)); // 90s Depressurization + Main Door Blast-Locked!
         S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
         AppendVentAndEclssSolve(S);
+        S.Add(Act(TEXT("flashlight_off"), TEXT(""), 0.35f));
         S.Add(Move(65, 0, 92, 340, 20, 112, 1.0f));
         S.Add(Move(112, 25, 92, 340, 20, 108, 1.2f));
         S.Add(Act(TEXT("interact"), TEXT("xiaosui_garden"), 2.4f));
@@ -401,6 +409,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
             S.Add(Move(-100, 0, 92, 120, -245, 125, 1.2f));
             S.Add(Move(120, -135, 92, 120, -245, 125, 1.2f));
             AppendMag09Solve(S, false);
+            S.Add(Act(TEXT("flashlight_off"), TEXT(""), 0.35f));
             S.Add(Move(690, 0, 92, 1380, 0, 165, 1.5f));
             S.Add(Move(955, 0, 92, 1380, 0, 165, 1.2f));
             AppendSignalSolve(S);
@@ -441,6 +450,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
             S.Add(Move(-100, 0, 92, 120, -245, 125, 1.2f));
             S.Add(Move(120, -135, 92, 120, -245, 125, 1.2f));
             AppendMag09Solve(S, true);
+            S.Add(Act(TEXT("flashlight_off"), TEXT(""), 0.35f));
             S.Add(Move(690, 0, 92, 1380, 0, 165, 1.4f));
             S.Add(Move(955, 0, 92, 1380, 0, 165, 1.2f));
             AppendSignalSolve(S);
@@ -468,6 +478,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
         const bool bNursery = (RouteId == TEXT("ferrynursery"));
         if (Phase == 0)
         {
+            S.Add(Act(TEXT("flashlight_on"), TEXT(""), 0.45f));
             S.Add(Move(260, 180, 92, 300, 298, 152, 1.4f));
             S.Add(Act(TEXT("interact"), TEXT("reader"), 1.8f));
             S.Add(Act(TEXT("choice"), TEXT("ferry"), 2.6f));
@@ -475,6 +486,7 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
             S.Add(Move(480, -135, 92, 480, -245, 128, 1.4f));
             S.Add(Act(TEXT("interact"), TEXT("reel"), 2.8f));
             S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
+            S.Add(Act(TEXT("flashlight_off"), TEXT(""), 0.35f));
             S.Add(Move(690, 0, 92, 1650, -320, 185, 1.5f)); // Enter unobstructed 270° Panoramic Glass Gallery!
             AppendMorseAndKeplerSolve(S);
             S.Add(Move(1200, -170, 92, 1290, -290, 132, 1.3f)); // Southeast Ferry Approach Beacon
@@ -563,6 +575,7 @@ void AAftertoneClinicCharacter::InitWalkthroughIfRequested()
     WtStepStarted = false;
     WtEndingArrivalMode = false;
     WtArrivalFramesLeft = 0;
+    WtMoveSpeed2D = 0.f;
     Story->LogWalkthroughRoom(Story->GetCurrentRoom());
     RefreshAllInteractables(false);
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
@@ -577,6 +590,11 @@ void AAftertoneClinicCharacter::ExecuteWalkthroughAction(const FString& Action, 
 
     if (Action == TEXT("interact"))
     {
+        if (!Arg.StartsWith(TEXT("valve_")) && !Arg.StartsWith(TEXT("liang_")) && !Arg.StartsWith(TEXT("xiaosui_")))
+        {
+            PlayFPAction(TEXT("press"), 0.78f);
+            PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_hand_rustle"), 0.40f);
+        }
         if (Arg == TEXT("liang_pumps") || Arg == TEXT("liang_garden"))
         {
             ActiveHeroSpeakerTag = (Arg == TEXT("liang_pumps")) ? TEXT("Cast_LiangQiu_Pumps") : TEXT("Cast_LiangQiu_Garden");
@@ -596,6 +614,9 @@ void AAftertoneClinicCharacter::ExecuteWalkthroughAction(const FString& Action, 
     else if (Action == TEXT("choice")) { Story->SelectChoice(FName(*Arg)); }
     else if (Action == TEXT("dismiss")) { Story->DismissDialogue(); }
     else if (Action == TEXT("toggle_earpiece")) { HandleToggleEarpiece(); }
+    else if (Action == TEXT("toggle_flashlight")) { HandleToggleFlashlight(); }
+    else if (Action == TEXT("flashlight_on")) { if (!bFlashlightOn) HandleToggleFlashlight(); }
+    else if (Action == TEXT("flashlight_off")) { if (bFlashlightOn) HandleToggleFlashlight(); }
     else if (Action == TEXT("cen_wake"))
     {
         Story->LogWalkthroughAudio(TEXT("/Game/Audio/wake_call"), 0.95f);
@@ -692,6 +713,7 @@ void AAftertoneClinicCharacter::TickWalkthrough(float DeltaSeconds)
 
     if (WtEndingArrivalMode)
     {
+        WtMoveSpeed2D = 0.f;
         --WtArrivalFramesLeft;
         if (WtArrivalFramesLeft <= 0)
         {
@@ -725,8 +747,10 @@ void AAftertoneClinicCharacter::TickWalkthrough(float DeltaSeconds)
         WtStepElapsed += DeltaSeconds;
         const float RawT = FMath::Clamp(WtStepElapsed / FMath::Max(0.05f, Step.DurationSec), 0.f, 1.f);
         const float Alpha = RawT * RawT * (3.f - 2.f * RawT);
+        const FVector PrevLoc = GetActorLocation();
         const FVector CurLoc = FMath::Lerp(WtStartLoc, Step.TargetLoc, Alpha);
         SetActorLocation(CurLoc, false, nullptr, ETeleportType::TeleportPhysics);
+        WtMoveSpeed2D = FMath::Clamp(FVector::Dist2D(PrevLoc, CurLoc) / FMath::Max(DeltaSeconds, 0.001f), 0.f, 220.f);
 
         const float EyeZ = Eyes ? Eyes->GetRelativeLocation().Z : 72.f;
         const FVector EyePos = CurLoc + FVector(0.f, 0.f, EyeZ);
@@ -744,9 +768,12 @@ void AAftertoneClinicCharacter::TickWalkthrough(float DeltaSeconds)
             ++WtStepIdx;
             WtStepStarted = false;
             WtStepElapsed = 0.f;
+            WtMoveSpeed2D = 0.f;
         }
         return;
     }
+
+    WtMoveSpeed2D = 0.f;
 
     if (Mode == TEXT("wait"))
     {
@@ -807,6 +834,7 @@ void AAftertoneClinicCharacter::TickWalkthrough(float DeltaSeconds)
     if (Mode == TEXT("phase_travel"))
     {
         const int32 NextPhase = FMath::RoundToInt(Step.TargetLoc.X);
+        Story->LogWalkthroughAudio(TEXT("/Game/V23/Audio/sfx_airlock_seal"), 0.72f);
         Story->SetWalkthroughPhase(NextPhase);
         Story->FlushWalkthroughMeta();
         ++WtStepIdx;

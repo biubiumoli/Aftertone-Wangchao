@@ -24,19 +24,23 @@ from PIL import Image, ImageDraw, ImageFont
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 SR = 48000
-W, H = 1280, 720
+W = int(os.environ.get("AFTERTONE_WT_WIDTH", "1920"))
+H = int(os.environ.get("AFTERTONE_WT_HEIGHT", "1080"))
 FPS = 24
 
 UE_ROOT = Path(__file__).resolve().parent.parent
 RAW_ROOT = UE_ROOT / "RawAssets"
-EXPORTS_DIR = (Path(os.environ.get("AFTERTONE_CINEMA_DIR", str(Path(__file__).resolve().parent.parent / "Saved/Cinema"))) / "exports")
-OUT_DIR = (Path(os.environ.get("AFTERTONE_CINEMA_DIR", str(Path(__file__).resolve().parent.parent / "Saved/Cinema"))) / "walkthroughs")
+MOVIES_DIR = UE_ROOT / "Content/Movies"
+CINEMA_AUDIO_DIR = RAW_ROOT / "CinemaAudio"
+EXPORTS_DIR = (Path(os.environ.get("AFTERTONE_CINEMA_DIR", str(UE_ROOT / "Saved/Cinema"))) / "exports")
+OUT_DIR = Path(os.environ.get("AFTERTONE_WT_OUT_DIR", str(UE_ROOT / "Saved/Cinema/walkthroughs_v23_1080p")))
 
 # Packaged macOS app writes Saved/Walkthroughs inside its sandbox container OR project Saved
 CAPTURE_ROOTS = [
+    Path(os.environ["AFTERTONE_WT_CAP_ROOT"]) if os.environ.get("AFTERTONE_WT_CAP_ROOT") else (UE_ROOT / "Saved/Walkthroughs_v23"),
+    UE_ROOT / "Saved/Walkthroughs",
     Path.home() / "Library/Containers/io.github.biubiumoli.aftertone/Data/Library/Application Support/Epic/AftertoneUE/Saved/Walkthroughs",
     Path.home() / "Library/Application Support/Epic/AftertoneUE/Saved/Walkthroughs",
-    UE_ROOT / "Saved/Walkthroughs",
 ]
 
 FONT_PATHS = [
@@ -119,7 +123,11 @@ def run_ff(args: list[str]) -> None:
 
 def resolve_ue_wav(asset_path: str) -> Path | None:
     p = asset_path.split(".")[0].strip()
-    if p.startswith("/Game/Audio/M3/"):
+    if p.startswith("/Game/V23/Audio/"):
+        cand = RAW_ROOT / "V23/Audio" / (p[len("/Game/V23/Audio/"):] + ".wav")
+        if cand.exists():
+            return cand
+    elif p.startswith("/Game/Audio/M3/"):
         cand = RAW_ROOT / "M3/Audio" / (p[len("/Game/Audio/M3/"):] + ".wav")
         if cand.exists():
             return cand
@@ -168,18 +176,24 @@ def render_title_card(kicker: str, title: str, subtitle: str, out_png: Path) -> 
     arr[..., 2] = np.clip(17 + glow * 32, 0, 255).astype(np.uint8)
     img = Image.fromarray(arr, mode="RGB")
     draw = ImageDraw.Draw(img)
-    fk = load_font(22, bold=False)
-    ft = load_font(62, bold=True)
-    fs = load_font(22, bold=False)
+    sc = W / 1280.0
+    fk = load_font(int(round(22 * sc)), bold=False)
+    ft = load_font(int(round(62 * sc)), bold=True)
+    fs = load_font(int(round(22 * sc)), bold=False)
+    fv = load_font(int(round(16 * sc)), bold=False)
 
     def center(txt: str, fnt: ImageFont.FreeTypeFont, y: int, col: tuple[int, int, int]) -> None:
         bb = draw.textbbox((0, 0), txt, font=fnt)
         draw.text(((W - (bb[2] - bb[0])) // 2, y), txt, font=fnt, fill=col)
 
-    draw.rectangle([(W // 2 - 170, H // 2 - 86), (W // 2 + 170, H // 2 - 84)], fill=(76, 198, 192))
-    center(kicker, fk, H // 2 - 128, (116, 224, 214))
-    center(title, ft, H // 2 - 62, (246, 248, 244))
-    center(subtitle, fs, H // 2 + 52, (238, 196, 102))
+    bar_w = int(round(170 * sc))
+    bar_y = H // 2 - int(round(86 * sc))
+    bar_h = max(2, int(round(2.5 * sc)))
+    draw.rectangle([(W // 2 - bar_w, bar_y), (W // 2 + bar_w, bar_y + bar_h)], fill=(76, 198, 192))
+    center(kicker, fk, H // 2 - int(round(128 * sc)), (116, 224, 214))
+    center(title, ft, H // 2 - int(round(62 * sc)), (246, 248, 244))
+    center(subtitle, fs, H // 2 + int(round(52 * sc)), (238, 196, 102))
+    center(f"余响：望潮号  v2.3.1  //  {W}×{H} {FPS}fps UE 5.8 实机通关录像", fv, H - int(round(56 * sc)), (132, 162, 174))
     img.save(out_png)
 
 
@@ -370,9 +384,14 @@ def assemble_route(route_id: str, out_name: str, kicker: str, title: str, subtit
         if mapped is not None:
             pre_events.append({"frame": mapped, "asset": ev["asset"], "gain": ev.get("gain", 0.9)})
 
-    ending_movie = EXPORTS_DIR / (meta.get("ending_movie") or f"{route_id}.mp4")
-    if not ending_movie.exists():
-        raise FileNotFoundError(f"Missing ending cinema film: {ending_movie}")
+    movie_name = meta.get("ending_movie") or f"{route_id}.mp4"
+    ending_video_only = MOVIES_DIR / movie_name
+    ending_audio_wav = CINEMA_AUDIO_DIR / f"cinema_{Path(movie_name).stem}.wav"
+    ending_muxed = EXPORTS_DIR / movie_name
+    if not ((ending_video_only.exists() and ending_audio_wav.exists()) or ending_muxed.exists()):
+        raise FileNotFoundError(
+            f"Missing ending cinema film/audio: {ending_video_only} + {ending_audio_wav} or {ending_muxed}"
+        )
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     out_mp4 = OUT_DIR / out_name
@@ -389,7 +408,7 @@ def assemble_route(route_id: str, out_name: str, kicker: str, title: str, subtit
             "-y", "-loop", "1", "-framerate", str(FPS), "-t", "3.0", "-i", str(title_png),
             "-i", str(title_wav),
             "-vf", f"scale={W}:{H},fps={FPS},format=yuv420p,fade=t=in:st=0:d=0.45,fade=t=out:st=2.55:d=0.45",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-video_track_timescale", "12288",
             "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-ac", "2", "-shortest", str(seg_title),
         ])
 
@@ -406,18 +425,27 @@ def assemble_route(route_id: str, out_name: str, kicker: str, title: str, subtit
             "-y", "-framerate", str(FPS), "-i", str(pre_dir / "f_%06d.png"),
             "-i", str(pre_wav),
             "-vf", f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,fps={FPS},format=yuv420p,fade=t=in:st=0:d=0.35,fade=t=out:st={max(0.1, pre_dur-0.45):.2f}:d=0.45",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-video_track_timescale", "12288",
             "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-ac", "2", "-shortest", str(seg_pre),
         ])
 
-        # 3. Ending cinema film (scaled to 1280x720 24fps, preserving full v1.4 emotional Qwen3-TTS audio!)
+        # 3. Ending cinema film (native 1080p 24fps + lossless 48kHz CinemaAudio WAV master!)
         seg_end = tdir / "seg_end.mp4"
-        run_ff([
-            "-y", "-i", str(ending_movie),
-            "-vf", f"scale={W}:{H},fps={FPS},format=yuv420p",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-ac", "2", str(seg_end),
-        ])
+        if ending_video_only.exists() and ending_audio_wav.exists():
+            run_ff([
+                "-y", "-i", str(ending_video_only), "-i", str(ending_audio_wav),
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-vf", f"scale={W}:{H},fps={FPS},format=yuv420p",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-video_track_timescale", "12288",
+                "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-ac", "2", "-shortest", str(seg_end),
+            ])
+        else:
+            run_ff([
+                "-y", "-i", str(ending_muxed),
+                "-vf", f"scale={W}:{H},fps={FPS},format=yuv420p",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-video_track_timescale", "12288",
+                "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-ac", "2", str(seg_end),
+            ])
 
         parts = [seg_title, seg_pre, seg_end]
 
@@ -435,7 +463,7 @@ def assemble_route(route_id: str, out_name: str, kicker: str, title: str, subtit
                 "-y", "-framerate", str(FPS), "-i", str(post_dir / "p_%06d.png"),
                 "-i", str(post_wav),
                 "-vf", f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,fps={FPS},format=yuv420p,fade=t=in:st=0:d=0.40,fade=t=out:st={max(0.1, post_dur-0.60):.2f}:d=0.60",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-pix_fmt", "yuv420p",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-video_track_timescale", "12288",
                 "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-ac", "2", "-shortest", str(seg_post),
             ])
             parts.append(seg_post)

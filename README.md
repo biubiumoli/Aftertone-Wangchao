@@ -45,12 +45,13 @@
 | --- | --- |
 | ![潮汐大厅实机画面](docs/screenshots/04_commons_3d_earth.jpg) | ![毛玻璃控制台实机画面](docs/screenshots/07_com02_frosted_hud.jpg) |
 
-## 下载与游玩（v2.3.0 · macOS Apple Silicon）
+## 下载与游玩（v2.3.1 · macOS Apple Silicon）
 
 当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-- **itch.io 官方主页（v2.3.0 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2641755`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
+- **itch.io 官方主页（v2.3.1 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2647278`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
 - **版本分支与历史镜像留档**：
+  - `v2.3.1` 代码与脚本对应 [`release/v2.3.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.1) 分支与 [`v2.3.1` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.1)（本地 `.dmg` 镜像 SHA-256 `bf6abe0d2f57f7c55935d7dafad33eb7ecdcc65acedc066254e00da245a9b33f`，约 2.5 GB）。
   - `v2.3.0` 代码与脚本对应 [`release/v2.3.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.0) 分支与 [`v2.3.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.0)（本地 `.dmg` 镜像 SHA-256 `dc2e756847bffddda0466e739b9cf30aa4dd45d70d25aa9b8c06b9e2e54fc772`，约 2.5 GB）。
   - `v2.2.0` 代码与脚本对应 [`release/v2.2.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.2.0) 分支与 [`v2.2.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.2.0)（本地 `.dmg` 镜像 SHA-256 `deb59f194265dba1217f223ec1e68fbc9b1ba6aa59021f694e10a2e4bf4af61a`，2.47 GiB）。
   - `v2.1.0` 代码与文档保留在 [`release/v2.1.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.1.0) 分支（国内百度网盘 `v2.1.0` 留档镜像 [**Aftertone_v2.1.0_macOS_arm64.dmg**](https://pan.baidu.com/s/1pqmfvM74IAUSnX8n7ZNQOQ)，提取码 `q5w4`，SHA-256 `b0e82908ff16c8ab455d1c446a6682bc017d97723f6b191cd01673f5b592cace`）。

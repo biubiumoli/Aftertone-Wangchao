@@ -371,6 +371,7 @@ private:
     int32 WtArrivalFramesLeft = 0;
     FVector WtStartLoc = FVector::ZeroVector;
     FRotator WtStartRot = FRotator::ZeroRotator;
+    float WtMoveSpeed2D = 0.f;
 
     EAftertoneInspectProp ActiveInspectProp = EAftertoneInspectProp::None;
     FRotator InspectTargetRot = FRotator::ZeroRotator;
