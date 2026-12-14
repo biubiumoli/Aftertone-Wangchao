@@ -2835,8 +2835,8 @@ void SAftertoneHUD::RebuildCircuitPanel()
     CircuitBodyBox->AddSlot().AutoHeight()
     [
         SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().FillWidth(1.f)
-        [ SNew(STextBlock).Font(MakeCJKFont(19)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("货运升降井 // PWR/06  高压母线与继电保护柜"))) ]
+        + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 12.f, 0.f)).VAlign(VAlign_Center)
+        [ SNew(STextBlock).Font(MakeCJKFont(18)).ColorAndOpacity(Amber).AutoWrapText(true).Text(FText::FromString(TEXT("货运升降井 // PWR/06  48V 直流母线与继电保护柜"))) ]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.20f, 0.24f, 0.25f, 1.f))
@@ -3345,8 +3345,8 @@ void SAftertoneHUD::RebuildTapeEditPanel()
     TapeEditBodyBox->AddSlot().AutoHeight()
     [
         SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().FillWidth(1.f)
-        [ SNew(STextBlock).Font(MakeCJKFont(18)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("声纹档案库 // MAG/09 · 16 秒实时复录与 1kHz 覆写台（源母盘只读保护）"))) ]
+        + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 12.f, 0.f)).VAlign(VAlign_Center)
+        [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("声纹档案库 // MAG/09 · 16 秒复录与 1kHz 覆写台（只读母盘）"))) ]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.20f, 0.24f, 0.25f, 1.f))
@@ -3520,8 +3520,8 @@ void SAftertoneHUD::RebuildOrbitDockPanel()
     OrbitDockBodyBox->AddSlot().AutoHeight()
     [
         SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().FillWidth(1.f)
-        [ SNew(STextBlock).Font(MakeCJKFont(17)).ColorAndOpacity(Cyan).Text(FText::FromString(TEXT("塔台导引 // CX-NAV  开普勒轨道交会指挥台（观察上方 270° 窗外潮汛号）"))) ]
+        + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 12.f, 0.f)).VAlign(VAlign_Center)
+        [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(Cyan).AutoWrapText(true).Text(FText::FromString(TEXT("塔台导引 // CX-NAV  开普勒轨道交会指挥台（观察上方 270° 窗外潮汛号）"))) ]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.20f, 0.24f, 0.25f, 1.f))
@@ -3630,8 +3630,8 @@ void SAftertoneHUD::RebuildDeductionPanel()
     DeductionBodyBox->AddSlot().AutoHeight()
     [
         SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().FillWidth(1.f)
-        [ SNew(STextBlock).Font(MakeCJKFont(18)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("第七苗圃 // NUR-07  儿童体征辨认与折叠气囊限重编组（整批核验）"))) ]
+        + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 12.f, 0.f)).VAlign(VAlign_Center)
+        [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(Amber).AutoWrapText(true).Text(FText::FromString(TEXT("第七苗圃 // NUR-07  儿童体征辨认与折叠气囊限重编组（整批核验）"))) ]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.20f, 0.24f, 0.25f, 1.f))
@@ -3641,7 +3641,7 @@ void SAftertoneHUD::RebuildDeductionPanel()
     ];
 
     DeductionBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 6.f))
-    [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("一、现场外观核对（点击人名切换；请实地观察孩子衣帽与北墙体征卡）："))) ];
+    [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Teal).AutoWrapText(true).Text(FText::FromString(TEXT("一、现场外观核对（点击人名切换；请实地观察孩子衣帽与北墙体征卡）："))) ];
 
     static const TCHAR* Prompts[3] = {
         TEXT("姜黄长袖、最高大姐头 (128cm)"),
@@ -3659,7 +3659,7 @@ void SAftertoneHUD::RebuildDeductionPanel()
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(4.f, 4.f))
-                [ SNew(STextBlock).Font(MakeCJKFont(11)).ColorAndOpacity(FLinearColor(0.80f, 0.86f, 0.86f, 1.f)).Text(FText::FromString(Prompts[q])) ]
+                [ SNew(STextBlock).Font(MakeCJKFont(11)).ColorAndOpacity(FLinearColor(0.80f, 0.86f, 0.86f, 1.f)).AutoWrapText(true).Text(FText::FromString(Prompts[q])) ]
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(4.f, 4.f))
                 [ SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(Amber).Text(FText::FromString(FString::Printf(TEXT("▶ %s  ⇄"), ShortNames[Ans]))) ]
             ]
@@ -3672,7 +3672,7 @@ void SAftertoneHUD::RebuildDeductionPanel()
     const int32 W2 = StoryPtr->GetDeductionGroupWeight(2);
     DeductionBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 6.f))
     [
-        SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity((W0 <= 45 && W1 <= 45 && W2 <= 45) ? Green : Red)
+        SNew(STextBlock).Font(MakeCJKFont(13)).AutoWrapText(true).ColorAndOpacity((W0 <= 45 && W1 <= 45 && W2 <= 45) ? Green : Red)
         .Text(FText::FromString(FString::Printf(TEXT("二、三组限重编组（每组 ≤ 45 kg，内圈三人须进气囊 A/B 且阿照不可独留）：  气囊 A %d/45kg  ｜  气囊 B %d/45kg  ｜  牵手组 %d/45kg"), W0, W1, W2)))
     ];
 
@@ -3756,8 +3756,8 @@ void SAftertoneHUD::RebuildMorseLampPanel()
     MorseLampBodyBox->AddSlot().AutoHeight()
     [
         SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().FillWidth(1.f)
-        [ SNew(STextBlock).Font(MakeCJKFont(17)).ColorAndOpacity(Brass).Text(FText::FromString(TEXT("270° 落地窗 // 黄铜光信号灯 · 亲手向窗外潮汛号打摩斯应答"))) ]
+        + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 12.f, 0.f)).VAlign(VAlign_Center)
+        [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(Brass).AutoWrapText(true).Text(FText::FromString(TEXT("270° 落地窗 // 黄铜光信号灯 · 亲手向窗外潮汛号打摩斯应答"))) ]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.20f, 0.24f, 0.25f, 1.f))
