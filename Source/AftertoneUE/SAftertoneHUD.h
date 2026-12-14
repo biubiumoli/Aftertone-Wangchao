@@ -20,6 +20,7 @@ public:
     void RebuildDynamicSections();
     void PushToast(const FString& Message);
     void ShowOpeningTitleCard(const FString& Line1, const FString& Line2, float DurationSec = 6.5f);
+    void ShowAreaBanner(const FString& Title, const FString& Subtitle, float DurationSec = 2.6f);
     void ClearTransientBanners();
 
     virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
@@ -83,7 +84,12 @@ private:
     FString OpeningLine1;
     FString OpeningLine2;
     float OpeningTimer = 0.f;
+    FString AreaBannerTitle;
+    FString AreaBannerSubtitle;
+    float AreaBannerTimer = 0.f;
+    float AreaBannerDuration = 2.6f;
     float PulsePhase = 0.f;
+    int32 ActiveJournalTab = 0; // 0=Voyage Log, 1=Acoustic Archive (8), 2=7-Ending Gallery
 
     // P0 Smooth HUD panel reveal alphas (0..1)
     float ConsoleFadeAlpha = 0.f;

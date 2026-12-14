@@ -539,3 +539,73 @@ struct FAftertoneEndingReport
     UPROPERTY(BlueprintReadOnly)
     FString MovieFileName;
 };
+
+// Phase D: Semantic focus badge categories (native CJK aerospace labels, zero Emoji dependence)
+UENUM(BlueprintType)
+enum class EAftertoneFocusCategory : uint8
+{
+    None UMETA(DisplayName = "None"),
+    Inspect UMETA(DisplayName = "Inspect"),
+    Terminal UMETA(DisplayName = "Terminal"),
+    Airlock UMETA(DisplayName = "Airlock"),
+    Talk UMETA(DisplayName = "Talk")
+};
+
+// Phase D2a/D2b: Live 60fps directional Contact Mic telemetry & signature lock-on state
+USTRUCT(BlueprintType)
+struct FAftertoneAcousticReading
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly)
+    FName SourceId = NAME_None;
+
+    UPROPERTY(BlueprintReadOnly)
+    FString Label;
+
+    UPROPERTY(BlueprintReadOnly)
+    float Strength = 0.08f;
+
+    UPROPERTY(BlueprintReadOnly)
+    float BearingDeg = 0.f;
+
+    UPROPERTY(BlueprintReadOnly)
+    float ElevationDeg = 0.f;
+
+    UPROPERTY(BlueprintReadOnly)
+    float FrequencyHz = 2.4f;
+
+    UPROPERTY(BlueprintReadOnly)
+    float LockProgress = 0.f;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bHasDirection = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bDiscoverable = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bLocked = false;
+};
+
+// Phase D2b/D2c: Static catalog metadata for the 8 station acoustic signatures
+USTRUCT(BlueprintType)
+struct FAftertoneAcousticSignatureDef
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly)
+    FName Id = NAME_None;
+
+    UPROPERTY(BlueprintReadOnly)
+    FName RoomId = NAME_None;
+
+    UPROPERTY(BlueprintReadOnly)
+    FString Title;
+
+    UPROPERTY(BlueprintReadOnly)
+    FString SectorHint;
+
+    UPROPERTY(BlueprintReadOnly)
+    FString Description;
+};

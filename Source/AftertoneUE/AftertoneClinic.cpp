@@ -263,6 +263,7 @@ void AAftertoneClinicCharacter::BeginPlay()
             Story->OnValveTurned.AddUObject(this, &AAftertoneClinicCharacter::HandleValveTurned);
             Story->OnVentTeleport.AddUObject(this, &AAftertoneClinicCharacter::HandleVentTeleport);
             Story->OnDockAimed.AddUObject(this, &AAftertoneClinicCharacter::HandleDockAimed);
+            Story->OnMajorDecision.AddUObject(this, &AAftertoneClinicCharacter::HandleMajorDecision);
             bLastRouteWasEmpty = Story->GetRoute().IsNone();
             bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
         }
@@ -1155,6 +1156,7 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
         Story->OnValveTurned.RemoveAll(this);
         Story->OnVentTeleport.RemoveAll(this);
         Story->OnDockAimed.RemoveAll(this);
+        Story->OnMajorDecision.RemoveAll(this);
     }
     if (GEngine && GEngine->GameViewport && HudViewportContainer.IsValid())
     {
@@ -1182,6 +1184,7 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
     Input->BindKey(EKeys::R, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleRecLamp);
     Input->BindKey(EKeys::G, IE_Pressed, this, &AAftertoneClinicCharacter::HandleTogglePassInspect);
     Input->BindKey(EKeys::Tab, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleJournal);
+    Input->BindKey(EKeys::H, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleMinimalHud);
     Input->BindKey(EKeys::Escape, IE_Pressed, this, &AAftertoneClinicCharacter::HandleEscapePressed);
     Input->BindKey(EKeys::SpaceBar, IE_Pressed, this, &AAftertoneClinicCharacter::HandleSpacePressed);
     Input->BindKey(EKeys::SpaceBar, IE_Released, this, &AAftertoneClinicCharacter::HandleSpaceReleased);
@@ -1536,6 +1539,15 @@ void AAftertoneClinicCharacter::HandleDockAimed(FName TargetMode)
     DockAimTarget = TargetMode;
 }
 
+void AAftertoneClinicCharacter::HandleMajorDecision(FName DecisionId)
+{
+    EmotionalBreathTimer = 2.6f;
+    if (DecisionId == TEXT("medical") || DecisionId == TEXT("relay") || DecisionId == TEXT("well") || DecisionId == TEXT("nursery"))
+    {
+        AddCameraShake(0.14f);
+    }
+}
+
 void AAftertoneClinicCharacter::OnRequestTravel(FName TargetMapName)
 {
     if (IsTravelLocked()) return;
@@ -1719,6 +1731,16 @@ void AAftertoneClinicCharacter::HandleToggleFlashlight()
         return;
     }
     bFlashlightOn = !bFlashlightOn;
+    if (bFlashlightOn)
+    {
+        FlashlightWarmupAlpha = 0.01f;
+        FPSwayOffset.Y -= 0.90f;
+    }
+    else
+    {
+        FlashlightWarmupAlpha = 0.f;
+        FPSwayOffset.Y += 0.45f;
+    }
     PlayOneShotSfx(bFlashlightOn ? TEXT("/Game/V23/Audio/sfx_flashlight_on") : TEXT("/Game/V23/Audio/sfx_flashlight_off"), 0.75f);
     RefreshFPDeviceMaterials();
 }
@@ -1759,6 +1781,18 @@ void AAftertoneClinicCharacter::HandleToggleJournal()
     bJournalOpen = !bJournalOpen;
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
     UpdateCursorMode();
+}
+
+void AAftertoneClinicCharacter::HandleToggleMinimalHud()
+{
+    if (IsTravelLocked() || IsSystemOverlayActive() || (Story && Story->IsEndingActive())) return;
+    bMinimalHud = !bMinimalHud;
+    if (HudWidget.IsValid())
+    {
+        HudWidget->PushToast(bMinimalHud
+            ? TEXT("极简电影界面：已开启（按 [H] 恢复完整战术界面）")
+            : TEXT("完整战术界面：已恢复"));
+    }
 }
 
 void AAftertoneClinicCharacter::HandleSpacePressed()
@@ -2271,6 +2305,17 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     DockAimTarget = NAME_None;
     FocusedActor.Reset();
     FocusedPrompt.Empty();
+    FocusedCategory = EAftertoneFocusCategory::None;
+    ActiveAcousticSourceId = NAME_None;
+    AcousticLockTimer = 0.f;
+    AcousticLockFlashTimer = 0.f;
+    AcousticReading = FAftertoneAcousticReading();
+    EmotionalBreathTimer = 0.f;
+    CinemaLetterboxAlpha = 0.f;
+    ZoomDofAlpha = 0.f;
+    ContactFocusAlpha = 0.f;
+    MoveAccelPitchDeg = 0.f;
+    CrouchSettlePitchDeg = 0.f;
     DoorThresholdCooldown = 2.0f;
     AppliedCursorMode = -1;
     for (float& Spin : PumpValveSpinRemaining)
@@ -2296,6 +2341,7 @@ void AAftertoneClinicCharacter::ApplyRestoredWorldState(FName RestoredRoom)
     if (AmbientVentAudio.IsValid())
     {
         AmbientVentAudio->SetVolumeMultiplier(1.0f);
+        AmbientVentAudio->SetPitchMultiplier(1.0f);
         if (!AmbientVentAudio->IsPlaying()) AmbientVentAudio->Play();
     }
     if (bIsAct1Level && BuoyLoopAudio && BuoyLoopAudio->GetSound() && !BuoyLoopAudio->IsPlaying())
@@ -2308,10 +2354,11 @@ void AAftertoneClinicCharacter::ApplyRestoredWorldState(FName RestoredRoom)
         if (PipeLeftAudio && PipeLeftAudio->GetSound() && !PipeLeftAudio->IsPlaying()) PipeLeftAudio->Play();
         if (PipeRightAudio && PipeRightAudio->GetSound() && !PipeRightAudio->IsPlaying()) PipeRightAudio->Play();
 
-        // Restore pumps emergency light & fog when rolling back before 'nursery'
+        // Restore pumps emergency light & fog when rolling back before 'nursery' or 'well' recovery
         if (!Story->HasFlag(TEXT("nursery")))
         {
             bNurseryAtmosphereApplied = false;
+            bWellRecoveryAtmosphereApplied = false;
             if (bSavedPumpsLightInit && PumpsOverheadLight.IsValid())
             {
                 PumpsOverheadLight->SetUseTemperature(bPumpsLightInitUseTemp);
@@ -2523,6 +2570,7 @@ void AAftertoneClinicCharacter::UpdateRoomTracking()
         {
             Story->SetCurrentRoom(NewRoom);
             RefreshRoomRadio(false);
+            TryTriggerAreaBanner(NewRoom);
         }
     }
     else if (bIsMedicalLowerLevel)
@@ -2532,6 +2580,7 @@ void AAftertoneClinicCharacter::UpdateRoomTracking()
         {
             Story->SetCurrentRoom(NewRoom);
             RefreshRoomRadio(false);
+            TryTriggerAreaBanner(NewRoom);
         }
     }
     else if (bIsRelayUpperLevel)
@@ -2541,8 +2590,32 @@ void AAftertoneClinicCharacter::UpdateRoomTracking()
         {
             Story->SetCurrentRoom(NewRoom);
             RefreshRoomRadio(false);
+            TryTriggerAreaBanner(NewRoom);
         }
     }
+}
+
+void AAftertoneClinicCharacter::TryTriggerAreaBanner(FName RoomId)
+{
+    if (!Story || !HudWidget.IsValid() || RoomId.IsNone()) return;
+    if (Story->IsWalkthroughActive() || bTitleScreenActive || bIntroFilmPlaying || bV23PreviewMode) return;
+    if (RoomId == TEXT("dock") || Story->HasAnnouncedRoomBanner(RoomId)) return;
+
+    Story->MarkRoomBannerAnnounced(RoomId);
+
+    FString Title = UAftertoneStorySubsystem::GetRoomDisplayNameForId(RoomId);
+    FString Subtitle = TEXT("ORBITAL STATION WANGCHAO // 420 KM LEO");
+    if (RoomId == TEXT("commons")) { Title = TEXT("潮汐大厅"); Subtitle = TEXT("SECTOR RING-00 · 中央转运与主配电环廊"); }
+    else if (RoomId == TEXT("quarters")) { Title = TEXT("轮班宿舍"); Subtitle = TEXT("SECTOR Q-04 · 乘员起居舱与应急工具柜"); }
+    else if (RoomId == TEXT("clinic")) { Title = TEXT("低温诊疗室"); Subtitle = TEXT("SECTOR C-07 · 休眠生命维持舱"); }
+    else if (RoomId == TEXT("pumps")) { Title = TEXT("潮汐泵房"); Subtitle = TEXT("SECTOR HYD-04 · 热控冷凝井与储气均压间"); }
+    else if (RoomId == TEXT("garden")) { Title = TEXT("第七苗圃"); Subtitle = TEXT("SECTOR NUR-07 · 内环儿童保育与混气生保舱"); }
+    else if (RoomId == TEXT("cradle")) { Title = TEXT("逃生艇坞"); Subtitle = TEXT("SECTOR BAY-09 · 返航撤离舱与外舷对接环"); }
+    else if (RoomId == TEXT("lift")) { Title = TEXT("货运升降井"); Subtitle = TEXT("SECTOR PWR-06 · 48V 主母线与深井货台"); }
+    else if (RoomId == TEXT("archive")) { Title = TEXT("声纹档案库"); Subtitle = TEXT("SECTOR ARC-03 · 模拟事故母盘与复录终端"); }
+    else if (RoomId == TEXT("antenna")) { Title = TEXT("外环天线"); Subtitle = TEXT("SECTOR RF-17 · 270° 全景测向与轨道引航台"); }
+
+    HudWidget->ShowAreaBanner(Title, Subtitle, 2.6f);
 }
 
 void AAftertoneClinicCharacter::UpdateM4RelayMachinery(float DeltaSeconds)
@@ -3146,12 +3219,21 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
     FPArmsRoot->SetRelativeLocation(FVector(0.f, SwayBobY + FPSwayOffset.X * 0.55f, SwayBobZ + HideDropZ + FPSwayOffset.Y * 0.45f));
     FPArmsRoot->SetRelativeRotation(FRotator(FPSwayOffset.Y * 0.8f - 12.f * FPArmsHideAlpha, FPSwayOffset.X * 1.1f, -StrafeRollDeg * 1.15f));
 
-    // Smooth tactical worklight beam with natural Alien:Isolation-style hand-turn lag!
+    // Smooth tactical worklight beam with ~120ms cold-start ramp + natural Alien:Isolation-style hand-turn lag!
     if (TacticalFlashlight && Eyes)
     {
-        const float TargetLumens = (bFlashlightOn && bVisible) ? 3800.f : 0.f;
+        if (bFlashlightOn && bVisible)
+        {
+            FlashlightWarmupAlpha = FMath::Min(1.f, FlashlightWarmupAlpha + DeltaSeconds / 0.12f);
+        }
+        else
+        {
+            FlashlightWarmupAlpha = 0.f;
+        }
+        const float WarmCurve = FMath::SmoothStep(0.f, 1.f, FlashlightWarmupAlpha);
+        const float TargetLumens = (bFlashlightOn && bVisible) ? (3800.f * WarmCurve) : 0.f;
         const float CurLumens = TacticalFlashlight->Intensity;
-        TacticalFlashlight->SetIntensity(FMath::FInterpTo(CurLumens, TargetLumens, DeltaSeconds, 18.f));
+        TacticalFlashlight->SetIntensity(FMath::FInterpTo(CurLumens, TargetLumens, DeltaSeconds, 24.f));
         FlashlightLagRot = FMath::RInterpTo(FlashlightLagRot, Eyes->GetComponentRotation(), DeltaSeconds, 14.5f);
         TacticalFlashlight->SetWorldRotation(FlashlightLagRot);
     }
@@ -3259,14 +3341,46 @@ void AAftertoneClinicCharacter::UpdateAirlockTransition(float DeltaSeconds)
         {
             AirlockFadeAlpha = 0.f;
             bAirlockTransitionIn = false;
+            if (Story)
+            {
+                TryTriggerAreaBanner(Story->GetCurrentRoom());
+            }
         }
     }
+}
+
+EAftertoneFocusCategory AAftertoneClinicCharacter::ClassifyInteractable(const AAftertoneInteractableActor* Target, const UAftertoneStorySubsystem* Story)
+{
+    if (!Target) return EAftertoneFocusCategory::None;
+    const FName Id = Target->InteractId;
+    if (Target->bIsDoor || Id == TEXT("vent_entry") || Id == TEXT("vent_exit") || Id == TEXT("nursery_gate"))
+    {
+        return EAftertoneFocusCategory::Airlock;
+    }
+    if (Id == TEXT("cen") || Id == TEXT("liang_pumps") || Id == TEXT("liang_garden") || Id == TEXT("xiaosui_garden"))
+    {
+        return EAftertoneFocusCategory::Talk;
+    }
+    if (Id == TEXT("spool") && Story && Story->HasFlag(TEXT("broadcast")) && Story->HasFlag(TEXT("seal")))
+    {
+        return EAftertoneFocusCategory::Terminal;
+    }
+    if (Id == TEXT("beacon") || Id == TEXT("bearing") || Id == TEXT("buoy") || Id == TEXT("bus")
+        || Id == TEXT("dish") || Id == TEXT("distributor") || Id == TEXT("diverter")
+        || Id == TEXT("hydraulics") || Id == TEXT("knock") || Id == TEXT("lamp")
+        || Id == TEXT("launch") || Id == TEXT("monitor") || Id == TEXT("reader")
+        || Id == TEXT("relay_lamp") || Id == TEXT("winch") || Id == TEXT("window"))
+    {
+        return EAftertoneFocusCategory::Terminal;
+    }
+    return EAftertoneFocusCategory::Inspect;
 }
 
 void AAftertoneClinicCharacter::UpdateFocusRaycast()
 {
     FocusedActor.Reset();
     FocusedPrompt.Empty();
+    FocusedCategory = EAftertoneFocusCategory::None;
     if (!CanUseWorldInteraction()) return;
 
     const FVector Start = Eyes->GetComponentLocation();
@@ -3291,6 +3405,7 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
                 {
                     FocusedActor = Target;
                     FocusedPrompt = Prompt;
+                    FocusedCategory = ClassifyInteractable(Target, Story);
                     return;
                 }
                 break;
@@ -3310,8 +3425,16 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
         const float Dist = ToPod.Size();
         if (Dist < 310.f && FVector::DotProduct(Dir, ToPod / FMath::Max(1.f, Dist)) > 0.72f)
         {
-            if (!bWakeTriggered) FocusedPrompt = TEXT("靠近呼唤，唤醒冷眠舱中的岑遥");
-            else if (bInSeatedIdle && Story) FocusedPrompt = Story->HasFlag(TEXT("cen")) ? TEXT("与岑遥继续交谈") : TEXT("与苏醒的岑遥交谈");
+            if (!bWakeTriggered)
+            {
+                FocusedPrompt = TEXT("靠近呼唤，唤醒冷眠舱中的岑遥");
+                FocusedCategory = EAftertoneFocusCategory::Talk;
+            }
+            else if (bInSeatedIdle && Story)
+            {
+                FocusedPrompt = Story->HasFlag(TEXT("cen")) ? TEXT("与岑遥继续交谈") : TEXT("与苏醒的岑遥交谈");
+                FocusedCategory = EAftertoneFocusCategory::Talk;
+            }
         }
     }
 }
@@ -3320,26 +3443,50 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
 {
     const bool bContact = Story && Story->GetEarpieceMode() == EAftertoneEarpieceMode::ContactMic;
     const float T = GetWorld()->GetTimeSeconds();
-    float TargetSignal = 0.08f;
+    if (AcousticLockFlashTimer > 0.f)
+    {
+        AcousticLockFlashTimer = FMath::Max(0.f, AcousticLockFlashTimer - DeltaSeconds);
+    }
+
+    float BestScore = 0.08f;
+    float BestRawSig = 0.08f;
+    float BestSteadyEnv = 0.f;
     float LeftPipeSig = 0.f;
     float RightPipeSig = 0.f;
+    FName BestSourceId = NAME_None;
+    FVector BestPos = FVector::ZeroVector;
+    float BestFreq = 2.4f;
+    bool BestDiscoverable = false;
+    bool bHasBest = false;
     FString BestLabel;
 
-    if (bContact)
+    if (bContact && Eyes)
     {
         const FVector EyePos = Eyes->GetComponentLocation();
         const FVector EyeFwd = Eyes->GetForwardVector();
 
-        auto SampleSource = [&](const FVector& Pos, float Radius, float PulseVal, const TCHAR* Label) -> float
+        auto SampleSource = [&](FName SrcId, const FVector& Pos, float Radius, float PulseVal, float FreqHz, bool bDiscoverable, const TCHAR* Label) -> float
         {
             const float Dist = FVector::Dist(EyePos, Pos);
             const float Prox = FMath::Clamp(1.f - (Dist - 70.f) / Radius, 0.f, 1.f);
             const float Align = FMath::Clamp(FVector::DotProduct(EyeFwd, (Pos - EyePos).GetSafeNormal()), 0.f, 1.f);
-            const float Sig = Prox * (0.45f + 0.55f * Align) * PulseVal;
-            if (Sig > TargetSignal)
+            // Separate steady geometric envelope (used for target stability & lock-on reachability across all 8 signatures)
+            // from instantaneous rhythmic pulse (used for oscilloscope animation & audio volume).
+            const float SteadyEnv = Prox * (0.45f + 0.55f * Align);
+            const float Sig = SteadyEnv * PulseVal;
+            const float StickyBonus = (SrcId == ActiveAcousticSourceId && !SrcId.IsNone() && SteadyEnv > 0.08f) ? 0.08f : 0.f;
+            const float Score = SteadyEnv + StickyBonus;
+            if (SteadyEnv > 0.08f && Score > BestScore)
             {
-                TargetSignal = Sig;
+                BestScore = Score;
+                BestSteadyEnv = SteadyEnv;
+                BestRawSig = Sig;
+                BestSourceId = SrcId;
+                BestPos = Pos;
+                BestFreq = FreqHz;
+                BestDiscoverable = bDiscoverable;
                 BestLabel = Label;
+                bHasBest = true;
             }
             return Sig;
         };
@@ -3347,19 +3494,24 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
         if (bIsClinicLevel)
         {
             const float Heart = 0.55f + 0.45f * FMath::Pow(FMath::Max(0.f, FMath::Sin(T * 4.6f)), 6.f);
-            SampleSource(FVector(0.f, 0.f, 108.f), 280.f, Heart, bInSeatedIdle ? TEXT("舱体脉冲 · 复温稳定") : TEXT("低温心跳 · 44 BPM"));
-            SampleSource(FVector(-115.f, -435.f, 125.f), 290.f, 0.50f + 0.50f * FMath::Abs(FMath::Sin(T * 2.1f)), TEXT("门后管壁 · 泵房回压震动"));
-            SampleSource(FVector(225.f, -205.f, 155.f), 230.f, 0.58f, TEXT("循环泵 · 太阳翼维持母线"));
+            SampleSource(TEXT("clinic_heart"), FVector(0.f, 0.f, 108.f), 280.f, Heart, 4.6f, true, bInSeatedIdle ? TEXT("舱体脉冲 · 复温稳定") : TEXT("低温心跳 · 44 BPM"));
+            SampleSource(TEXT("clinic_pumps_door"), FVector(-115.f, -435.f, 125.f), 290.f, 0.50f + 0.50f * FMath::Abs(FMath::Sin(T * 2.1f)), 2.1f, false, TEXT("门后管壁 · 泵房回压震动"));
+            SampleSource(TEXT("clinic_pump"), FVector(225.f, -205.f, 155.f), 230.f, 0.58f, 3.0f, false, TEXT("循环泵 · 太阳翼维持母线"));
         }
         else if (bIsAct1Level)
         {
+            const FName CurRoute = Story ? Story->GetRoute() : NAME_None;
             const float Knock = 0.40f + 0.60f * FMath::Pow(FMath::Max(0.f, FMath::Sin(T * 3.4f)), 8.f);
-            SampleSource(FVector(-440.f, 0.f, 125.f), 320.f, Knock, TEXT("气闸舱壁 · 三短一长敲击回响"));
+            SampleSource(TEXT("dock_knock"), FVector(-440.f, 0.f, 125.f), 320.f, Knock, 3.4f, true, TEXT("气闸舱壁 · 三短一长敲击回响"));
             const float Heart = 0.50f + 0.50f * FMath::Pow(FMath::Max(0.f, FMath::Sin(T * 4.6f)), 6.f);
-            SampleSource(FVector(434.f, -155.f, 125.f), 340.f, Heart, TEXT("A 路绿线 · 诊疗室低温微弱心跳"));
+            SampleSource(TEXT("commons_heart"), FVector(434.f, -155.f, 125.f), 340.f,
+                CurRoute == TEXT("relay") ? (Heart * 0.72f) : Heart, 4.6f, true,
+                CurRoute == TEXT("relay") ? TEXT("A 路绿线 · 低温维持（仅余太阳翼微弱心跳）") : TEXT("A 路绿线 · 诊疗室低温微弱心跳"));
             const float Hum = 0.55f + 0.35f * FMath::Abs(FMath::Sin(T * 6.2f));
-            SampleSource(FVector(434.f, 195.f, 125.f), 340.f, Hum, TEXT("B 路琥珀线 · 升降井配重与漏电嗡鸣"));
-            SampleSource(FVector(0.f, -345.f, 125.f), 280.f, 0.62f, TEXT("舷窗短波 · 潮汛号守听载波"));
+            SampleSource(TEXT("commons_cable"), FVector(434.f, 195.f, 125.f), 340.f,
+                CurRoute == TEXT("medical") ? (Hum * 0.62f) : Hum, 6.2f, true,
+                CurRoute == TEXT("medical") ? TEXT("B 路琥珀线 · 断电静默（升降制动锁死）") : TEXT("B 路琥珀线 · 升降井配重与漏电嗡鸣"));
+            SampleSource(TEXT("commons_window"), FVector(0.f, -345.f, 125.f), 280.f, 0.62f, 2.8f, false, TEXT("舷窗短波 · 潮汛号守听载波"));
         }
         else if (bIsMedicalLowerLevel)
         {
@@ -3370,38 +3522,38 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
             if (!bNurseryDone && !bLiangOut)
             {
                 const float Wrench = 0.50f + 0.50f * FMath::Pow(FMath::Max(0.f, FMath::Sin(T * 3.1f)), 6.f);
-                LeftPipeSig = SampleSource(FVector(-295.f, -305.f, 135.f), 340.f, Wrench, TEXT("左管 · 井底咳嗽与扳手轻敲"));
+                LeftPipeSig = SampleSource(TEXT("pumps_wrench"), FVector(-295.f, -305.f, 135.f), 340.f, Wrench, 3.1f, true, TEXT("左管 · 井底咳嗽与扳手轻敲"));
             }
             const float Taps = 0.45f + 0.55f * FMath::Abs(FMath::Sin(T * 5.2f));
-            RightPipeSig = SampleSource(FVector(-225.f, -305.f, 135.f), 340.f, Taps, TEXT("右管 · 六根手指雨点般轻敲"));
+            RightPipeSig = SampleSource(TEXT("garden_knock"), FVector(-225.f, -305.f, 135.f), 340.f, Taps, 5.2f, true, TEXT("右管 · 六根手指雨点般轻敲"));
 
             if (Story && !Story->IsPumpValveFixed(0))
             {
                 const FVector V0Loc = (PumpValveActors.IsValidIndex(0) && PumpValveActors[0].IsValid())
                     ? PumpValveActors[0]->GetActorLocation()
                     : FVector(-775.f, 312.f, 134.f);
-                SampleSource(V0Loc, 420.f, 0.84f + 0.14f * FMath::Sin(T * 12.f), TEXT("北西手轮阀 V-01 · 高压蒸汽强烈泄漏！快拧紧！"));
+                SampleSource(TEXT("valve_0"), V0Loc, 420.f, 0.84f + 0.14f * FMath::Sin(T * 12.f), 11.5f, false, TEXT("北西手轮阀 V-01 · 高压蒸汽强烈泄漏！快拧紧！"));
             }
             if (Story && !Story->IsPumpValveFixed(2))
             {
                 const FVector V2Loc = (PumpValveActors.IsValidIndex(2) && PumpValveActors[2].IsValid())
                     ? PumpValveActors[2]->GetActorLocation()
                     : FVector(-150.f, -312.f, 134.f);
-                SampleSource(V2Loc, 420.f, 0.84f + 0.14f * FMath::Cos(T * 11.f), TEXT("南东手轮阀 V-03 · 高压蒸汽强烈泄漏！快拧紧！"));
+                SampleSource(TEXT("valve_2"), V2Loc, 420.f, 0.84f + 0.14f * FMath::Cos(T * 11.f), 10.8f, false, TEXT("南东手轮阀 V-03 · 高压蒸汽强烈泄漏！快拧紧！"));
             }
             if (Story && Story->IsInsideVentTunnel())
             {
                 const float BelowTap = 0.55f + 0.45f * FMath::Pow(FMath::Max(0.f, FMath::Sin(T * 3.4f)), 6.f);
-                SampleSource(FVector(-160.f, 0.f, 380.f), 360.f, BelowTap, TEXT("通风管格栅下方 · 梁秋在检修井轻敲管壁"));
+                SampleSource(TEXT("pumps_wrench"), FVector(-160.f, 0.f, 380.f), 360.f, BelowTap, 3.4f, true, TEXT("通风管格栅下方 · 梁秋在检修井轻敲管壁"));
             }
             if (Story && Story->GetPressureState().bBypassLeakOpen && !Story->HasFlag(TEXT("pressure")))
             {
-                SampleSource(FVector(-600.f, 295.f, 145.f), 320.f, 0.78f, TEXT("均压台旁通 · 高压储气管路嘶嘶泄压"));
+                SampleSource(TEXT("hyd_bypass"), FVector(-600.f, 295.f, 145.f), 320.f, 0.78f, 9.5f, false, TEXT("均压台旁通 · 高压储气管路嘶嘶泄压"));
             }
             if (!bResonanceDone)
             {
                 const float GateTap = 0.40f + 0.60f * FMath::Pow(FMath::Max(0.f, FMath::Sin(T * 3.8f)), 6.f);
-                SampleSource(FVector(65.f, 0.f, 130.f), 320.f, GateTap, TEXT("苗圃隔门 · 门后三短一长轻敲回音"));
+                SampleSource(TEXT("garden_knock"), FVector(65.f, 0.f, 130.f), 320.f, GateTap, 3.8f, true, TEXT("苗圃隔门 · 门后三短一长轻敲回音"));
             }
         }
         else if (bIsRelayUpperLevel)
@@ -3410,21 +3562,114 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
             if (!bCircuitDone)
             {
                 const float Arc = 0.55f + 0.45f * FMath::Abs(FMath::Sin(T * 7.8f));
-                SampleSource(FVector(-620.f, 305.f, 145.f), 340.f, Arc, TEXT("PWR/06 配电柜 · 0.2 MΩ 漏电跳闸嗡鸣"));
+                SampleSource(TEXT("lift_circuit"), FVector(-620.f, 305.f, 145.f), 340.f, Arc, 7.8f, false, TEXT("PWR/06 配电柜 · 0.2 MΩ 漏电跳闸嗡鸣"));
             }
-            SampleSource(FVector(-480.f, -90.f, 110.f), 360.f, 0.48f + 0.32f * FMath::Sin(T * 2.2f), TEXT("深井配重链 · 封存货台牵引钢索"));
-            SampleSource(FVector(120.f, -245.f, 120.f), 300.f, 0.56f, TEXT("事故母盘机 · 模拟磁头与底噪震动"));
-            SampleSource(FVector(1040.f, 0.f, 125.f), 380.f, 0.66f + 0.24f * FMath::Sin(T * 4.4f), TEXT("外环阵列 · K07 远距载波锁相脉冲"));
+            SampleSource(TEXT("lift_cable"), FVector(-480.f, -90.f, 110.f), 360.f, 0.48f + 0.32f * FMath::Sin(T * 2.2f), 2.2f, false, TEXT("深井配重链 · 封存货台牵引钢索"));
+            SampleSource(TEXT("archive_tape"), FVector(120.f, -245.f, 120.f), 300.f, 0.56f, 5.0f, true, TEXT("事故母盘机 · 模拟磁头与底噪震动"));
+            SampleSource(TEXT("antenna_k07"), FVector(1040.f, 0.f, 125.f), 380.f, 0.66f + 0.24f * FMath::Sin(T * 4.4f), 4.4f, true, TEXT("外环阵列 · K07 远距载波锁相脉冲"));
         }
     }
     else
     {
-        TargetSignal = 0.16f + 0.08f * FMath::Sin(T * 3.1f);
+        BestRawSig = 0.16f + 0.08f * FMath::Sin(T * 3.1f);
         BestLabel = TEXT("公开频段 · 静默守听");
     }
 
-    AcousticMeterLevel = FMath::FInterpTo(AcousticMeterLevel, FMath::Clamp(TargetSignal, 0.04f, 1.f), DeltaSeconds, 8.f);
+    AcousticMeterLevel = FMath::FInterpTo(AcousticMeterLevel, FMath::Clamp(BestRawSig, 0.04f, 1.f), DeltaSeconds, 8.f);
     ContactSignalLabel = BestLabel;
+
+    // Populate live 60fps directional oscilloscope reading & steady-aim signature lock-on (zero OnStateChanged spam!)
+    if (bContact && bHasBest && Eyes)
+    {
+        if (BestSourceId != ActiveAcousticSourceId)
+        {
+            ActiveAcousticSourceId = BestSourceId;
+            AcousticLockTimer = 0.f;
+        }
+        const FVector LocalPos = Eyes->GetComponentTransform().InverseTransformPosition(BestPos);
+        const FVector LocalDir = LocalPos.GetSafeNormal();
+        const float RawBearing = FMath::RadiansToDegrees(FMath::Atan2(LocalDir.Y, LocalDir.X));
+        const float HorizLen = FMath::Max(0.001f, FMath::Sqrt(LocalDir.X * LocalDir.X + LocalDir.Y * LocalDir.Y));
+        const float RawElev = FMath::RadiansToDegrees(FMath::Atan2(LocalDir.Z, HorizLen));
+
+        if (!AcousticReading.bHasDirection)
+        {
+            AcousticReading.BearingDeg = RawBearing;
+            AcousticReading.ElevationDeg = RawElev;
+        }
+        else
+        {
+            const float DeltaB = FMath::FindDeltaAngleDegrees(AcousticReading.BearingDeg, RawBearing);
+            AcousticReading.BearingDeg = FMath::UnwindDegrees(AcousticReading.BearingDeg + DeltaB * FMath::Clamp(DeltaSeconds * 11.f, 0.f, 1.f));
+            AcousticReading.ElevationDeg = FMath::FInterpTo(AcousticReading.ElevationDeg, RawElev, DeltaSeconds, 10.f);
+        }
+
+        AcousticReading.SourceId = BestSourceId;
+        AcousticReading.Label = BestLabel;
+        AcousticReading.Strength = AcousticMeterLevel;
+        AcousticReading.FrequencyHz = BestFreq;
+        AcousticReading.bHasDirection = true;
+        AcousticReading.bDiscoverable = BestDiscoverable;
+
+        if (BestDiscoverable && Story && !Story->IsWalkthroughActive() && CanUseWorldInteraction())
+        {
+            const bool bInVoyage = Story->HasAcousticInCurrentVoyage(BestSourceId);
+            const bool bInArchive = Story->HasAcousticInArchive(BestSourceId);
+            if (!bInVoyage || !bInArchive)
+            {
+                // Lock-on uses steady geometric proximity+alignment envelope (>= 0.46 within ±24 deg) so pulsed knocks/heartbeats ALWAYS reach 1.30s!
+                if (BestSteadyEnv >= 0.46f && FMath::Abs(RawBearing) <= 24.f)
+                {
+                    AcousticLockTimer = FMath::Min(1.30f, AcousticLockTimer + DeltaSeconds);
+                    if (AcousticLockTimer >= 1.30f)
+                    {
+                        if (Story->DiscoverAcousticSignature(BestSourceId))
+                        {
+                            PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_duplex_lock"), 0.58f);
+                            AcousticLockFlashTimer = 1.6f;
+                        }
+                        else
+                        {
+                            // Reset lock progress on persistence failure so retry requires an intentional re-hold instead of 60fps disk spam
+                            AcousticLockTimer = 0.f;
+                        }
+                    }
+                }
+                else
+                {
+                    AcousticLockTimer = FMath::Max(0.f, AcousticLockTimer - DeltaSeconds * 0.55f);
+                }
+                AcousticReading.LockProgress = FMath::Clamp(AcousticLockTimer / 1.30f, 0.f, 1.f);
+            }
+            else
+            {
+                AcousticReading.LockProgress = 1.f;
+            }
+            AcousticReading.bLocked = Story->HasAcousticInCurrentVoyage(BestSourceId) && Story->HasAcousticInArchive(BestSourceId);
+        }
+        else
+        {
+            AcousticLockTimer = FMath::Max(0.f, AcousticLockTimer - DeltaSeconds * 1.2f);
+            AcousticReading.LockProgress = 0.f;
+            AcousticReading.bLocked = (!Story || !Story->IsWalkthroughActive())
+                && BestDiscoverable && Story && Story->HasAcousticInArchive(BestSourceId);
+        }
+    }
+    else
+    {
+        ActiveAcousticSourceId = NAME_None;
+        AcousticLockTimer = FMath::Max(0.f, AcousticLockTimer - DeltaSeconds * 1.5f);
+        AcousticReading.SourceId = NAME_None;
+        AcousticReading.Label = BestLabel;
+        AcousticReading.Strength = AcousticMeterLevel;
+        AcousticReading.BearingDeg = 0.f;
+        AcousticReading.ElevationDeg = 0.f;
+        AcousticReading.FrequencyHz = bContact ? 2.0f : 1.6f;
+        AcousticReading.LockProgress = 0.f;
+        AcousticReading.bHasDirection = false;
+        AcousticReading.bDiscoverable = false;
+        AcousticReading.bLocked = false;
+    }
 
     if (bTitleScreenActive || bIntroFilmPlaying)
     {
@@ -3438,18 +3683,29 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
         return;
     }
 
+    // D3 Contact Mic target-focus ducking: further hush non-target ambience when homing in on a strong signal!
+    const bool bStrongFocus = bContact && AcousticReading.Strength > 0.35f;
     if (RadioAudio && (!Story || !Story->IsEndingActive()))
     {
-        RadioAudio->SetVolumeMultiplier(FMath::FInterpTo(RadioAudio->VolumeMultiplier, bContact ? 0.015f : 0.14f, DeltaSeconds, 6.f));
+        const float TargetRadioVol = bStrongFocus ? 0.008f : (bContact ? 0.015f : 0.14f);
+        RadioAudio->SetVolumeMultiplier(FMath::FInterpTo(RadioAudio->VolumeMultiplier, TargetRadioVol, DeltaSeconds, 6.f));
     }
     if (ContactHeartbeatAudio)
     {
-        const float TargetHbVol = (bContact && !bIsMedicalLowerLevel) ? FMath::Clamp(TargetSignal * 0.92f, 0.08f, 0.92f) : 0.f;
+        const float TargetHbVol = (bContact && !bIsMedicalLowerLevel) ? FMath::Clamp(BestRawSig * 0.92f, 0.08f, 0.92f) : 0.f;
         ContactHeartbeatAudio->SetVolumeMultiplier(FMath::FInterpTo(ContactHeartbeatAudio->VolumeMultiplier, TargetHbVol, DeltaSeconds, 6.f));
     }
     if (AmbientVentAudio.IsValid() && (!Story || !Story->IsEndingActive()))
     {
-        AmbientVentAudio->SetVolumeMultiplier(FMath::FInterpTo(AmbientVentAudio->VolumeMultiplier, bContact ? 0.25f : 1.0f, DeltaSeconds, 5.f));
+        const float TargetAmbVol = bStrongFocus ? 0.14f : (bContact ? 0.25f : 1.0f);
+        AmbientVentAudio->SetVolumeMultiplier(FMath::FInterpTo(AmbientVentAudio->VolumeMultiplier, TargetAmbVol, DeltaSeconds, 5.f));
+        // D4 Flag-derived acoustic ambience shift in Act 1 Commons after choosing A-route vs B-route
+        if (bIsAct1Level && Story)
+        {
+            const FName R = Story->GetRoute();
+            const float TargetPitch = (R == TEXT("medical")) ? 0.96f : ((R == TEXT("relay")) ? 1.06f : 1.0f);
+            AmbientVentAudio->SetPitchMultiplier(FMath::FInterpTo(AmbientVentAudio->PitchMultiplier, TargetPitch, DeltaSeconds, 2.0f));
+        }
     }
     if (BuoyLoopAudio && bIsAct1Level)
     {
@@ -3520,16 +3776,24 @@ void AAftertoneClinicCharacter::UpdateAdaptiveBgm(float DeltaSeconds)
         }
     }
 
-    // Automatic respectful ducking under Contact Mic [Q] and character speech
+    // Automatic respectful ducking under Contact Mic [Q], character speech & post-decision emotional breath (D3)
+    if (EmotionalBreathTimer > 0.f)
+    {
+        EmotionalBreathTimer = FMath::Max(0.f, EmotionalBreathTimer - DeltaSeconds);
+    }
     float TargetVol = BaseVol;
     if (Story && Story->GetEarpieceMode() == EAftertoneEarpieceMode::ContactMic)
     {
-        TargetVol *= 0.22f;
+        TargetVol *= (AcousticReading.Strength > 0.35f) ? 0.14f : 0.22f;
     }
     const bool bVoiceSpeaking = (VoiceAudio && VoiceAudio->IsPlaying()) || HeroSpeechTimer > 0.f || bPlayingSpeechFace;
     if (bVoiceSpeaking)
     {
-        TargetVol *= 0.36f;
+        TargetVol *= 0.34f;
+    }
+    if (EmotionalBreathTimer > 0.f)
+    {
+        TargetVol *= 0.14f;
     }
 
     // Smooth crossfade when switching BGM theme
@@ -3586,7 +3850,9 @@ void AAftertoneClinicCharacter::UpdateAdaptiveBgm(float DeltaSeconds)
             }
         }
     }
-    CurrentBgmVol = FMath::FInterpTo(CurrentBgmVol, TargetVol, DeltaSeconds, 2.2f);
+    // Staggered attack (6.2) vs cinematic release (1.45) for smooth voice/music ducking!
+    const float BgmInterpRate = (TargetVol < CurrentBgmVol) ? 6.2f : 1.45f;
+    CurrentBgmVol = FMath::FInterpTo(CurrentBgmVol, TargetVol, DeltaSeconds, BgmInterpRate);
     BgmAudio->SetVolumeMultiplier(CurrentBgmVol);
     if (CurrentBgmVol < 0.004f && TargetVol <= 0.f && (bBgmPlaybackActive || BgmAudio->IsPlaying()))
     {
@@ -3805,6 +4071,88 @@ void AAftertoneClinicCharacter::PlayOneShotSfx(const TCHAR* AssetPath, float Vol
     }
 }
 
+void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float Speed2D, bool bFreeWalk, bool bInVent, bool bConsoleOpen, bool bWindowConsole)
+{
+    if (!Eyes) return;
+
+    const float TargetFov = IsInspectingProp() ? 50.f
+        : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 61.f : 67.f));
+    Eyes->SetFieldOfView(FMath::FInterpTo(Eyes->FieldOfView, TargetFov, DeltaSeconds, 8.5f));
+
+    // Aspect-safe 2.39:1 cinematic letterbox ONLY during staged Clinic Cen Yao awakening (never on normal dialogue or MP4 cinema)
+    const bool bStagedAwakening = bIsClinicLevel && bWakeTriggered && !bInSeatedIdle
+        && !IsSystemOverlayActive() && !bJournalOpen
+        && !(Story && (Story->IsEndingActive() || Story->IsWalkthroughActive()));
+    const float TargetLetterbox = bStagedAwakening ? 1.f : 0.f;
+    CinemaLetterboxAlpha = FMath::FInterpTo(CinemaLetterboxAlpha, TargetLetterbox, DeltaSeconds, bStagedAwakening ? 2.4f : 3.2f);
+
+    // Restrained, selective post-process overrides (NEVER touch AutoExposure/Lumen/Bloom/CA/Grain; release cleanly when idle!)
+    const float TargetInspectDof = IsInspectingProp() ? 1.0f : 0.0f;
+    InspectDofAlpha = FMath::FInterpTo(InspectDofAlpha, TargetInspectDof, DeltaSeconds, 8.0f);
+
+    const float TargetZoomDof = (bZoomInspect && !IsInspectingProp() && bFreeWalk) ? 1.0f : 0.0f;
+    ZoomDofAlpha = FMath::FInterpTo(ZoomDofAlpha, TargetZoomDof, DeltaSeconds, 8.0f);
+    if (bZoomInspect && !IsInspectingProp() && bFreeWalk && GetWorld())
+    {
+        const FVector Start = Eyes->GetComponentLocation();
+        const FVector End = Start + Eyes->GetForwardVector() * 4000.f;
+        FCollisionQueryParams Params(SCENE_QUERY_STAT(AftertoneZoomDof), false, this);
+        FHitResult Hit;
+        const float RawDist = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)
+            ? FMath::Clamp(Hit.Distance, 60.f, 3800.f)
+            : 1200.f;
+        ZoomFocusDistCm = FMath::FInterpTo(ZoomFocusDistCm, RawDist, DeltaSeconds, 9.0f);
+    }
+
+    const bool bContactMode = (Story && Story->GetEarpieceMode() == EAftertoneEarpieceMode::ContactMic && bFreeWalk);
+    ContactFocusAlpha = FMath::FInterpTo(ContactFocusAlpha, bContactMode ? 1.0f : 0.0f, DeltaSeconds, 5.5f);
+
+    const float CombinedWeight = FMath::Max3(InspectDofAlpha, ZoomDofAlpha, ContactFocusAlpha);
+    FPostProcessSettings& PP = Eyes->PostProcessSettings;
+    if (CombinedWeight <= 0.005f)
+    {
+        Eyes->PostProcessBlendWeight = 0.f;
+        PP.bOverride_DepthOfFieldFocalDistance = false;
+        PP.bOverride_DepthOfFieldFstop = false;
+        PP.bOverride_DepthOfFieldSensorWidth = false;
+        PP.bOverride_VignetteIntensity = false;
+        PP.bOverride_ColorSaturation = false;
+        return;
+    }
+
+    Eyes->PostProcessBlendWeight = 1.0f;
+    const bool bNeedDof = (InspectDofAlpha > 0.01f || ZoomDofAlpha > 0.01f);
+    PP.bOverride_DepthOfFieldFocalDistance = bNeedDof;
+    PP.bOverride_DepthOfFieldFstop = bNeedDof;
+    PP.bOverride_DepthOfFieldSensorWidth = bNeedDof;
+    if (bNeedDof)
+    {
+        if (InspectDofAlpha >= ZoomDofAlpha)
+        {
+            const float PropFocusCm = InspectPivot ? FMath::Max(16.f, InspectPivot->GetRelativeLocation().X) : 32.f;
+            PP.DepthOfFieldFocalDistance = PropFocusCm;
+            PP.DepthOfFieldFstop = FMath::Lerp(16.f, 3.2f, InspectDofAlpha);
+        }
+        else
+        {
+            PP.DepthOfFieldFocalDistance = ZoomFocusDistCm;
+            PP.DepthOfFieldFstop = FMath::Lerp(16.f, 4.8f, ZoomDofAlpha);
+        }
+        PP.DepthOfFieldSensorWidth = 36.f;
+    }
+
+    PP.bOverride_VignetteIntensity = true;
+    PP.VignetteIntensity = 0.30f + 0.18f * InspectDofAlpha + 0.10f * ZoomDofAlpha + 0.08f * ContactFocusAlpha;
+
+    const bool bNeedSat = (ContactFocusAlpha > 0.01f);
+    PP.bOverride_ColorSaturation = bNeedSat;
+    if (bNeedSat)
+    {
+        const float Sat = FMath::Lerp(1.0f, 0.86f, ContactFocusAlpha);
+        PP.ColorSaturation = FVector4(Sat, Sat, Sat, 1.0f);
+    }
+}
+
 void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
@@ -3873,8 +4221,28 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
         {
             if (AController* Ctrl = GetController()) Ctrl->SetControlRotation(V23PreviewRot);
         }
+        // D1 Subtle walk start/stop & crouch settle weight (restrained, disabled in preview/walkthrough)
+        if (!bV23PreviewMode && !bWtActive)
+        {
+            const float Accel = (Speed2D - PrevSpeed2D) / FMath::Max(0.005f, DeltaSeconds);
+            PrevSpeed2D = Speed2D;
+            const float TargetAccelPitch = bFreeWalk ? FMath::Clamp(-Accel * 0.00045f, -0.26f, 0.26f) : 0.f;
+            MoveAccelPitchDeg = FMath::FInterpTo(MoveAccelPitchDeg, TargetAccelPitch, DeltaSeconds, 8.5f);
+            if (bIsCrouched != bWasCrouchedPrev)
+            {
+                CrouchSettlePitchDeg = bIsCrouched ? -0.55f : 0.35f;
+                bWasCrouchedPrev = bIsCrouched;
+            }
+            CrouchSettlePitchDeg = FMath::FInterpTo(CrouchSettlePitchDeg, 0.f, DeltaSeconds, 7.5f);
+        }
+        else
+        {
+            PrevSpeed2D = Speed2D;
+            MoveAccelPitchDeg = 0.f;
+            CrouchSettlePitchDeg = 0.f;
+        }
         FRotator CamRot = bV23PreviewMode ? V23PreviewRot : GetControlRotation();
-        CamRot.Pitch += ShakePitch;
+        CamRot.Pitch += ShakePitch + MoveAccelPitchDeg + CrouchSettlePitchDeg;
         CamRot.Yaw += ShakeYaw;
         CamRot.Roll += StrafeRollDeg + ShakeRoll;
         Eyes->SetWorldRotation(CamRot);
@@ -3930,22 +4298,7 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
             return;
         }
 
-        const float TargetFov = IsInspectingProp() ? 50.f
-            : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 61.f : 67.f));
-        Eyes->SetFieldOfView(FMath::FInterpTo(Eyes->FieldOfView, TargetFov, DeltaSeconds, 8.5f));
-
-        const float TargetDof = IsInspectingProp() ? 1.0f : 0.0f;
-        InspectDofAlpha = FMath::FInterpTo(InspectDofAlpha, TargetDof, DeltaSeconds, 8.0f);
-        Eyes->PostProcessBlendWeight = InspectDofAlpha;
-        const float PropFocusCm = InspectPivot ? FMath::Max(16.f, InspectPivot->GetRelativeLocation().X) : 32.f;
-        Eyes->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
-        Eyes->PostProcessSettings.DepthOfFieldFocalDistance = PropFocusCm;
-        Eyes->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
-        Eyes->PostProcessSettings.DepthOfFieldFstop = FMath::Lerp(16.f, 3.2f, InspectDofAlpha);
-        Eyes->PostProcessSettings.bOverride_DepthOfFieldSensorWidth = true;
-        Eyes->PostProcessSettings.DepthOfFieldSensorWidth = 36.f;
-        Eyes->PostProcessSettings.bOverride_VignetteIntensity = true;
-        Eyes->PostProcessSettings.VignetteIntensity = FMath::Lerp(0.30f, 0.50f, InspectDofAlpha);
+        UpdateCinematicCamera(DeltaSeconds, Speed2D, bFreeWalk, bInVent, bConsoleOpen, bWindowConsole);
     }
 
     if (bIsClinicLevel && bWakeTriggered && ActiveCenYaoPlayer)
@@ -4021,7 +4374,7 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
     UpdateM4RelayMachinery(DeltaSeconds);
     UpdateV20WorldEffects(DeltaSeconds);
 
-    // Dynamic A2 Depressurization Atmosphere (apply static color/fog once on transition; pulse intensity only per tick!)
+    // Dynamic A2 Depressurization vs A1 Stabilized Well Recovery Atmosphere (derived strictly from persisted flags -> F9-reversible!)
     if (bIsMedicalLowerLevel && Story && Story->HasFlag(TEXT("nursery")))
     {
         const float T = GetWorld()->GetTimeSeconds();
@@ -4029,6 +4382,7 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
         if (!bNurseryAtmosphereApplied)
         {
             bNurseryAtmosphereApplied = true;
+            bWellRecoveryAtmosphereApplied = false;
             if (PumpsOverheadLight.IsValid())
             {
                 PumpsOverheadLight->SetUseTemperature(false);
@@ -4043,6 +4397,19 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
         if (PumpsOverheadLight.IsValid())
         {
             PumpsOverheadLight->SetIntensity(1750.f * Pulse);
+        }
+    }
+    else if (bIsMedicalLowerLevel && Story && Story->HasFlag(TEXT("well")) && Story->HasFlag(TEXT("rescuedLiang")))
+    {
+        if (!bWellRecoveryAtmosphereApplied && PumpsOverheadLight.IsValid())
+        {
+            bWellRecoveryAtmosphereApplied = true;
+            PumpsOverheadLight->SetUseTemperature(false);
+            PumpsOverheadLight->SetLightColor(FLinearColor(0.76f, 0.96f, 1.0f, 1.0f));
+            if (bSavedPumpsLightInit && PumpsLightInitIntensity > 1.f)
+            {
+                PumpsOverheadLight->SetIntensity(PumpsLightInitIntensity * 1.08f);
+            }
         }
     }
 

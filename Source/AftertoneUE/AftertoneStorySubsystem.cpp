@@ -12,9 +12,8 @@
 void UAftertoneStorySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
-    LoadUnlockedEndings();
-    ResetNewVoyage();
 
+    // Parse -Walkthrough BEFORE loading persistent user archives so automated walkthrough runs are 100% isolated & deterministic!
     FString WtName;
     if (FParse::Value(FCommandLine::Get(), TEXT("-Walkthrough="), WtName) && !WtName.IsEmpty())
     {
@@ -31,8 +30,16 @@ void UAftertoneStorySubsystem::Initialize(FSubsystemCollectionBase& Collection)
         }
         IFileManager::Get().MakeDirectory(*WalkthroughOutDir, true);
         UE_LOG(LogTemp, Display, TEXT("[Walkthrough] Active=%s OutDir=%s"), *WalkthroughId.ToString(), *WalkthroughOutDir);
+        UnlockedEndings.Empty();
+        UnlockedAcoustics.Empty();
+        ResetNewVoyage();
         PrepareWalkthroughBranchState(WalkthroughId);
+        return;
     }
+
+    LoadUnlockedEndings();
+    LoadUnlockedAcoustics();
+    ResetNewVoyage();
 }
 
 void UAftertoneStorySubsystem::ResetNewVoyage()
@@ -46,6 +53,7 @@ void UAftertoneStorySubsystem::ResetNewVoyage()
     PendingRestoreRoom = NAME_None;
     Flags.Empty();
     VisitedRooms.Empty();
+    AnnouncedBannerRooms.Empty();
     Journal.Empty();
     ActiveDialogue = FAftertoneDialogueCard();
     ResetTransientPuzzleStates();
@@ -2776,7 +2784,7 @@ void UAftertoneStorySubsystem::LoadUnlockedEndings()
     }
 }
 
-void UAftertoneStorySubsystem::SaveUnlockedEndings() const
+bool UAftertoneStorySubsystem::SaveUnlockedEndings() const
 {
     TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
     TArray<TSharedPtr<FJsonValue>> Arr;
@@ -2787,12 +2795,211 @@ void UAftertoneStorySubsystem::SaveUnlockedEndings() const
     Root->SetArrayField(TEXT("endings"), Arr);
     FString OutStr;
     TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OutStr);
-    if (FJsonSerializer::Serialize(Root, Writer))
+    if (!FJsonSerializer::Serialize(Root, Writer))
     {
-        const FString Path = GetEndingsFilePath();
-        IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
-        FFileHelper::SaveStringToFile(OutStr, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+        UE_LOG(LogTemp, Warning, TEXT("[Aftertone] Failed to serialize aftertone_endings.json"));
+        return false;
     }
+
+    const FString Path = GetEndingsFilePath();
+    const FString TmpPath = Path + TEXT(".tmp");
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    if (!FFileHelper::SaveStringToFile(OutStr, *TmpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[Aftertone] Failed to write temp endings file: %s"), *TmpPath);
+        return false;
+    }
+    if (!IFileManager::Get().Move(*Path, *TmpPath, /*bReplace=*/true, /*bEvenIfReadOnly=*/true, /*bAttributes=*/false, /*bDoNotRetryOrError=*/false))
+    {
+        IFileManager::Get().Delete(*TmpPath, false, true, true);
+        UE_LOG(LogTemp, Warning, TEXT("[Aftertone] Failed to atomically replace endings file: %s"), *Path);
+        return false;
+    }
+    return true;
+}
+
+FString UAftertoneStorySubsystem::GetAcousticsFilePath() const
+{
+    return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"), TEXT("aftertone_acoustics.json"));
+}
+
+const TArray<FAftertoneAcousticSignatureDef>& UAftertoneStorySubsystem::GetAcousticArchiveCatalog()
+{
+    static const TArray<FAftertoneAcousticSignatureDef> Catalog = []()
+    {
+        TArray<FAftertoneAcousticSignatureDef> Out;
+        auto Add = [&](const TCHAR* Id, const TCHAR* RoomId, const TCHAR* Title, const TCHAR* SectorHint, const TCHAR* Desc)
+        {
+            FAftertoneAcousticSignatureDef D;
+            D.Id = FName(Id);
+            D.RoomId = FName(RoomId);
+            D.Title = Title;
+            D.SectorHint = SectorHint;
+            D.Description = Desc;
+            Out.Add(MoveTemp(D));
+        };
+        Add(TEXT("dock_knock"), TEXT("dock"),
+            TEXT("气闸舱壁 · 三短一长敲击回响"),
+            TEXT("回收气闸 AX-01 · 东侧主舱壁"),
+            TEXT("靠泊后穿过钢壁传来的稳定节律敲击（三短一长），打破了循环三年的报零广播，证明望潮号内仍有活人。"));
+        Add(TEXT("commons_heart"), TEXT("commons"),
+            TEXT("A 路绿线 · 诊疗室 44 BPM 低温心跳"),
+            TEXT("潮汐大厅 RING-00 · 东南诊疗室气密门"),
+            TEXT("透过隔墙传来的微弱生物脉动。即使主母线断电，低温诊疗室的太阳翼维持回路仍在艰难保住舱内生命体征。"));
+        Add(TEXT("commons_cable"), TEXT("commons"),
+            TEXT("B 路琥珀线 · 升降井配重与漏电嗡鸣"),
+            TEXT("潮汐大厅 RING-00 · 东北货运升降井门"),
+            TEXT("货运井裸钢缆与 48V 母线故障产生的低频共振，指向望潮号上层通往声纹档案库与外环天线的唯一链路。"));
+        Add(TEXT("clinic_heart"), TEXT("clinic"),
+            TEXT("C-07 冷眠舱 · 复温循环泵与脉搏"),
+            TEXT("低温诊疗室 C-07 · 中央冷眠舱"),
+            TEXT("岑遥的复温脉搏与循环泵叠合出的平稳谐波。她把最后一点维持功率留到最后一刻，只为守住那份被改写的名单。"));
+        Add(TEXT("pumps_wrench"), TEXT("pumps"),
+            TEXT("潮汐泵房左管 · 井底咳嗽与扳手轻敲"),
+            TEXT("潮汐泵房 HYD-04 · 南侧左回压拾音管"),
+            TEXT("检修井深处保育员梁秋压低的咳嗽与扳手敲击回声。即使被困在冰冷冷凝积水井底，她仍在用敲击替楼上的孩子指路。"));
+        Add(TEXT("garden_knock"), TEXT("garden"),
+            TEXT("第七苗圃隔门 · 六双小手的雨点轻敲"),
+            TEXT("潮汐泵房右回压管 / 第七苗圃 NUR-07 隔门"),
+            TEXT("隔着防爆气密门传来的细碎雨点敲击与“三短一长”暗号。六个孩子彼此靠拢，记住了梁秋教给他们的每一拍节奏。"));
+        Add(TEXT("archive_tape"), TEXT("archive"),
+            TEXT("声纹档案库 · 事故母盘磁头底噪"),
+            TEXT("声纹档案库 ARC-03 · 事故母盘复录机"),
+            TEXT("只读事故母盘卷轴低转时泛出的 1kHz 基准底噪，里头藏着 00:17 铜盘签章与报零广播后的真实呼救记录。"));
+        Add(TEXT("antenna_k07"), TEXT("antenna"),
+            TEXT("外环阵列 · K07 远距载波锁相脉冲"),
+            TEXT("外环天线 RF-17 · 270° 落地玻璃外环阵列"),
+            TEXT("穿透太阳翼桁架多径回波的稳定定向载波，把望潮号被遗忘三年的微弱回响重新接回东海十二座近岸回收港。"));
+        return Out;
+    }();
+    return Catalog;
+}
+
+bool UAftertoneStorySubsystem::HasAcousticInCurrentVoyage(FName SignatureId) const
+{
+    if (SignatureId.IsNone()) return false;
+    return Flags.Contains(FName(*(TEXT("echo_") + SignatureId.ToString())));
+}
+
+int32 UAftertoneStorySubsystem::GetVoyageAcousticCount() const
+{
+    int32 Count = 0;
+    for (const FAftertoneAcousticSignatureDef& Def : GetAcousticArchiveCatalog())
+    {
+        if (HasAcousticInCurrentVoyage(Def.Id))
+        {
+            ++Count;
+        }
+    }
+    return Count;
+}
+
+void UAftertoneStorySubsystem::LoadUnlockedAcoustics()
+{
+    UnlockedAcoustics.Empty();
+    FString JsonStr;
+    if (!FFileHelper::LoadFileToString(JsonStr, *GetAcousticsFilePath())) return;
+    TSharedPtr<FJsonObject> Root;
+    TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonStr);
+    if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid()) return;
+    const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+    if (Root->TryGetArrayField(TEXT("acoustics"), Arr))
+    {
+        for (const TSharedPtr<FJsonValue>& V : *Arr)
+        {
+            if (V.IsValid() && V->Type == EJson::String)
+            {
+                const FName SigId(*V->AsString());
+                if (!SigId.IsNone())
+                {
+                    UnlockedAcoustics.Add(SigId);
+                }
+            }
+        }
+    }
+}
+
+bool UAftertoneStorySubsystem::SaveUnlockedAcoustics() const
+{
+    TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+    TArray<TSharedPtr<FJsonValue>> Arr;
+    for (const FName& Id : UnlockedAcoustics)
+    {
+        Arr.Add(MakeShared<FJsonValueString>(Id.ToString()));
+    }
+    Root->SetArrayField(TEXT("acoustics"), Arr);
+    FString OutStr;
+    TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OutStr);
+    if (!FJsonSerializer::Serialize(Root, Writer))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[Aftertone] Failed to serialize aftertone_acoustics.json"));
+        return false;
+    }
+
+    const FString Path = GetAcousticsFilePath();
+    const FString TmpPath = Path + TEXT(".tmp");
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+    if (!FFileHelper::SaveStringToFile(OutStr, *TmpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[Aftertone] Failed to write temp acoustics file: %s"), *TmpPath);
+        return false;
+    }
+    if (!IFileManager::Get().Move(*Path, *TmpPath, /*bReplace=*/true, /*bEvenIfReadOnly=*/true, /*bAttributes=*/false, /*bDoNotRetryOrError=*/false))
+    {
+        IFileManager::Get().Delete(*TmpPath, false, true, true);
+        UE_LOG(LogTemp, Warning, TEXT("[Aftertone] Failed to atomically replace acoustics file: %s"), *Path);
+        return false;
+    }
+    return true;
+}
+
+bool UAftertoneStorySubsystem::DiscoverAcousticSignature(FName SignatureId)
+{
+    if (SignatureId.IsNone() || IsWalkthroughActive()) return false;
+
+    const FAftertoneAcousticSignatureDef* FoundDef = nullptr;
+    for (const FAftertoneAcousticSignatureDef& Def : GetAcousticArchiveCatalog())
+    {
+        if (Def.Id == SignatureId)
+        {
+            FoundDef = &Def;
+            break;
+        }
+    }
+    if (!FoundDef) return false;
+
+    const FName VoyageFlag(*(TEXT("echo_") + SignatureId.ToString()));
+    const bool bNewInVoyage = !Flags.Contains(VoyageFlag);
+    const bool bNewInArchive = !UnlockedAcoustics.Contains(SignatureId);
+    if (!bNewInVoyage && !bNewInArchive) return false;
+
+    if (bNewInVoyage)
+    {
+        Flags.Add(VoyageFlag);
+        RecordJournal(VoyageFlag, TEXT("声纹收录 · ") + FoundDef->Title, FoundDef->Description);
+    }
+
+    bool bArchiveSaved = true;
+    if (bNewInArchive)
+    {
+        UnlockedAcoustics.Add(SignatureId);
+        if (!SaveUnlockedAcoustics())
+        {
+            UnlockedAcoustics.Remove(SignatureId);
+            bArchiveSaved = false;
+        }
+    }
+
+    if (!bArchiveSaved)
+    {
+        NotifyToast(TEXT("声纹永久归档写入失败，可稍后重新对准锁定"));
+        OnStateChanged.Broadcast();
+        return false;
+    }
+
+    NotifyToast(FString::Printf(TEXT("声纹已锁定收录 [%d/8]：%s"), UnlockedAcoustics.Num(), *FoundDef->Title));
+    OnStateChanged.Broadcast();
+    return true;
 }
 
 void UAftertoneStorySubsystem::FinishEndingFilm()
@@ -4263,6 +4470,7 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
             ? TEXT("电芯咬住触点，保险片闪出一道亮白弧光后永久烧结。绿色线缆顺着甲板亮起，东南侧低温诊疗室门锁弹开——一串间隔很长的心跳从回线里传来。有人还活着。")
             : TEXT("电芯触点烧结成一块亮白的锡。东北侧货运升降井门灯转绿，井下传来重锤松脱的金属回声。诊疗室的维持功率只够让冷眠者继续沉睡。");
         ShowCard(Reply);
+        OnMajorDecision.Broadcast(ChoiceId);
         NotifyToast(bMed ? TEXT("低温诊疗室气密门已解锁！") : TEXT("货运升降井气密门已解锁！"));
         return;
     }
@@ -4283,6 +4491,7 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
         Reply.VoiceAssetPath = TEXT("/Game/Audio/Voices/promise");
         Reply.FaceClipName = TEXT("promise");
         ShowCard(Reply);
+        OnMajorDecision.Broadcast(ChoiceId);
         NotifyToast(TEXT("泵房气密门锁已解除"));
         return;
     }
@@ -4303,6 +4512,7 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
         Reply.VoiceAssetPath = TEXT("/Game/Audio/Voices/record");
         Reply.FaceClipName = TEXT("record");
         ShowCard(Reply);
+        OnMajorDecision.Broadcast(ChoiceId);
         NotifyToast(TEXT("泵房气密门锁已解除"));
         return;
     }
@@ -4335,6 +4545,7 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
             Reply.VoiceAssetPath = TEXT("/Game/Audio/M3/Voices/nursery");
         }
         ShowCard(Reply);
+        OnMajorDecision.Broadcast(ChoiceId);
         NotifyToast(bWell ? TEXT("井口已保压！回诊疗室救生柜取双锁牵引绳") : TEXT("90秒失压倒计时！泵房主门已锁死，跑向东北角梯口钻入上层通风管！"));
         return;
     }
@@ -4411,6 +4622,7 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
             Reply.Body = TEXT("“把档案库那卷引航卷带给我听一次就行，我记得进站的握手速度。”东南侧桌面上的引航卷带正缠在铝制卷轴上。");
         }
         ShowCard(Reply);
+        OnMajorDecision.Broadcast(ChoiceId);
         return;
     }
     if (ChoiceId == TEXT("seek"))
@@ -4465,6 +4677,7 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
         Reply.Title = JTitle;
         Reply.Body = Body;
         ShowCard(Reply);
+        OnMajorDecision.Broadcast(ChoiceId);
         NotifyToast(TEXT("外环发射完成！北侧通往逃生艇坞的气密门已解锁"));
         return;
     }
@@ -4473,13 +4686,26 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
         ActiveDialogue = FAftertoneDialogueCard();
         CloseAllConsoles();
         Ending = ComputeEndingReport();
+        bool bEndingsSaveFailed = false;
         if (!IsWalkthroughActive())
         {
+            const bool bWasPresent = UnlockedEndings.Contains(Ending.EndingId);
             UnlockedEndings.Add(Ending.EndingId);
-            SaveUnlockedEndings();
+            if (!SaveUnlockedEndings())
+            {
+                if (!bWasPresent)
+                {
+                    UnlockedEndings.Remove(Ending.EndingId);
+                }
+                bEndingsSaveFailed = true;
+            }
         }
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_pod_launch"));
         RecordJournal(TEXT("ending"), Ending.Title, Ending.PeopleSummary);
+        if (bEndingsSaveFailed)
+        {
+            NotifyToast(TEXT("提示：结局永久档案写入磁盘失败"));
+        }
         OnStateChanged.Broadcast();
         OnEndingStarted.Broadcast(Ending);
         return;
@@ -4927,6 +5153,7 @@ bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError, bool bBroadcastAf
     {
         if (!E.RoomId.IsNone()) VisitedRooms.Add(E.RoomId);
     }
+    AnnouncedBannerRooms = VisitedRooms;
 
     PumpLeaksFixedMask = Parsed.bHasValveMask ? Parsed.ValveMask : (HasFlag(TEXT("valves_sealed")) ? 0x5 : 0);
     bDepressurizeActive = Parsed.bHasDepress ? Parsed.bDepressActive : (HasFlag(TEXT("nursery")) && !HasFlag(TEXT("resonance")));

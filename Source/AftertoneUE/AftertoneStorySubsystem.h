@@ -19,6 +19,7 @@ DECLARE_MULTICAST_DELEGATE(FOnAftertoneStopVoice);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneValveTurned, int32 /*ValveIdx*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneVentTeleport, bool /*bEnteringVent*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneDockAimed, FName /*DockTarget*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneMajorDecision, FName /*DecisionId*/);
 
 UCLASS()
 class UAftertoneStorySubsystem : public UGameInstanceSubsystem
@@ -87,6 +88,14 @@ public:
     const FAftertoneMorseLampState& GetMorseLampState() const { return MorseLamp; }
     const FAftertoneEndingReport& GetEndingReport() const { return Ending; }
     const TSet<FName>& GetUnlockedEndings() const { return UnlockedEndings; }
+    const TSet<FName>& GetUnlockedAcoustics() const { return UnlockedAcoustics; }
+    static const TArray<FAftertoneAcousticSignatureDef>& GetAcousticArchiveCatalog();
+    bool HasAcousticInCurrentVoyage(FName SignatureId) const;
+    bool HasAcousticInArchive(FName SignatureId) const { return UnlockedAcoustics.Contains(SignatureId); }
+    bool DiscoverAcousticSignature(FName SignatureId);
+    int32 GetVoyageAcousticCount() const;
+    bool HasAnnouncedRoomBanner(FName RoomId) const { return AnnouncedBannerRooms.Contains(RoomId); }
+    void MarkRoomBannerAnnounced(FName RoomId) { if (!RoomId.IsNone()) AnnouncedBannerRooms.Add(RoomId); }
 
     bool IsDuplexOpen() const { return Duplex.bOpen; }
     bool IsPressureOpen() const { return Pressure.bOpen; }
@@ -301,6 +310,7 @@ public:
     FOnAftertoneValveTurned OnValveTurned;
     FOnAftertoneVentTeleport OnVentTeleport;
     FOnAftertoneDockAimed OnDockAimed;
+    FOnAftertoneMajorDecision OnMajorDecision;
 
 private:
     void ShowCard(const FAftertoneDialogueCard& Card);
@@ -309,9 +319,12 @@ private:
     void ResetTransientPuzzleStates();
     FAftertoneEndingReport ComputeEndingReport() const;
     void LoadUnlockedEndings();
-    void SaveUnlockedEndings() const;
+    bool SaveUnlockedEndings() const;
+    void LoadUnlockedAcoustics();
+    bool SaveUnlockedAcoustics() const;
     FString GetSaveFilePath() const;
     FString GetEndingsFilePath() const;
+    FString GetAcousticsFilePath() const;
 
     FName CurrentRoom = TEXT("dock");
     FName Route = NAME_None;
@@ -326,7 +339,9 @@ private:
     int32 TapeDegaussSource = 0;   // 0=None, 1=Keyboard, 2=Mouse
     TSet<FName> Flags;
     TSet<FName> VisitedRooms;
+    TSet<FName> AnnouncedBannerRooms;
     TSet<FName> UnlockedEndings;
+    TSet<FName> UnlockedAcoustics;
     TArray<FAftertoneJournalEntry> Journal;
     FAftertoneDialogueCard ActiveDialogue;
 

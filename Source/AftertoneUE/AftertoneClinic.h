@@ -47,10 +47,14 @@ public:
 
     // HUD query API
     FString GetFocusedPrompt() const { return FocusedPrompt; }
+    EAftertoneFocusCategory GetFocusedCategory() const { return FocusedCategory; }
     float GetAcousticMeterLevel() const { return AcousticMeterLevel; }
     FString GetContactSignalLabel() const { return ContactSignalLabel; }
+    const FAftertoneAcousticReading& GetAcousticReading() const { return AcousticReading; }
     bool IsInspectingProp() const { return ActiveInspectProp != EAftertoneInspectProp::None; }
     bool IsJournalOpen() const { return bJournalOpen; }
+    bool IsMinimalHud() const { return bMinimalHud; }
+    float GetCinemaLetterboxAlpha() const { return CinemaLetterboxAlpha; }
     bool IsTitleScreenActive() const { return bTitleScreenActive; }
     bool IsIntroFilmPlaying() const { return bIntroFilmPlaying; }
     bool IsPauseMenuOpen() const { return bPauseMenuOpen; }
@@ -109,6 +113,7 @@ private:
     void HandleToggleRecLamp();
     void HandleTogglePassInspect();
     void HandleToggleJournal();
+    void HandleToggleMinimalHud();
     void HandleEscapePressed();
     void HandleSpacePressed();
     void HandleSpaceReleased();
@@ -151,6 +156,7 @@ private:
     void HandleValveTurned(int32 ValveIdx);
     void HandleVentTeleport(bool bEnteringVent);
     void HandleDockAimed(FName TargetMode);
+    void HandleMajorDecision(FName DecisionId);
 
     UFUNCTION()
     void HandleCinemaMediaOpened(FString OpenedUrl);
@@ -185,8 +191,11 @@ private:
     void ApplyRestoredWorldState(FName RestoredRoom);
     void RefreshRoomRadio(bool bForce = false);
     void UpdateFocusRaycast();
+    static EAftertoneFocusCategory ClassifyInteractable(const AAftertoneInteractableActor* Target, const UAftertoneStorySubsystem* Story);
     void UpdateAcousticEarpiece(float DeltaSeconds);
     void UpdateAdaptiveBgm(float DeltaSeconds);
+    void UpdateCinematicCamera(float DeltaSeconds, float Speed2D, bool bFreeWalk, bool bInVent, bool bConsoleOpen, bool bWindowConsole);
+    void TryTriggerAreaBanner(FName RoomId);
     void RefreshAllInteractables(bool bPlayUnlockSfx, bool bSnapInstant = false);
     void UpdateCursorMode();
     void ReassertGameViewportCapture();
@@ -368,13 +377,19 @@ private:
     TSharedPtr<SWidget> HudViewportContainer;
 
     FString FocusedPrompt;
+    EAftertoneFocusCategory FocusedCategory = EAftertoneFocusCategory::None;
     FString ContactSignalLabel;
+    FAftertoneAcousticReading AcousticReading;
+    FName ActiveAcousticSourceId = NAME_None;
+    float AcousticLockTimer = 0.f;
+    float AcousticLockFlashTimer = 0.f;
     FString PendingCinemaAudioPath;
     FString ActiveBgmPath;
     FString LastLoggedWalkthroughBgm;
     bool bBgmPlaybackActive = false;
     bool bBgmDeviceObservedPlaying = false;
     float CurrentBgmVol = 0.f;
+    float EmotionalBreathTimer = 0.f;
     float AcousticMeterLevel = 0.08f;
 
     bool bIsClinicLevel = false;
@@ -389,6 +404,7 @@ private:
     int32 ActiveRangeStartFrame = 0;
     int32 ActiveRangeEndFrame = 480;
     bool bJournalOpen = false;
+    bool bMinimalHud = false;
     bool bTitleScreenActive = false;
     bool bIntroFilmPlaying = false;
     bool bPauseMenuOpen = false;
@@ -426,11 +442,21 @@ private:
     FRotator InspectTargetRot = FRotator::ZeroRotator;
     float ChartSheetLiftAlpha = 0.f;
 
-    // P0 Cinematic camera feel & photographic inspection depth-of-field state
+    // P0 + Phase D Cinematic camera feel, restrained DOF & aspect-safe letterbox state
     float CurrentEyeHeight = 72.f;
     float CameraBobPhase = 0.f;
     float BreathPhase = 0.f;
     float InspectDofAlpha = 0.f;
+    float ZoomDofAlpha = 0.f;
+    float ZoomFocusDistCm = 360.f;
+    float ContactFocusAlpha = 0.f;
+    float CinemaLetterboxAlpha = 0.f;
+    float FlashlightWarmupAlpha = 0.f;
+    float PrevSpeed2D = 0.f;
+    float MoveAccelPitchDeg = 0.f;
+    bool bWasCrouchedPrev = false;
+    float CrouchSettlePitchDeg = 0.f;
+    bool bWellRecoveryAtmosphereApplied = false;
 
     // v2.3.0 First-person arms, worklight, tactile footsteps, shake, airlock & live voice envelope state
     UPROPERTY(Transient)
