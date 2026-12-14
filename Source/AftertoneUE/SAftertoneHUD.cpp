@@ -1626,7 +1626,14 @@ void SAftertoneHUD::RebuildDynamicSections()
                 .ButtonColorAndOpacity(FLinearColor(0.10f, 0.22f, 0.24f, 0.95f))
                 .OnClicked_Lambda([this, ChoiceId = Opt.Id]()
                 {
-                    if (StoryPtr.IsValid()) StoryPtr->SelectChoice(ChoiceId);
+                    if (CharacterPtr.IsValid())
+                    {
+                        CharacterPtr->SubmitChoiceFromUI(ChoiceId);
+                    }
+                    else if (StoryPtr.IsValid())
+                    {
+                        StoryPtr->SelectChoice(ChoiceId);
+                    }
                     return FReply::Handled();
                 })
                 [
@@ -1960,7 +1967,7 @@ void SAftertoneHUD::RebuildPressurePanel()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.16f, 0.34f, 0.46f, 1.f))
             .OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PressureRecoverBypass(); return FReply::Handled(); })
-            [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Blue).Text(FText::FromString(TEXT("回收旁通余压 → 副缸 B"))) ]
+            [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Blue).Text(FText::FromString(TEXT("压气泵抽回旁通余压 → 副缸 B"))) ]
         ]
         + SHorizontalBox::Slot().FillWidth(1.f)
         [
@@ -2287,7 +2294,7 @@ void SAftertoneHUD::RebuildCircuitPanel()
     if (!C.bFaultCut)
     {
         CircuitBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 12.f))
-        [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("阶段 1 / 2 · 绝缘阻值排查（健康阈值 ≥ 6.0 MΩ）：逐一点击支路测量，隔离漏电支路"))) ];
+        [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("阶段 1 / 2 · 绝缘阻值排查（合格阈值 ≥ 5.0 MΩ）：逐一点击支路测量，隔离漏电支路"))) ];
 
         static const TCHAR* FeedNames[4] = { TEXT("A 制动线圈"), TEXT("B 升降伺服"), TEXT("C 检修灯带"), TEXT("D 冷却循环") };
         static const float FeedOhms[4] = { 14.6f, 12.8f, 0.2f, 16.1f };
@@ -2297,7 +2304,7 @@ void SAftertoneHUD::RebuildCircuitPanel()
         {
             const bool bProbed = (C.ProbedMask & (1 << i)) != 0;
             const bool bSel = (C.SelectedFeed == i);
-            const bool bBad = bProbed && (FeedOhms[i] < 6.0f);
+            const bool bBad = bProbed && (FeedOhms[i] < 5.0f);
             Row->AddSlot().FillWidth(1.f).Padding(FMargin(i == 0 ? 0.f : 8.f, 0.f, 0.f, 0.f))
             [
                 SNew(SButton)
@@ -2339,7 +2346,7 @@ void SAftertoneHUD::RebuildCircuitPanel()
         const bool bOver = (Amps > 30.05f);
 
         CircuitBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 10.f))
-        [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("阶段 2 / 2 · 48V 直流母线欧姆定律减载（I = P / 48V，断路器上限 30.0 A = 1440 W）"))) ];
+        [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("阶段 2 / 2 · 48V 直流母线功率减载（直流功率公式 I = P / 48V，断路器上限 30.0 A = 1440 W）"))) ];
 
         CircuitBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 12.f))
         [
@@ -2632,6 +2639,8 @@ void SAftertoneHUD::RebuildPipePanel()
             [ SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.34f, 0.26f, 1.f)).OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeAdjustO2(5.f); return FReply::Handled(); }) [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Green).Text(FText::FromString(TEXT("O2 +5 kPa"))) ] ]
             + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
             [ SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.24f, 0.36f, 1.f)).OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeAdjustN2(-10.f); return FReply::Handled(); }) [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Blue).Text(FText::FromString(TEXT("N2 -10 kPa"))) ] ]
+            + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+            [ SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.15f, 0.28f, 0.42f, 1.f)).OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeAdjustN2(5.f); return FReply::Handled(); }) [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Blue).Text(FText::FromString(TEXT("N2 +5 kPa"))) ] ]
             + SHorizontalBox::Slot().FillWidth(1.f)
             [ SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.16f, 0.32f, 0.48f, 1.f)).OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeAdjustN2(15.f); return FReply::Handled(); }) [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Blue).Text(FText::FromString(TEXT("N2 +15 kPa"))) ] ]
         ];
@@ -2684,8 +2693,8 @@ void SAftertoneHUD::RebuildPipePanel()
             + SHorizontalBox::Slot().FillWidth(2.f).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
             [
                 SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.44f, 0.36f, 1.f))
-                .OnPressed_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeKnockPress(); })
-                .OnReleased_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeKnockRelease(); })
+                .OnPressed_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeKnockPress(2); })
+                .OnReleased_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeKnockRelease(2); })
                 [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(TEXT("● 按住手敲钢门（松开落拍）"))) ]
             ]
             + SHorizontalBox::Slot().AutoWidth()
@@ -2727,7 +2736,7 @@ void SAftertoneHUD::RebuildTapeEditPanel()
     [
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1.f)
-        [ SNew(STextBlock).Font(MakeCJKFont(18)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("声纹档案库 // MAG/09 · 16 秒实机走带与听觉消磁台"))) ]
+        [ SNew(STextBlock).Font(MakeCJKFont(18)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("声纹档案库 // MAG/09 · 16 秒实时复录与 1kHz 覆写台（源母盘只读保护）"))) ]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.20f, 0.24f, 0.25f, 1.f))
@@ -2744,7 +2753,7 @@ void SAftertoneHUD::RebuildTapeEditPanel()
             if (!StoryPtr.IsValid()) return FText::GetEmpty();
             const auto& St = StoryPtr->GetTapeEditState();
             return FText::FromString(FString::Printf(
-                TEXT("自毁倒计时：%04.1f s   ｜   走带游标：%04.1f / 16.0 s   ｜   状态：%s"),
+                TEXT("覆写倒计时：%04.1f s   ｜   走带游标：%04.1f / 16.0 s   ｜   状态：%s"),
                 St.LockdownTimerSec, St.PlayheadSec,
                 St.bDegaussHeld ? TEXT("● 1kHz 消磁注入中!") : (St.bTransportPlaying ? TEXT("▶ 高速走带监听中") : TEXT("待机"))));
         })
@@ -2768,8 +2777,8 @@ void SAftertoneHUD::RebuildTapeEditPanel()
         + SHorizontalBox::Slot().FillWidth(1.5f).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
         [
             SNew(SButton).ButtonColorAndOpacity(T.bDegaussHeld ? FLinearColor(0.16f, 0.56f, 0.68f, 1.f) : FLinearColor(0.46f, 0.18f, 0.16f, 1.f))
-            .OnPressed_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->TapeEditSetDegaussHeld(true); })
-            .OnReleased_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->TapeEditSetDegaussHeld(false); })
+            .OnPressed_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->TapeEditSetDegaussHeld(true, 2); })
+            .OnReleased_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->TapeEditSetDegaussHeld(false, 2); })
             [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(TEXT("● 按住 1kHz 实时消磁覆写（松开恢复原声）"))) ]
         ]
         + SHorizontalBox::Slot().AutoWidth()
@@ -2806,14 +2815,15 @@ void SAftertoneHUD::RebuildTapeEditPanel()
 
     const bool bCoreOk = (T.RedactMask & 0x07) == 0;
     const int32 KidBits = (T.RedactMask >> 3) & 0x07;
-    const bool bReady = !T.bTransportPlaying && bCoreOk && (KidBits == 0 || KidBits == 0x07);
+    const bool bReady = !T.bTransportPlaying && T.bTransportFinished && bCoreOk && (KidBits == 0 || KidBits == 0x07);
     const FString CommitTxt = (KidBits == 0x07 && bCoreOk)
-        ? TEXT("▶ 校验 00:17 铁证并封装［脱敏护童母盘］（解锁《不公开的姓名》）")
-        : TEXT("▶ 校验 00:17 铁证并封装［完整实名母盘］（解锁《一段不可撤回的录音》）");
+        ? TEXT("▶ 校验 00:17 铁证并封装［脱敏护童广播复录带］")
+        : TEXT("▶ 校验 00:17 铁证并封装［完整实名广播复录带］");
 
     TapeEditBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f))
     [
         SNew(SButton)
+        .IsEnabled(bReady)
         .ButtonColorAndOpacity(bReady ? FLinearColor(0.14f, 0.50f, 0.36f, 1.f) : FLinearColor(0.18f, 0.20f, 0.22f, 1.f))
         .OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->TapeEditCommit(); return FReply::Handled(); })
         [ SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(CommitTxt)) ]
@@ -2866,8 +2876,8 @@ void SAftertoneHUD::RebuildOrbitDockPanel()
             if (!StoryPtr.IsValid()) return FText::GetEmpty();
             const auto& St = StoryPtr->GetOrbitDockState();
             return FText::FromString(FString::Printf(
-                TEXT("相对轨高 Δh：%+.1f km（负=低轨提速 / 正=高轨变慢）  ｜  相位差：%+.1f°  ｜  窗外逼近度：%.0f%%"),
-                St.RelAltitudeKm, St.PhaseDeg, St.ApproachProgress * 100.f));
+                TEXT("近距相对轨高 Δh：%+.0f m（负=低轨提速 / 正=高轨变慢）  ｜  视距偏角：%+.1f°  ｜  窗外逼近度：%.0f%%"),
+                St.RelAltitudeKm * 100.f, St.PhaseDeg, St.ApproachProgress * 100.f));
         })
     ];
 
@@ -2883,13 +2893,13 @@ void SAftertoneHUD::RebuildOrbitDockPanel()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.12f, 0.30f, 0.42f, 1.f))
             .OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->OrbitDockRetrograde(); return FReply::Handled(); })
-            [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Cyan).Text(FText::FromString(TEXT("▼ 逆轨降高 (-4km 提速)"))) ]
+            [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Cyan).Text(FText::FromString(TEXT("▼ 逆轨降高 (-400m 提速)"))) ]
         ]
         + SHorizontalBox::Slot().FillWidth(1.1f).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.32f, 0.24f, 0.12f, 1.f))
             .OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->OrbitDockPrograde(); return FReply::Handled(); })
-            [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("▲ 顺轨抬高 (+4km 减速)"))) ]
+            [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("▲ 顺轨抬高 (+400m 减速)"))) ]
         ]
         + SHorizontalBox::Slot().FillWidth(0.95f).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
         [
@@ -2982,7 +2992,7 @@ void SAftertoneHUD::RebuildDeductionPanel()
     DeductionBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 6.f))
     [
         SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity((W0 <= 45 && W1 <= 45 && W2 <= 45) ? Green : Red)
-        .Text(FText::FromString(FString::Printf(TEXT("二、三组限重编组（每组 ≤ 45 kg 且阿照不可独留）：  气囊 A %d/45kg  ｜  气囊 B %d/45kg  ｜  牵手组 %d/45kg"), W0, W1, W2)))
+        .Text(FText::FromString(FString::Printf(TEXT("二、三组限重编组（每组 ≤ 45 kg，内圈三人须进气囊 A/B 且阿照不可独留）：  气囊 A %d/45kg  ｜  气囊 B %d/45kg  ｜  牵手组 %d/45kg"), W0, W1, W2)))
     ];
 
     TSharedRef<SHorizontalBox> GrpRow = SNew(SHorizontalBox);
@@ -3075,8 +3085,8 @@ void SAftertoneHUD::RebuildMorseLampPanel()
         + SHorizontalBox::Slot().FillWidth(2.f).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.34f, 0.28f, 0.12f, 1.f))
-            .OnPressed_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->MorseLampPress(); })
-            .OnReleased_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->MorseLampRelease(); })
+            .OnPressed_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->MorseLampPress(2); })
+            .OnReleased_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->MorseLampRelease(2); })
             [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(Brass).Text(FText::FromString(TEXT("● 按住打灯（短闪 <0.35s / 长闪 ≥0.35s）"))) ]
         ]
         + SHorizontalBox::Slot().AutoWidth()
@@ -3396,12 +3406,12 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 20.f))
                 [
                     SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(Amber)
-                    .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v2.3.0")))
+                    .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v2.3.3")))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 22.f))
                 [
                     SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(TextMuted).AutoWrapText(true)
-                    .Text(FText::FromString(TEXT("“望潮号，全员撤离。”—— 报零广播循环了一周，直到你独自靠泊封存气闸，听见舱壁后传来三短一长的轻敲。戴好双声道耳机，在唯一一枚主保险片烧结之前，决定把电送往哪一端。")))
+                    .Text(FText::FromString(TEXT("“望潮号，全员撤离。”—— 三年前的报零广播仍在循环，七天前港务局签发了封存令。你独自靠泊近地轨道气闸，却听见舱壁后传来三短一长的轻敲。戴好双声道耳机，在唯一一枚主保险片烧结之前，决定把电送往哪一端。")))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
                 [
@@ -3611,6 +3621,19 @@ void SAftertoneHUD::ShowOpeningTitleCard(const FString& Line1, const FString& Li
     OpeningTimer = DurationSec;
 }
 
+void SAftertoneHUD::ClearTransientBanners()
+{
+    ToastMessage.Empty();
+    ToastTimer = 0.f;
+    OpeningLine1.Empty();
+    OpeningLine2.Empty();
+    OpeningTimer = 0.f;
+    ConsoleFadeAlpha = 0.f;
+    DialogueFadeAlpha = 0.f;
+    InspectFadeAlpha = 0.f;
+    JournalFadeAlpha = 0.f;
+}
+
 void SAftertoneHUD::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
 {
     SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
@@ -3620,9 +3643,9 @@ void SAftertoneHUD::Tick(const FGeometry& AllottedGeometry, const double InCurre
 
     const float Dt = FMath::Min(InDeltaTime, 0.05f);
     const bool bConsole = StoryPtr.IsValid() && StoryPtr->IsAnyConsoleOpen();
-    const bool bDialogue = StoryPtr.IsValid() && StoryPtr->HasActiveDialogue()
-        && !bConsole && !StoryPtr->IsEndingActive()
-        && (!CharacterPtr.IsValid() || (!CharacterPtr->IsInspectingProp() && !CharacterPtr->IsJournalOpen()));
+    const bool bDialogue = CharacterPtr.IsValid()
+        ? CharacterPtr->CanSubmitDialogueInput()
+        : (StoryPtr.IsValid() && StoryPtr->HasActiveDialogue() && !bConsole && !StoryPtr->IsEndingActive());
     const bool bInspect = CharacterPtr.IsValid() && CharacterPtr->IsInspectingProp();
     const bool bJournal = CharacterPtr.IsValid() && CharacterPtr->IsJournalOpen();
 

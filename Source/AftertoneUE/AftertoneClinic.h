@@ -53,6 +53,10 @@ public:
     bool IsIntroFilmPlaying() const { return bIntroFilmPlaying; }
     bool IsPauseMenuOpen() const { return bPauseMenuOpen; }
     bool IsSystemOverlayActive() const { return bTitleScreenActive || bIntroFilmPlaying || bPauseMenuOpen; }
+    bool IsTravelLocked() const { return bAirlockTransitionOut || bTravelCommitted || bAirlockTransitionIn; }
+    bool CanSubmitDialogueInput() const;
+    bool CanUseWorldInteraction() const;
+    void SubmitChoiceFromUI(FName ChoiceId);
     FString GetInspectTitle() const;
     FString GetInspectReadout() const;
     FString GetInspectHintBar() const;
@@ -91,9 +95,9 @@ private:
     void Strafe(float Value);
     void TurnInput(float Value);
     void LookInput(float Value);
-    void Lower() { Crouch(); }
+    void Lower();
     void Rise() { UnCrouch(); }
-    void InspectOn() { bZoomInspect = true; }
+    void InspectOn();
     void InspectOff() { bZoomInspect = false; }
 
     // Interaction & tactile systems
@@ -126,6 +130,7 @@ private:
     void InitWalkthroughIfRequested();
     void TickWalkthrough(float DeltaSeconds);
     void ExecuteWalkthroughAction(const FString& Action, const FString& Arg);
+    void FailWalkthrough(const FString& Reason);
 
     // Sequencer & Cen Yao single persistent Master Sequence controller
     void StartCenYaoAwakening();
@@ -172,11 +177,15 @@ private:
     void UpdateV20WorldEffects(float DeltaSeconds);
     void RefreshM3CastVisibility();
 
-    // World audio & focus helpers
+    // World audio, focus & unified restore helpers
+    static bool ResolveRoomSpawn(FName RoomId, FName& OutMapPath, FVector& OutLoc, FRotator& OutRot);
+    void ResetTransientPresentation();
+    void ApplyRestoredWorldState(FName RestoredRoom);
+    void RefreshRoomRadio(bool bForce = false);
     void UpdateFocusRaycast();
     void UpdateAcousticEarpiece(float DeltaSeconds);
     void UpdateAdaptiveBgm(float DeltaSeconds);
-    void RefreshAllInteractables(bool bPlayUnlockSfx);
+    void RefreshAllInteractables(bool bPlayUnlockSfx, bool bSnapInstant = false);
     void UpdateCursorMode();
     void ReassertGameViewportCapture();
     void OnStoryStateChanged();
@@ -282,6 +291,16 @@ private:
     UPROPERTY(Transient)
     TWeakObjectPtr<UExponentialHeightFogComponent> MedicalFogComp;
 
+    bool bSavedPumpsLightInit = false;
+    FLinearColor PumpsLightInitColor = FLinearColor::White;
+    bool bPumpsLightInitUseTemp = false;
+    float PumpsLightInitTemp = 6500.f;
+    float PumpsLightInitIntensity = 0.f;
+    bool bSavedMedFogInit = false;
+    float MedFogInitDensity = 0.002f;
+    FLinearColor MedFogInitColor = FLinearColor::Black;
+    bool bNurseryAtmosphereApplied = false;
+
     // Cached M4 animated Relay machinery (moving Lift Platform, rotating Outer Dish, spinning Tape Reels)
     UPROPERTY(Transient)
     TWeakObjectPtr<AActor> RelayLiftPlatformActor;
@@ -372,6 +391,7 @@ private:
     FVector WtStartLoc = FVector::ZeroVector;
     FRotator WtStartRot = FRotator::ZeroRotator;
     float WtMoveSpeed2D = 0.f;
+    int32 WtTravelWaitFrames = 0;
 
     EAftertoneInspectProp ActiveInspectProp = EAftertoneInspectProp::None;
     FRotator InspectTargetRot = FRotator::ZeroRotator;
@@ -420,8 +440,10 @@ private:
     int32 LastFootstepIdx = -1;
 
     bool bAirlockTransitionOut = false;
+    bool bTravelCommitted = false;
     bool bAirlockTransitionIn = false;
     float AirlockFadeAlpha = 0.f;
+    float InteractiveTravelWatchdogSec = 0.f;
     FName PendingTravelMap = NAME_None;
     FString AirlockStatusText;
 

@@ -54,6 +54,15 @@ public:
 
     FName ConsumePendingSpawnTag();
     void SetPendingSpawnTag(FName Tag) { PendingSpawnTag = Tag; }
+    FName ConsumePendingRestoreRoom();
+    void SetPendingRestoreRoom(FName RoomId) { PendingRestoreRoom = RoomId; }
+    bool ConsumePendingCrossMapLoad();
+    void SetPendingCrossMapLoad(bool bPending) { bPendingCrossMapLoad = bPending; }
+    bool IsKnownRoom(FName RoomId) const;
+    bool ValidateSaveFileOnDisk(FName& OutRoom, FString* OutError = nullptr) const;
+    void BroadcastRestoredState() { OnStateChanged.Broadcast(); }
+    void ReconcileCorrectionCopy(bool bSilent = false);
+    void CancelActiveHoldInputs();
 
     // Standalone level editor launch defaults
     void EnsureStandaloneClinicDefaults();
@@ -190,8 +199,8 @@ public:
     void PipeAdjustN2(float DeltaKPa);
     void PipeToggleScrubber();
     void PipeCommitPressurize();
-    void PipeKnockPress();
-    void PipeKnockRelease();
+    void PipeKnockPress(int32 InputSource = 0);
+    void PipeKnockRelease(int32 InputSource = 0);
     void PipeTapBeatDirect(bool bLong);
     void PipeClearKnock();
     void PipeHint();
@@ -204,7 +213,7 @@ public:
     void CloseTapeEditConsole();
     void TapeEditStartTransport();
     void TapeEditRewind();
-    void TapeEditSetDegaussHeld(bool bHeld);
+    void TapeEditSetDegaussHeld(bool bHeld, int32 InputSource = 0);
     void TapeEditSelectTrack(int32 TrackIdx);
     void TapeEditToggleRedact(int32 TrackIdx);
     void TapeEditCommit();
@@ -233,8 +242,8 @@ public:
     // 11. MORSE-270 B2 Live 3D Window Brass Signal Lamp Handshake (V2.0)
     void OpenMorseLampConsole();
     void CloseMorseLampConsole();
-    void MorseLampPress();
-    void MorseLampRelease();
+    void MorseLampPress(int32 InputSource = 0);
+    void MorseLampRelease(int32 InputSource = 0);
     void MorseLampTapDirect(bool bLong);
     void MorseLampClear();
     void MorseLampHint();
@@ -260,7 +269,7 @@ public:
 
     // Persistence (Saved/SaveGames/aftertone_slot0.json + aftertone_endings.json)
     bool SaveToDisk(FString* OutError = nullptr) const;
-    bool LoadFromDisk(FString* OutError = nullptr);
+    bool LoadFromDisk(FString* OutError = nullptr, bool bBroadcastAfterLoad = true, FName ExpectedRoom = NAME_None);
     void ResetNewVoyage();
 
     // Automated CLI Walkthrough Director state (only active when launched with -Walkthrough=<id>)
@@ -275,7 +284,7 @@ public:
     void MarkWalkthroughEndingCut(const FString& MovieName);
     void LogWalkthroughAudio(const FString& AssetPath, float Gain = 0.9f);
     void LogWalkthroughRoom(FName RoomId);
-    void FlushWalkthroughMeta() const;
+    void FlushWalkthroughMeta(const FString& StatusOverride = TEXT("running"), const FString& FailureReason = TEXT("")) const;
     void PrepareWalkthroughBranchState(FName BranchId);
 
     FOnAftertoneStateChanged OnStateChanged;
@@ -297,6 +306,7 @@ private:
     void ShowCard(const FAftertoneDialogueCard& Card);
     void NotifyToast(const FString& Message);
     void CheckPressureSolved();
+    void ResetTransientPuzzleStates();
     FAftertoneEndingReport ComputeEndingReport() const;
     void LoadUnlockedEndings();
     void SaveUnlockedEndings() const;
@@ -309,6 +319,11 @@ private:
     FName BoardedMode = NAME_None;
     FName SentMode = NAME_None; // "public", "redact", "nurseryAim", "wellAim"
     FName PendingSpawnTag = NAME_None;
+    FName PendingRestoreRoom = NAME_None;
+    bool bPendingCrossMapLoad = false;
+    int32 PipeHoldSource = 0;      // 0=None, 1=Keyboard, 2=Mouse
+    int32 MorseHoldSource = 0;     // 0=None, 1=Keyboard, 2=Mouse
+    int32 TapeDegaussSource = 0;   // 0=None, 1=Keyboard, 2=Mouse
     TSet<FName> Flags;
     TSet<FName> VisitedRooms;
     TSet<FName> UnlockedEndings;

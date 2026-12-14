@@ -70,7 +70,7 @@ public:
     FName HidePrimaryWhenFlagSet = NAME_None;
 
     FString GetDynamicPrompt(const UAftertoneStorySubsystem* Story) const;
-    void RefreshVisualState(const UAftertoneStorySubsystem* Story, bool bPlayUnlockSfx = false);
+    void RefreshVisualState(const UAftertoneStorySubsystem* Story, bool bPlayUnlockSfx = false, bool bSnapInstant = false);
 
 protected:
     virtual void BeginPlay() override;

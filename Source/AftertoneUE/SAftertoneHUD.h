@@ -20,6 +20,7 @@ public:
     void RebuildDynamicSections();
     void PushToast(const FString& Message);
     void ShowOpeningTitleCard(const FString& Line1, const FString& Line2, float DurationSec = 6.5f);
+    void ClearTransientBanners();
 
     virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
 

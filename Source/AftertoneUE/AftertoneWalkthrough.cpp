@@ -22,6 +22,17 @@ struct FWtStep
     const TCHAR* Arg;
 };
 
+static bool IsValidWalkthroughId(FName Id)
+{
+    return Id == TEXT("allhands")
+        || Id == TEXT("lifeline")
+        || Id == TEXT("nursery")
+        || Id == TEXT("public")
+        || Id == TEXT("redacted")
+        || Id == TEXT("ferrynursery")
+        || Id == TEXT("ferrywell");
+}
+
 static FWtStep Move(float X, float Y, float Z, float LX, float LY, float LZ, float Dur)
 {
     return { TEXT("move"), FVector(X, Y, Z), FVector(LX, LY, LZ), Dur, TEXT(""), TEXT("") };
@@ -40,6 +51,16 @@ static FWtStep Act(const TCHAR* Action, const TCHAR* Arg = TEXT(""), float Pause
 static FWtStep Travel(int32 NextPhase, const TCHAR* DoorId)
 {
     return { TEXT("phase_travel"), FVector(static_cast<float>(NextPhase), 0.f, 0.f), FVector::ZeroVector, 0.25f, DoorId, TEXT("") };
+}
+
+static FWtStep AssertFlag(const TCHAR* FlagName)
+{
+    return { TEXT("assert_flag"), FVector::ZeroVector, FVector::ZeroVector, 0.f, FlagName, TEXT("") };
+}
+
+static FWtStep WaitTapeDone(bool bRedactChildren)
+{
+    return { TEXT("wait_tape_done"), FVector::ZeroVector, FVector::ZeroVector, 35.f, bRedactChildren ? TEXT("1") : TEXT("0"), TEXT("") };
 }
 
 static FWtStep WaitCenWake()
@@ -103,7 +124,7 @@ static void AppendDeductionSolve(TArray<FWtStep>& S)
     S.Add(Move(175, 185, 92, 185, 330, 158, 1.3f)); // Read North Wall Nursery Roster & Weight Limit Plaque
     S.Add(Move(135, 35, 92, 340, 20, 108, 1.1f));   // Face all 6 clothed children + Liang Qiu
     S.Add(Act(TEXT("interact"), TEXT("xiaosui_garden"), 1.5f)); // Opens NUR-07 Deduction Ledger!
-    S.Add(Act(TEXT("deduct_fill"), TEXT("0,3,5|0,2,1,1,2,0"), 1.6f)); // 3 visual IDs + 37kg / 36kg / 37kg (XiaoSui+AZhao paired!)
+    S.Add(Act(TEXT("deduct_fill"), TEXT("0,3,5|0,2,2,1,1,0"), 1.6f)); // 3 visual IDs + BagA 37kg (XiaoSui+AZhao) / BagB 32kg (DouZi+XiaMi) / Walk 41kg (XiaoNan+YanYan)!
     S.Add(Act(TEXT("deduct_submit"), TEXT(""), 3.4f));
     S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
 }
@@ -138,13 +159,15 @@ static void AppendVentAndEclssSolve(TArray<FWtStep>& S)
     S.Add(Act(TEXT("pipe_n2"), TEXT("15"), 0.45f));
     S.Add(Act(TEXT("pipe_n2"), TEXT("15"), 0.45f));
     S.Add(Act(TEXT("pipe_n2"), TEXT("15"), 0.45f));
-    S.Add(Act(TEXT("pipe_n2"), TEXT("10"), 0.55f));
+    S.Add(Act(TEXT("pipe_n2"), TEXT("5"), 0.35f));
+    S.Add(Act(TEXT("pipe_n2"), TEXT("5"), 0.35f));
     S.Add(Act(TEXT("pipe_scrub"), TEXT(""), 0.85f));
     S.Add(Act(TEXT("pipe_commit"), TEXT(""), 1.35f)); // Safe Breathing Window Locked -> Stage 2 Rhythm Knock!
     S.Add(Act(TEXT("pipe_knock"), TEXT("S"), 0.42f));
     S.Add(Act(TEXT("pipe_knock"), TEXT("S"), 0.42f));
     S.Add(Act(TEXT("pipe_knock"), TEXT("S"), 0.42f));
     S.Add(Act(TEXT("pipe_knock"), TEXT("L"), 3.2f));
+    S.Add(AssertFlag(TEXT("resonance")));
     S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
 }
 
@@ -178,18 +201,12 @@ static void AppendSignalSolve(TArray<FWtStep>& S)
 // V2.0 B1: Real-Time 16-Second Scrolling Tape Transport & Hold-to-Degauss (MAG/09)
 static void AppendMag09Solve(TArray<FWtStep>& S, bool bRedactChildren)
 {
-    S.Add(Act(TEXT("interact"), TEXT("spool"), 1.2f));      // Opens MAG/09 (60s lockdown countdown!)
-    S.Add(Act(TEXT("tape_start"), TEXT(""), 8.15f));        // Scroll live 0.0s -> 8.15s protecting core evidence [1][2][3] (0.0-8.0s)!
-    if (bRedactChildren)
-    {
-        S.Add(Act(TEXT("tape_degauss"), TEXT("1"), 8.20f)); // Hold 1kHz Degauss live across 8.15s -> 16.0s [4][5][6]!
-        S.Add(Act(TEXT("tape_degauss"), TEXT("0"), 0.55f));
-    }
-    else
-    {
-        S.Add(Wait(8.25f)); // Let 8.15s -> 16.0s scroll intact for unredacted public master!
-    }
+    S.Add(Act(TEXT("interact"), TEXT("spool"), 1.2f));      // Opens MAG/09 (60s countdown!)
+    S.Add(Act(TEXT("tape_start"), TEXT(""), 0.1f));         // Start 16s live scrolling transport!
+    S.Add(WaitTapeDone(bRedactChildren));                   // Frame-rate independent playhead sync + hold-degauss on [4][5][6]!
     S.Add(Act(TEXT("tape_commit"), TEXT(""), 3.0f));
+    S.Add(AssertFlag(TEXT("signed")));
+    S.Add(AssertFlag(bRedactChildren ? TEXT("tapeRedacted") : TEXT("tapeFull")));
     S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
 }
 
@@ -508,9 +525,26 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
 }
 } // namespace
 
+void AAftertoneClinicCharacter::FailWalkthrough(const FString& Reason)
+{
+    UE_LOG(LogTemp, Error, TEXT("[Walkthrough] FAILED: %s"), *Reason);
+    if (Story)
+    {
+        Story->FlushWalkthroughMeta(TEXT("failed"), Reason);
+    }
+    FPlatformMisc::RequestExitWithStatus(false, 1);
+}
+
 void AAftertoneClinicCharacter::InitWalkthroughIfRequested()
 {
     if (!Story || !Story->IsWalkthroughActive()) return;
+
+    const FName WtIdCheck = Story->GetWalkthroughId();
+    if (!IsValidWalkthroughId(WtIdCheck))
+    {
+        FailWalkthrough(FString::Printf(TEXT("Unknown WalkthroughId='%s'"), *WtIdCheck.ToString()));
+        return;
+    }
 
     bTitleScreenActive = false;
     bIntroFilmPlaying = false;
@@ -576,6 +610,7 @@ void AAftertoneClinicCharacter::InitWalkthroughIfRequested()
     WtEndingArrivalMode = false;
     WtArrivalFramesLeft = 0;
     WtMoveSpeed2D = 0.f;
+    WtTravelWaitFrames = 0;
     Story->LogWalkthroughRoom(Story->GetCurrentRoom());
     RefreshAllInteractables(false);
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
@@ -705,31 +740,64 @@ void AAftertoneClinicCharacter::TickWalkthrough(float DeltaSeconds)
 {
     if (!Story || !Story->IsWalkthroughActive()) return;
 
-    const int32 FrameIdx = Story->ConsumeWalkthroughFrameIndex();
-    const FString FramePath = FPaths::Combine(
-        Story->GetWalkthroughOutDir(),
-        FString::Printf(TEXT("frame_%06d.png"), FrameIdx));
-    FScreenshotRequest::RequestScreenshot(FramePath, /*bInShowUI=*/true, /*bAddFilenameSuffix=*/false);
+    const FName WtId = Story->GetWalkthroughId();
+    if (!IsValidWalkthroughId(WtId))
+    {
+        FailWalkthrough(FString::Printf(TEXT("Invalid WalkthroughId='%s' in TickWalkthrough"), *WtId.ToString()));
+        return;
+    }
 
     if (WtEndingArrivalMode)
     {
+        const int32 FrameIdx = Story->ConsumeWalkthroughFrameIndex();
+        const FString FramePath = FPaths::Combine(
+            Story->GetWalkthroughOutDir(),
+            FString::Printf(TEXT("frame_%06d.png"), FrameIdx));
+        FScreenshotRequest::RequestScreenshot(FramePath, /*bInShowUI=*/true, /*bAddFilenameSuffix=*/false);
+
         WtMoveSpeed2D = 0.f;
         --WtArrivalFramesLeft;
         if (WtArrivalFramesLeft <= 0)
         {
-            Story->FlushWalkthroughMeta();
-            UE_LOG(LogTemp, Display, TEXT("[Walkthrough] COMPLETED id=%s frames=%d"), *Story->GetWalkthroughId().ToString(), Story->GetWalkthroughFrameIndex());
-            FPlatformMisc::RequestExit(false);
+            const FName ActualEnding = Story->GetEndingReport().EndingId;
+            if (ActualEnding != WtId)
+            {
+                FailWalkthrough(FString::Printf(TEXT("EndingId mismatch expected=%s actual=%s"), *WtId.ToString(), *ActualEnding.ToString()));
+            }
+            else
+            {
+                Story->FlushWalkthroughMeta(TEXT("completed"));
+                UE_LOG(LogTemp, Display, TEXT("[Walkthrough] COMPLETED id=%s frames=%d"), *WtId.ToString(), Story->GetWalkthroughFrameIndex());
+                FPlatformMisc::RequestExit(false);
+            }
+        }
+        return;
+    }
+
+    if (bTravelCommitted)
+    {
+        ++WtTravelWaitFrames;
+        if (WtTravelWaitFrames > 120)
+        {
+            FailWalkthrough(FString::Printf(TEXT("Level transition timeout id=%s phase=%d"), *WtId.ToString(), Story->GetWalkthroughPhase()));
         }
         return;
     }
 
     TArray<FWtStep> Steps;
-    BuildStepsForPhase(Story->GetWalkthroughId(), Story->GetWalkthroughPhase(), Steps);
+    BuildStepsForPhase(WtId, Story->GetWalkthroughPhase(), Steps);
     if (!Steps.IsValidIndex(WtStepIdx))
     {
+        FailWalkthrough(FString::Printf(TEXT("Steps exhausted without ending or level travel id=%s phase=%d idx=%d"),
+            *WtId.ToString(), Story->GetWalkthroughPhase(), WtStepIdx));
         return;
     }
+
+    const int32 FrameIdx = Story->ConsumeWalkthroughFrameIndex();
+    const FString FramePath = FPaths::Combine(
+        Story->GetWalkthroughOutDir(),
+        FString::Printf(TEXT("frame_%06d.png"), FrameIdx));
+    FScreenshotRequest::RequestScreenshot(FramePath, /*bInShowUI=*/true, /*bAddFilenameSuffix=*/false);
 
     const FWtStep& Step = Steps[WtStepIdx];
     const FString Mode(Step.Mode);
@@ -831,14 +899,59 @@ void AAftertoneClinicCharacter::TickWalkthrough(float DeltaSeconds)
         return;
     }
 
+    if (Mode == TEXT("assert_flag"))
+    {
+        const FName ReqFlag(Step.Act);
+        if (!Story->HasFlag(ReqFlag))
+        {
+            FailWalkthrough(FString::Printf(TEXT("Milestone assertion failed: missing flag '%s' id=%s phase=%d"),
+                *ReqFlag.ToString(), *WtId.ToString(), Story->GetWalkthroughPhase()));
+            return;
+        }
+        ++WtStepIdx;
+        WtStepElapsed = 0.f;
+        WtStepStarted = false;
+        return;
+    }
+
+    if (Mode == TEXT("wait_tape_done"))
+    {
+        const bool bRedact = (FCString::Strcmp(Step.Act, TEXT("1")) == 0);
+        const FAftertoneTapeEditState& T = Story->GetTapeEditState();
+        if (bRedact && T.bTransportPlaying && T.PlayheadSec >= 8.05f && !T.bDegaussHeld)
+        {
+            Story->TapeEditSetDegaussHeld(true, 1);
+        }
+        WtStepElapsed += DeltaSeconds;
+        if (T.bTransportFinished)
+        {
+            if (T.bDegaussHeld) Story->TapeEditSetDegaussHeld(false, 1);
+            ++WtStepIdx;
+            WtStepElapsed = 0.f;
+            WtStepStarted = false;
+        }
+        else if (WtStepElapsed >= Step.DurationSec)
+        {
+            FailWalkthrough(FString::Printf(TEXT("MAG/09 transport timed out at playhead=%.2fs"), T.PlayheadSec));
+        }
+        return;
+    }
+
     if (Mode == TEXT("phase_travel"))
     {
         const int32 NextPhase = FMath::RoundToInt(Step.TargetLoc.X);
         Story->LogWalkthroughAudio(TEXT("/Game/V23/Audio/sfx_airlock_seal"), 0.72f);
+        const int32 PrevPhase = Story->GetWalkthroughPhase();
         Story->SetWalkthroughPhase(NextPhase);
         Story->FlushWalkthroughMeta();
         ++WtStepIdx;
         Story->TriggerInteract(FName(Step.Act));
+        if (!bTravelCommitted)
+        {
+            Story->SetWalkthroughPhase(PrevPhase);
+            FailWalkthrough(FString::Printf(TEXT("phase_travel door='%s' did not trigger OpenLevel id=%s phase=%d"),
+                Step.Act, *WtId.ToString(), PrevPhase));
+        }
         return;
     }
 }

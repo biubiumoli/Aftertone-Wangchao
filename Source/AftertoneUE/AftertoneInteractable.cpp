@@ -228,7 +228,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     }
     if (InteractId == TEXT("diverter"))
     {
-        if (!Story->HasFlag(TEXT("pressure"))) return TEXT("检查分流阀（液压联锁闭锁）");
+        if (!Story->HasFlag(TEXT("pressure"))) return TEXT("检查分流阀（储气均压联锁闭锁）");
         if (Story->HasFlag(TEXT("well")) || Story->HasFlag(TEXT("nursery"))) return TEXT("查看分流阀状态（铅封已落下）");
         return TEXT("操作储气分流阀（选择保住检修井或第七苗圃）");
     }
@@ -322,7 +322,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     {
         return Story->HasFlag(TEXT("circuit"))
             ? TEXT("查看 PWR/06 升降机配电柜（48V 直流母线已稳定合闸）")
-            : TEXT("操作 PWR/06 货运升降机高压配电柜（隔离漏电并分配负载）");
+            : TEXT("操作 PWR/06 货运升降机 48V 直流配电柜（隔离漏电并减载分配）");
     }
     if (InteractId == TEXT("manifest"))
     {
@@ -432,7 +432,11 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
         if (Story->HasFlag(TEXT("lampReply"))) return TEXT("查看舷侧信号灯（潮汛号已回闪两短）");
         return Story->HasFlag(TEXT("deliveryCode"))
             ? TEXT("操作 SIG/10 舷侧信号灯 · 向潮汛号发送 · — ·")
-            : TEXT("检查舷侧信号灯（尚缺收货灯号，听泵房回压管）");
+            : ((Story->GetRoute() == TEXT("medical") && Story->HasFlag(TEXT("nursery")))
+                ? TEXT("检查舷侧信号灯（泵房主门已焊死无法回取收货灯号）")
+                : ((Story->GetRoute() == TEXT("relay"))
+                    ? TEXT("检查舷侧信号灯（尚缺收货灯号，翻看声纹档案库引航卷带盒底旧饭票）")
+                    : TEXT("检查舷侧信号灯（尚缺收货灯号，听泵房回压管）")));
     }
     if (InteractId == TEXT("launch"))
     {
@@ -441,7 +445,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     return DisplayName;
 }
 
-void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsystem* Story, bool bPlayUnlockSfx)
+void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsystem* Story, bool bPlayUnlockSfx, bool bSnapInstant)
 {
     if (!ShowOnlyWhenFlagSet.IsNone() && Story)
     {
@@ -510,16 +514,23 @@ void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsys
         DynamicLedMat->SetVectorParameterValue(TEXT("LedColor"), Color);
     }
 
-    if (bSlideOpenWhenUnlocked && !bRelayCradleReturn)
+    if (bSlideOpenWhenUnlocked)
     {
-        bDoorSlideTargetOpen = bUnlocked;
+        // Separate "interactable/unlocked" from "physically slid open": Relay's door_cradle stays closed & solid as a return portal!
+        const bool bPhysicalOpen = bUnlocked && !bRelayCradleReturn;
+        bDoorSlideTargetOpen = bPhysicalOpen;
         if (PrimaryMesh)
         {
-            PrimaryMesh->SetCollisionEnabled(bUnlocked ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+            PrimaryMesh->SetCollisionEnabled(bPhysicalOpen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+            if (bSnapInstant)
+            {
+                const FVector SnapLoc = bPhysicalOpen ? (PrimaryClosedRelLoc + SlideOpenLocalOffset) : PrimaryClosedRelLoc;
+                PrimaryMesh->SetRelativeLocation(SnapLoc);
+            }
         }
         if (FocusVolume)
         {
-            FocusVolume->SetCollisionEnabled(bUnlocked ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryOnly);
+            FocusVolume->SetCollisionEnabled(bPhysicalOpen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryOnly);
         }
     }
 

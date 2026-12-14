@@ -43,22 +43,12 @@ void UAftertoneStorySubsystem::ResetNewVoyage()
     BoardedMode = NAME_None;
     SentMode = NAME_None;
     PendingSpawnTag = NAME_None;
+    PendingRestoreRoom = NAME_None;
     Flags.Empty();
     VisitedRooms.Empty();
     Journal.Empty();
     ActiveDialogue = FAftertoneDialogueCard();
-    Duplex = FAftertoneDuplexState();
-    Duplex.LiveLine = FMath::RandBool() ? 1 : 0;
-    Pressure = FAftertonePressureState();
-    Resonance = FAftertoneResonanceState();
-    Lamp = FAftertoneLampState();
-    Circuit = FAftertoneCircuitState();
-    Signal = FAftertoneSignalState();
-    Pipe = FAftertonePipeState();
-    TapeEdit = FAftertoneTapeEditState();
-    OrbitDock = FAftertoneOrbitDockState();
-    Deduction = FAftertoneDeductionState();
-    MorseLamp = FAftertoneMorseLampState();
+    ResetTransientPuzzleStates();
     Ending = FAftertoneEndingReport();
     PumpLeaksFixedMask = 0;
     bInsideVentTunnel = false;
@@ -151,6 +141,54 @@ void UAftertoneStorySubsystem::EnsureStandaloneRelayDefaults()
     OnStateChanged.Broadcast();
 }
 
+void UAftertoneStorySubsystem::ResetTransientPuzzleStates()
+{
+    Duplex = FAftertoneDuplexState();
+    Duplex.LiveLine = IsWalkthroughActive() ? 1 : (FMath::RandBool() ? 1 : 0);
+    Pressure = FAftertonePressureState();
+    Resonance = FAftertoneResonanceState();
+    Lamp = FAftertoneLampState();
+    Circuit = FAftertoneCircuitState();
+    Signal = FAftertoneSignalState();
+    Pipe = FAftertonePipeState();
+    TapeEdit = FAftertoneTapeEditState();
+    OrbitDock = FAftertoneOrbitDockState();
+    Deduction = FAftertoneDeductionState();
+    MorseLamp = FAftertoneMorseLampState();
+    PipeHoldSource = 0;
+    MorseHoldSource = 0;
+    TapeDegaussSource = 0;
+}
+
+void UAftertoneStorySubsystem::CancelActiveHoldInputs()
+{
+    bool bChanged = false;
+    if (Pipe.bKnockHolding || PipeHoldSource != 0)
+    {
+        Pipe.bKnockHolding = false;
+        Pipe.KnockHoldSec = 0.0f;
+        PipeHoldSource = 0;
+        bChanged = true;
+    }
+    if (MorseLamp.bHoldingShutter || MorseHoldSource != 0)
+    {
+        MorseLamp.bHoldingShutter = false;
+        MorseLamp.HoldSec = 0.0f;
+        MorseHoldSource = 0;
+        bChanged = true;
+    }
+    if (TapeEdit.bDegaussHeld || TapeDegaussSource != 0)
+    {
+        TapeEdit.bDegaussHeld = false;
+        TapeDegaussSource = 0;
+        bChanged = true;
+    }
+    if (bChanged)
+    {
+        OnStateChanged.Broadcast();
+    }
+}
+
 void UAftertoneStorySubsystem::CloseAllConsoles()
 {
     bool bChanged = false;
@@ -160,11 +198,11 @@ void UAftertoneStorySubsystem::CloseAllConsoles()
     if (Lamp.bOpen) { Lamp.bOpen = false; bChanged = true; }
     if (Circuit.bOpen) { Circuit.bOpen = false; bChanged = true; }
     if (Signal.bOpen) { Signal.bOpen = false; bChanged = true; }
-    if (Pipe.bOpen) { Pipe.bOpen = false; bChanged = true; }
-    if (TapeEdit.bOpen) { TapeEdit.bOpen = false; TapeEdit.bTransportPlaying = false; TapeEdit.bDegaussHeld = false; bChanged = true; }
+    if (Pipe.bOpen || Pipe.bKnockHolding) { Pipe.bOpen = false; Pipe.bKnockHolding = false; Pipe.KnockHoldSec = 0.0f; PipeHoldSource = 0; bChanged = true; }
+    if (TapeEdit.bOpen || TapeEdit.bTransportPlaying || TapeEdit.bDegaussHeld) { TapeEdit.bOpen = false; TapeEdit.bTransportPlaying = false; TapeEdit.bDegaussHeld = false; TapeDegaussSource = 0; bChanged = true; }
     if (OrbitDock.bOpen) { OrbitDock.bOpen = false; bChanged = true; }
     if (Deduction.bOpen) { Deduction.bOpen = false; bChanged = true; }
-    if (MorseLamp.bOpen) { MorseLamp.bOpen = false; MorseLamp.bHoldingShutter = false; bChanged = true; }
+    if (MorseLamp.bOpen || MorseLamp.bHoldingShutter) { MorseLamp.bOpen = false; MorseLamp.bHoldingShutter = false; MorseLamp.HoldSec = 0.0f; MorseHoldSource = 0; bChanged = true; }
     if (bChanged)
     {
         OnStopVoice.Broadcast();
@@ -188,6 +226,81 @@ FName UAftertoneStorySubsystem::ConsumePendingSpawnTag()
     const FName Out = PendingSpawnTag;
     PendingSpawnTag = NAME_None;
     return Out;
+}
+
+FName UAftertoneStorySubsystem::ConsumePendingRestoreRoom()
+{
+    const FName Out = PendingRestoreRoom;
+    PendingRestoreRoom = NAME_None;
+    return Out;
+}
+
+bool UAftertoneStorySubsystem::ConsumePendingCrossMapLoad()
+{
+    const bool bOut = bPendingCrossMapLoad;
+    bPendingCrossMapLoad = false;
+    return bOut;
+}
+
+bool UAftertoneStorySubsystem::IsKnownRoom(FName RoomId) const
+{
+    return RoomId == TEXT("dock")
+        || RoomId == TEXT("commons")
+        || RoomId == TEXT("quarters")
+        || RoomId == TEXT("clinic")
+        || RoomId == TEXT("pumps")
+        || RoomId == TEXT("garden")
+        || RoomId == TEXT("cradle")
+        || RoomId == TEXT("lift")
+        || RoomId == TEXT("archive")
+        || RoomId == TEXT("antenna");
+}
+
+void UAftertoneStorySubsystem::ReconcileCorrectionCopy(bool bSilent)
+{
+    if (Channel != TEXT("official") || HasFlag(TEXT("correctionCopy")))
+    {
+        return;
+    }
+    if (!bChartCarbonLifted && !bManifestCarbonLifted)
+    {
+        return;
+    }
+
+    const bool bFromManifest = bManifestCarbonLifted && (!bChartCarbonLifted || Route == TEXT("relay"));
+    const FString JTitle = bFromManifest ? TEXT("升降井交接底联（00:17）") : TEXT("诊疗室交接底联（00:17）");
+    const FString JText = bFromManifest
+        ? TEXT("站时 00:17，梁秋左手还在签收六份儿童呼吸面罩。这份货运载重票蓝色底联可与陆禾的实名撤回一并带去艇坞联签，立刻派出复搜艇！")
+        : TEXT("站时 00:17，梁秋左手签收六份儿童应急呼吸面罩的蓝色底联已就绪，可与陆禾的实名撤回一并提交港务台启动复搜艇。");
+
+    if (bSilent)
+    {
+        Flags.Add(TEXT("correctionCopy"));
+        bool bExists = false;
+        for (const FAftertoneJournalEntry& Entry : Journal)
+        {
+            if (Entry.Id == TEXT("correctionCopy"))
+            {
+                bExists = true;
+                break;
+            }
+        }
+        if (!bExists)
+        {
+            FAftertoneJournalEntry NewEntry;
+            NewEntry.Id = TEXT("correctionCopy");
+            NewEntry.Title = JTitle;
+            NewEntry.Text = JText;
+            NewEntry.RoomId = CurrentRoom;
+            Journal.Add(NewEntry);
+        }
+    }
+    else
+    {
+        SetFlag(TEXT("correctionCopy"));
+        RecordJournal(TEXT("correctionCopy"), JTitle, JText);
+        NotifyToast(TEXT("已关联 00:17 蓝色交接底联！带去逃生艇坞即可联签复搜单"));
+    }
 }
 
 FString UAftertoneStorySubsystem::GetRoomDisplayNameForId(FName RoomId)
@@ -290,15 +403,31 @@ FString UAftertoneStorySubsystem::GetCurrentObjective() const
     }
     if (CurrentRoom == TEXT("cradle") && Channel == TEXT("official") && !HasFlag(TEXT("countersigned")))
     {
-        return HasFlag(TEXT("correctionCopy"))
-            ? TEXT("已持有 00:17 蓝纸底联！在乘员核对单签下“阿澄”联签复搜单，随后操作离港终端。")
+        if (HasFlag(TEXT("correctionCopy")))
+        {
+            return TEXT("已持有 00:17 蓝纸底联！在乘员核对单签下“阿澄”联签复搜单，随后操作离港终端。");
+        }
+        if (Route == TEXT("medical") && HasFlag(TEXT("nursery")))
+        {
+            return TEXT("泵房主隔门已防爆焊死无法折返诊疗室取底联，请直接操作东侧 POD-04 终端确认离港。");
+        }
+        return (Route == TEXT("relay"))
+            ? TEXT("港务更正单尚缺 00:17 交接底联（在货运升降井载重票夹），可原路回去取证或直接离港。")
             : TEXT("港务更正单尚缺 00:17 交接底联（在诊疗室病历夹），可原路回去取证或直接离港。");
     }
     if (CurrentRoom == TEXT("cradle") && Channel == TEXT("quiet") && !HasFlag(TEXT("lampReply")))
     {
-        return HasFlag(TEXT("deliveryCode"))
-            ? TEXT("手套已抄好收货灯号（短·长·短）！在南舷窗操作 SIG/10 信号灯给潮汛号打灯，或直接离港。")
-            : TEXT("潮汛号正吊着两只蓝气瓶在窗外等灯号。可回泵房南侧回压管向老严问灯号，或直接离港。");
+        if (HasFlag(TEXT("deliveryCode")))
+        {
+            return TEXT("手套已抄好收货灯号（短·长·短）！在南舷窗操作 SIG/10 信号灯给潮汛号打灯，或直接离港。");
+        }
+        if (Route == TEXT("medical") && HasFlag(TEXT("nursery")))
+        {
+            return TEXT("泵房主隔门已防爆焊死无法折返泵房听取收货灯号，请直接操作东侧 POD-04 终端确认离港。");
+        }
+        return (Route == TEXT("relay"))
+            ? TEXT("潮汛号外舷转运臂挂载着两只蓝气瓶在窗外等灯号。可回声纹档案库翻看引航卷带盒底旧饭票取灯号，或直接离港。")
+            : TEXT("潮汛号外舷转运臂挂载着两只蓝气瓶在窗外等灯号。可回泵房南侧回压管向老严问灯号，或直接离港。");
     }
     if (Route == TEXT("medical"))
     {
@@ -387,8 +516,8 @@ FString UAftertoneStorySubsystem::GetCurrentObjective() const
     if (!HasFlag(TEXT("circuit")))
     {
         return (CurrentRoom == TEXT("lift"))
-            ? TEXT("查阅墙面 48V/30A 欧姆定律铭牌：在 PWR/06 隔离漏电支路并断掉非必要大功率负载，令总电流 ≤ 30A 合闸！")
-            : TEXT("琥珀色电缆已解锁东北侧货运升降井。前往升降井修复高压母线，升起井下封存货台。");
+            ? TEXT("查阅墙面 48V/30A 直流功率铭牌：在 PWR/06 隔离漏电支路并断掉非必要大功率负载，令总电流 ≤ 30A 合闸！")
+            : TEXT("琥珀色电缆已解锁东北侧货运升降井。前往升降井修复 48V 直流主母线，升起井下封存货台。");
     }
     if (!HasFlag(TEXT("broadcast")) && !HasFlag(TEXT("ferry")))
     {
@@ -430,9 +559,9 @@ FString UAftertoneStorySubsystem::GetCurrentObjective() const
     {
         if (HasFlag(TEXT("broadcast")))
         {
-            return (HasFlag(TEXT("roster")) && HasFlag(TEXT("tape")))
-                ? TEXT("载波已锁定，且持有宿舍身高册与演习原带！操作东北侧发报碟，决定完整公开或匿名脱敏发送。")
-                : TEXT("载波已锁定！操作东北侧发报碟向十二座港口发送母盘（或折返轮班宿舍取身高册与演习原带以匿名保护孩子）。");
+            return (HasFlag(TEXT("tapeRedacted")) || (HasFlag(TEXT("roster")) && HasFlag(TEXT("tape"))))
+                ? TEXT("载波已锁定！操作东北侧发报碟，发送已封装的脱敏护童复录带或只读源母盘。")
+                : TEXT("载波已锁定！操作东北侧发报碟向十二座回收港发送母盘（或折返轮班宿舍取身高册与演习原带以匿名保护孩子）。");
         }
         return TEXT("潮汛号已在窗外亮起绿灯航迹！操作东南侧引航信标，决定把货驳引向第七苗圃还是检修井。");
     }
@@ -467,7 +596,7 @@ FString UAftertoneStorySubsystem::BuildPeopleSummary() const
     {
         return TEXT("本艇乘员：报务员阿澄独自带回校验副本返航。脱敏事故时间线已传遍十二港，六个孩子的坐标已交封闭救援频道。");
     }
-    return TEXT("本艇乘员：报务员阿澄独自带回校验副本返航。完整署名事故母盘已传遍十二座近岸港口，第二艘搜救艇即将出发。");
+    return TEXT("本艇乘员：报务员阿澄独自带回校验副本返航。完整署名事故母盘已传遍十二座近岸回收港与测控站，第二艘搜救艇即将出发。");
 }
 
 void UAftertoneStorySubsystem::RecordJournal(FName Id, const FString& Title, const FString& Text)
@@ -845,7 +974,7 @@ void UAftertoneStorySubsystem::PressureToggleBypassValve()
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_hyd_valve"));
     Pressure.StatusText = Pressure.bBypassLeakOpen
         ? TEXT("旁通支路已敞开，管路高压将持续泄入旁通罐。")
-        : TEXT("旁通漏气支路已关严。你可以将旁通罐残留的 2.0 MPa×20L（40 MPa·L）气量回收至副缸，或直接排空。");
+        : TEXT("旁通漏气支路已关严。你可以启动压气回收泵将旁通罐残留的 2.0 MPa×20L（40 MPa·L）气量抽入副缸，或直接排空。");
     CheckPressureSolved();
     OnStateChanged.Broadcast();
 }
@@ -893,7 +1022,7 @@ void UAftertoneStorySubsystem::PressureRecoverBypass()
     Pressure.bWarn = false;
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_hyd_flow"));
     const float TotalPV = Pressure.MainMPa * 20.0f + Pressure.SubMPa * 60.0f;
-    Pressure.StatusText = FString::Printf(TEXT("已回收旁通 40 MPa·L 至副缸 B（现 %.2f MPa）！当前总气量 P·V = %.0f MPa·L（目标 4.0×80 = 320 MPa·L）。"),
+    Pressure.StatusText = FString::Printf(TEXT("压气回收泵已将旁通 40 MPa·L 余压抽入副缸 B（现 %.2f MPa）！当前总气量 P·V = %.0f MPa·L（目标 4.0×80 = 320 MPa·L）。"),
         Pressure.SubMPa, TotalPV);
     CheckPressureSolved();
     OnStateChanged.Broadcast();
@@ -1225,10 +1354,11 @@ void UAftertoneStorySubsystem::OpenLampConsole()
 {
     if (HasFlag(TEXT("lampReply")))
     {
+        const FString Dest = (SentMode == TEXT("wellAim")) ? TEXT("第七苗圃外舷") : TEXT("检修井外轴上层");
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("舷侧信号灯 · SIG/10");
         Card.Title = TEXT("两声短闪");
-        Card.Body = TEXT("对船的灯已经熄了。潮汛号收起吊臂，两只应急呼吸蓝瓶已经稳稳落进检修井上层的接货袋。你左手手套背上，那一点一横一点还擦不掉。");
+        Card.Body = FString::Printf(TEXT("对船的灯已经熄了。潮汛号收回外舷机械转运臂，两只应急呼吸蓝瓶已经沿磁吸索道稳稳送进%s的接驳舱口。你左手手套背上，那一点一横一点还擦不掉。"), *Dest);
         ShowCard(Card);
         return;
     }
@@ -1280,23 +1410,23 @@ void UAftertoneStorySubsystem::LampTransmit()
         SetFlag(TEXT("lampReply"));
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_lamp_reply"));
         OnLampFlash.Broadcast(true, true);
-        const FString Dest = (SentMode == TEXT("wellAim")) ? TEXT("第七苗圃外舷") : TEXT("检修井上层");
+        const FString Dest = (SentMode == TEXT("wellAim")) ? TEXT("第七苗圃外舷") : TEXT("检修井外轴上层");
         RecordJournal(
             TEXT("lampReply"),
             TEXT("对面亮了两下"),
-            FString::Printf(TEXT("你用黄铜信号灯打出短、长、短。两秒后潮汛号船尾回闪两下短白光，放下两只蓝气瓶送进%s接货袋。没上岸的人今夜多了一份活命的空气。"), *Dest));
+            FString::Printf(TEXT("你用黄铜信号灯打出短、长、短。两秒后潮汛号尾舱回闪两下短白光，沿磁吸转运臂将两只蓝气瓶送进%s接驳舱口。尚未返地的人今夜多了一份活命的空气。"), *Dest));
 
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("潮汛号 · 陆禾");
         Card.Title = TEXT("对面亮了两下");
-        Card.Body = FString::Printf(TEXT("三拍白光刺破舷窗外的真空。两秒后，远处潮汛号船尾短短回闪了两下，吊臂缓缓卸下那对蓝气瓶。过了一会儿，%s的收货开关落到了底。短波里陆禾只轻声问了一句：“够到明早么？”"), *Dest);
+        Card.Body = FString::Printf(TEXT("三拍白光刺破舷窗外的真空。两秒后，远处潮汛号尾舱短短回闪了两下，外舷机械转运臂稳稳推过那对蓝气瓶。过了一会儿，%s的接驳锁开关落到了底。短波里陆禾只轻声问了一句：“够到明早么？”"), *Dest);
         ShowCard(Card);
         NotifyToast(FString::Printf(TEXT("潮汛号已回灯放货！应急蓝气瓶送达%s"), *Dest));
     }
     else
     {
         Lamp.bWarn = true;
-        Lamp.StatusText = TEXT("对船没有回灯！老严与旧货规约定的码头灯号是「短 · 长 · 短」（· — ·）。请退回重打。");
+        Lamp.StatusText = TEXT("对船没有回灯！老严与轨港旧交接规程约定的收货灯号是「短 · 长 · 短」（· — ·）。请退回重打。");
         Lamp.CodeInput.Empty();
         OnStateChanged.Broadcast();
     }
@@ -1330,7 +1460,7 @@ void UAftertoneStorySubsystem::OpenCircuitConsole()
     Circuit.bOpen = true;
     Circuit.bWarn = false;
     Circuit.StatusText = Circuit.bFaultCut
-        ? TEXT("漏电支路已隔离！结合右侧 48V 欧姆定律铭牌（I = P / 48V，上限 30 A），断开非必要负载后合闸。")
+        ? TEXT("漏电支路已隔离！结合右侧 48V 直流功率铭牌（I = P / 48V，上限 30 A），断开非必要负载后合闸。")
         : TEXT("升降机合闸即跳！使用兆欧表检测四条支路对地绝缘（合格线 ≥ 5.0 MΩ），隔离漏电支路。");
     OnStateChanged.Broadcast();
 }
@@ -1442,7 +1572,7 @@ void UAftertoneStorySubsystem::CircuitEnergize()
     RecordJournal(
         TEXT("circuit"),
         TEXT("48V 货运母线排故复电"),
-        TEXT("隔离 0.2 MΩ 漏电支路后按欧姆定律 I = P / 48V 减载至 25.0 A（1200 W ≤ 1440 W），主断路器稳定合闸。封存货台携 00:17 铜盘从井下轰鸣升起。"));
+        TEXT("隔离 0.2 MΩ 漏电支路后按直流功率公式 I = P / 48V 减载至 25.0 A（1200 W ≤ 1440 W），主断路器稳定合闸。封存货台携 00:17 铜盘从井下轰鸣升起。"));
 
     FAftertoneDialogueCard Card;
     Card.Speaker = TEXT("货运升降机 · 封存层抵达");
@@ -1503,6 +1633,15 @@ float UAftertoneStorySubsystem::GetActiveDishYawDeg() const
 
 void UAftertoneStorySubsystem::OpenSignalConsole()
 {
+    if (HasFlag(TEXT("broadcast")) && !HasFlag(TEXT("signed")))
+    {
+        FAftertoneDialogueCard Card;
+        Card.Speaker = TEXT("外环测向仪 · RF/17");
+        Card.Title = TEXT("尚未封装校验母盘");
+        Card.Body = TEXT("先在声纹档案库完成 00:17 铜盘合验与 MAG/09 16 秒实机走带封装，再来外环锁定真实载波 K07。");
+        ShowCard(Card);
+        return;
+    }
     if (HasFlag(TEXT("signal")))
     {
         FAftertoneDialogueCard Card;
@@ -1612,14 +1751,14 @@ void UAftertoneStorySubsystem::SignalVerifyUplink()
         RecordJournal(
             TEXT("signal"),
             TEXT("找到活着的载波（K07）"),
-            TEXT("双基线测向射线在真实回波 K07 完美交会，剔除了 K03 与 K11 两处电离层镜像，外环天线已锁相。"));
+            TEXT("双基线测向射线在真实回波 K07 完美交会，剔除了 K03 与 K11 两处太阳翼及外环桁架多径反射假回波，外环天线已锁相。"));
 
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("外环接收阵列 · 远端已锁定");
         Card.Title = TEXT("真实载波 K07");
         Card.Body = HasFlag(TEXT("broadcast"))
-            ? TEXT("地面接收站同时回传了十二组清晰的绿色应答码！窗外巨型抛物面天线已稳稳对准东海近岸方向。操作东北侧高增益发报碟，决定由谁来听见这盘母带。")
-            : TEXT("窗外真空中，货驳“潮汛号”亮起一串清澈的绿灯并回传了一声悠长的汽笛！陆禾只剩一次轨道靠泊窗口——操作东南侧引航信标，替她指定进场舷口。");
+            ? TEXT("地面接收站同时回传了十二组清晰的绿色应答码！窗外巨型抛物面天线已稳稳对准东海回收港测控链方向。操作东北侧高增益发报碟，决定由谁来听见这盘母带。")
+            : TEXT("窗外真空中，货驳“潮汛号”亮起一串清澈的绿灯，短波信道随即回传了一声低频电子汽笛提示音！陆禾只剩一次轨道靠泊窗口——操作东南侧引航信标，替她指定进场舷口。");
         ShowCard(Card);
         NotifyToast(TEXT("K07 真载波已锁定！请前往发报碟或引航信标执行最后上行"));
     }
@@ -1627,7 +1766,7 @@ void UAftertoneStorySubsystem::SignalVerifyUplink()
     {
         Signal.bWarn = true;
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_breaker_trip"));
-        Signal.StatusText = TEXT("两条采样射线并未共同交会于该回波（某侧点到了电离层镜像）！重新扫描让 A、B 两条绿线都指向同一个真信标。");
+        Signal.StatusText = TEXT("两条采样射线并未共同交会于该回波（某侧点到了太阳翼与桁架多径反射假回波）！重新扫描让 A、B 两条绿线都指向同一个真信标。");
         OnStateChanged.Broadcast();
     }
 }
@@ -1664,7 +1803,7 @@ void UAftertoneStorySubsystem::OpenPipeConsole()
     Pipe.KnockHoldSec = 0.0f;
     Pipe.StatusText = Pipe.bGasSafeLocked
         ? TEXT("呼吸混气已稳定！请按住下方［手敲隔门］键按真实长短节奏敲出「三短一长」（<0.32s 短 / ≥0.32s 长）！")
-        : TEXT("警告：当前舱内纯氧过浓且 CO2 严重超标！请对照前厅北墙航天生保规范表，调节 O2、N2 与 LiOH 吸附滤芯！");
+        : TEXT("警告：应急富氧罐急灌叠加滤芯老化，导致苗圃前厅纯氧过浓且 CO2 超标！请对照北墙航天生保规范表，用 N2 稀释 O2 并投入 LiOH 吸附滤芯！");
     OnStateChanged.Broadcast();
 }
 
@@ -1740,7 +1879,7 @@ void UAftertoneStorySubsystem::PipeCommitPressurize()
     {
         Pipe.bWarn = true;
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss"));
-        Pipe.StatusText = FString::Printf(TEXT("拒绝供气！CO2 浓度 %.2f%% 超过 0.5%% 昏迷阈值，请投入 LiOH 吸附滤芯！"), CO2Pct);
+        Pipe.StatusText = FString::Printf(TEXT("拒绝供气！CO2 浓度 %.2f%% 超过 0.5%% 航天舱安全暴露警戒上限，请投入 LiOH 吸附滤芯！"), CO2Pct);
         OnStateChanged.Broadcast();
         return;
     }
@@ -1761,19 +1900,23 @@ void UAftertoneStorySubsystem::PipeCommitPressurize()
     OnStateChanged.Broadcast();
 }
 
-void UAftertoneStorySubsystem::PipeKnockPress()
+void UAftertoneStorySubsystem::PipeKnockPress(int32 InputSource)
 {
     if (!Pipe.bOpen || Pipe.bSolved || !Pipe.bGasSafeLocked) return;
+    if (Pipe.bKnockHolding && InputSource != 0 && PipeHoldSource != 0 && PipeHoldSource != InputSource) return;
+    PipeHoldSource = InputSource;
     Pipe.bKnockHolding = true;
     Pipe.KnockHoldSec = 0.0f;
 }
 
-void UAftertoneStorySubsystem::PipeKnockRelease()
+void UAftertoneStorySubsystem::PipeKnockRelease(int32 InputSource)
 {
     if (!Pipe.bOpen || Pipe.bSolved || !Pipe.bGasSafeLocked || !Pipe.bKnockHolding) return;
+    if (InputSource != 0 && PipeHoldSource != 0 && PipeHoldSource != InputSource) return;
     const bool bLong = (Pipe.KnockHoldSec >= 0.32f);
     Pipe.bKnockHolding = false;
     Pipe.KnockHoldSec = 0.0f;
+    PipeHoldSource = 0;
     PipeTapBeatDirect(bLong);
 }
 
@@ -1863,7 +2006,7 @@ void UAftertoneStorySubsystem::OpenTapeEditConsole()
     TapeEdit.bDegaussHeld = false;
     TapeEdit.PlayheadSec = 0.0f;
     TapeEdit.LockdownTimerSec = 60.0f;
-    TapeEdit.StatusText = TEXT("封存自毁警报已触发（60 秒倒计时）！点击「▶ 启动 16 秒实机走带」监听母盘——走过童声真名段时按住［1kHz 消磁覆盖］可实时脱敏，切勿误伤前 3 段核心铁证！");
+    TapeEdit.StatusText = TEXT("封存覆写电容警报已触发（60 秒倒计时，源母盘处于只读保护）！点击「▶ 启动 16 秒实时复录走带」生成广播副本——走过童声真名段时按住［1kHz 覆写］可实时脱敏，切勿误伤前 3 段核心铁证！");
     OnTapeSpin.Broadcast();
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"));
     OnStateChanged.Broadcast();
@@ -1904,13 +2047,23 @@ void UAftertoneStorySubsystem::TapeEditRewind()
     TapeEdit.RedactMask = 0;
     TapeEdit.bWarn = false;
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"));
-    TapeEdit.StatusText = TEXT("母盘已倒回 00:00 起点（所有轨恢复原始磁性信号）。点击「▶ 启动实机走带」重新录制。");
+    TapeEdit.StatusText = TEXT("广播复录带已倒回 00:00 起点（源母盘只读保护完好，可重新复录）。点击「▶ 启动实机走带」重新录制。");
     OnStateChanged.Broadcast();
 }
 
-void UAftertoneStorySubsystem::TapeEditSetDegaussHeld(bool bHeld)
+void UAftertoneStorySubsystem::TapeEditSetDegaussHeld(bool bHeld, int32 InputSource)
 {
     if (!TapeEdit.bOpen || TapeEdit.bSolved) return;
+    if (bHeld)
+    {
+        if (TapeEdit.bDegaussHeld && InputSource != 0 && TapeDegaussSource != 0 && TapeDegaussSource != InputSource) return;
+        TapeDegaussSource = InputSource;
+    }
+    else
+    {
+        if (InputSource != 0 && TapeDegaussSource != 0 && TapeDegaussSource != InputSource) return;
+        TapeDegaussSource = 0;
+    }
     TapeEdit.bDegaussHeld = bHeld;
     if (bHeld && TapeEdit.bTransportPlaying)
     {
@@ -1979,7 +2132,15 @@ void UAftertoneStorySubsystem::TapeEditCommit()
     if (TapeEdit.bTransportPlaying)
     {
         TapeEdit.bWarn = true;
-        TapeEdit.StatusText = TEXT("磁带仍在走带！请等待 16 秒走带完成后再封装母盘。");
+        TapeEdit.StatusText = TEXT("磁带仍在走带！请等待 16 秒走带完成后再封装广播副本。");
+        OnStateChanged.Broadcast();
+        return;
+    }
+    if (!TapeEdit.bTransportFinished)
+    {
+        TapeEdit.bWarn = true;
+        OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"));
+        TapeEdit.StatusText = TEXT("尚未完成 16 秒实机走带校验！请先点击「▶ 启动 16 秒实机走带」核验 00:17 铁证后再封装。");
         OnStateChanged.Broadcast();
         return;
     }
@@ -1988,7 +2149,7 @@ void UAftertoneStorySubsystem::TapeEditCommit()
     {
         TapeEdit.bWarn = true;
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_breaker_trip"));
-        TapeEdit.StatusText = TEXT("校验失败！[1][2][3] 核心铁证轨受损，请倒带重录并避开前 7.8 秒！");
+        TapeEdit.StatusText = TEXT("校验失败！[1][2][3] 核心铁证轨受损，请倒带重录并避开前 8.0 秒！");
         OnStateChanged.Broadcast();
         return;
     }
@@ -2009,18 +2170,16 @@ void UAftertoneStorySubsystem::TapeEditCommit()
     if (KidBits == 0x07)
     {
         SetFlag(TEXT("tapeRedacted"));
-        SetFlag(TEXT("roster"));
-        SetFlag(TEXT("tape"));
         RecordJournal(
             TEXT("signed"),
-            TEXT("实机走带脱敏护童母盘封装完成"),
-            TEXT("在 MAG/09 实机走带中保护了前 7.8 秒核心铁证，并精准按住 1kHz 消磁键覆写后三段童声真名。东侧外环天线观景廊已解锁。"));
+            TEXT("实机走带脱敏护童复录带封装完成"),
+            TEXT("在 MAG/09 实机复录走带中保护了前 8.0 秒核心铁证，并精准按住 1kHz 覆写键脱敏后三段童声真名（只读源母盘仍完好封存）。东侧外环天线观景廊已解锁。"));
         FAftertoneDialogueCard Card;
-        Card.Speaker = TEXT("MAG/09 · 脱敏母盘封装完成");
+        Card.Speaker = TEXT("MAG/09 · 脱敏复录带封装完成");
         Card.Title = TEXT("留下铁证，藏起六个名字");
-        Card.Body = TEXT("双盘磁带稳稳刹停，封存自毁警报解除。00:00 假报零与 00:17 机械齿痕完好无损，三段童声姓名已化作干净的 1kHz 脉冲。东侧外环天线观景廊气密门已滑开。");
+        Card.Body = TEXT("双盘磁带稳稳刹停，覆写电容警报解除。00:00 假报零与 00:17 机械齿痕完好无损，广播副本中的三段童声姓名已化作干净的 1kHz 脉冲，源母盘原件亦保持只读留存。东侧外环天线观景廊气密门已滑开。");
         ShowCard(Card);
-        NotifyToast(TEXT("脱敏护童母盘已封装！外环天线观景廊已滑开"));
+        NotifyToast(TEXT("脱敏护童复录带已封装！外环天线观景廊已滑开"));
     }
     else
     {
@@ -2079,7 +2238,7 @@ void UAftertoneStorySubsystem::OpenOrbitDockConsole()
     OrbitDock.PhaseDeg = 18.0f;
     OrbitDock.ApproachProgress = 0.0f;
     OrbitDock.bOrbitSynced = false;
-    OrbitDock.StatusText = TEXT("潮汛号正处于比望潮号高 +6.0 km 的慢速外轨（相位差 +18.0°）！按西壁开普勒轨道图向陆禾下达逆向/顺向脉冲指令，把两船同步至 Δh ≈ 0 km、相位 ≈ 0°！");
+    OrbitDock.StatusText = TEXT("潮汛号处于近距交会廊道内比望潮号高 +600 m 的慢速外轨（视距方位偏角 +18.0°，距站约 4 km）！按西壁开普勒法则下达逆向/顺向脉冲，同步至 Δh ≈ 0 m、偏角 ≈ 0°！");
     OnStateChanged.Broadcast();
 }
 
@@ -2115,11 +2274,11 @@ void UAftertoneStorySubsystem::OrbitDockRetrograde()
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_hyd_valve"));
     if (OrbitDock.RelAltitudeKm < -0.5f)
     {
-        OrbitDock.StatusText = FString::Printf(TEXT("指令已发：逆向减速降轨（Retrograde）！潮汛号切入低轨 %.1f km，角速度加快，相位差正快速向 0° 追近！"), OrbitDock.RelAltitudeKm);
+        OrbitDock.StatusText = FString::Printf(TEXT("指令已发：逆向减速降轨（Retrograde）！潮汛号切入低轨 %.0f m，角速度加快，视距方位偏角正快速向 0° 追近！"), OrbitDock.RelAltitudeKm * 100.f);
     }
     else
     {
-        OrbitDock.StatusText = FString::Printf(TEXT("逆向减速降轨完成：相对轨高降至 %+.1f km（需降至负值低轨才能追上相位差）。"), OrbitDock.RelAltitudeKm);
+        OrbitDock.StatusText = FString::Printf(TEXT("逆向减速降轨完成：相对轨高降至 %+.0f m（需降至负值低轨才能追上偏角）。"), OrbitDock.RelAltitudeKm * 100.f);
     }
     OnStateChanged.Broadcast();
 }
@@ -2132,18 +2291,18 @@ void UAftertoneStorySubsystem::OrbitDockPrograde()
     if (OrbitDock.RelAltitudeKm > 3.0f && OrbitDock.PhaseDeg > 6.0f)
     {
         OrbitDock.bWarn = true;
-        OrbitDock.StatusText = FString::Printf(TEXT("反直觉轨道警告！向前顺向加速反而把潮汛号抬高到 %+.1f km 更慢轨道，相位差正在加速拉大！"), OrbitDock.RelAltitudeKm);
+        OrbitDock.StatusText = FString::Printf(TEXT("反直觉轨道警告！向前顺向加速反而把潮汛号抬高到 %+.0f m 更慢轨道，视距偏角正在加速拉大！"), OrbitDock.RelAltitudeKm * 100.f);
     }
     else if (FMath::Abs(OrbitDock.RelAltitudeKm) <= 2.1f && FMath::Abs(OrbitDock.PhaseDeg) <= 4.5f)
     {
         OrbitDock.bWarn = false;
         OrbitDock.bOrbitSynced = true;
-        OrbitDock.StatusText = TEXT("完美霍曼圆化！潮汛号已抬回同轨（Δh ≈ 0 km, 相位 ≈ 0°），窗外船灯转绿——立即点击「锁定靠泊轨道」！ ");
+        OrbitDock.StatusText = TEXT("完美霍曼圆化！潮汛号已抬回同轨（Δh ≈ 0 m, 偏角 ≈ 0°），窗外船灯转绿——立即点击「锁定靠泊轨道」！ ");
     }
     else
     {
         OrbitDock.bWarn = false;
-        OrbitDock.StatusText = FString::Printf(TEXT("顺向加速抬轨完成：相对轨高 %+.1f km，当前相位差 %+.1f°。"), OrbitDock.RelAltitudeKm, OrbitDock.PhaseDeg);
+        OrbitDock.StatusText = FString::Printf(TEXT("顺向加速抬轨完成：相对轨高 %+.0f m，当前视距偏角 %+.1f°。"), OrbitDock.RelAltitudeKm * 100.f, OrbitDock.PhaseDeg);
     }
     OnStateChanged.Broadcast();
 }
@@ -2166,7 +2325,7 @@ void UAftertoneStorySubsystem::OrbitDockFineTrim()
     OrbitDock.bWarn = false;
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_beacon_horn"));
     OnLampFlash.Broadcast(true, true);
-    OrbitDock.StatusText = TEXT("RCS 精准圆化完成！Δh = 0.0 km，相位差 = 0.0°，窗外潮汛号已逼近至对接视野——点击「锁定靠泊轨道」！ ");
+    OrbitDock.StatusText = TEXT("RCS 精准圆化完成！Δh = 0 m，视距偏角 = 0.0°，窗外潮汛号已逼近至对接视野——点击「锁定靠泊轨道」！ ");
     OnStateChanged.Broadcast();
 }
 
@@ -2178,8 +2337,8 @@ void UAftertoneStorySubsystem::OrbitDockConfirmLock()
     {
         OrbitDock.bWarn = true;
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"));
-        OrbitDock.StatusText = FString::Printf(TEXT("轨道尚未同步（Δh = %+.1f km, 相位 = %+.1f°）！须先降轨追平相位，再抬轨匹配同轨速度。"),
-            OrbitDock.RelAltitudeKm, OrbitDock.PhaseDeg);
+        OrbitDock.StatusText = FString::Printf(TEXT("轨道尚未同步（Δh = %+.0f m, 偏角 = %+.1f°）！须先降轨追平偏角，再抬轨匹配同轨速度。"),
+            OrbitDock.RelAltitudeKm * 100.f, OrbitDock.PhaseDeg);
         OnStateChanged.Broadcast();
         return;
     }
@@ -2224,7 +2383,7 @@ void UAftertoneStorySubsystem::OpenDeductionConsole()
     CloseAllConsoles();
     Deduction.bOpen = true;
     Deduction.bWarn = false;
-    Deduction.StatusText = TEXT("结合现场 6 名儿童的衣着身高特征与墙面体征限重卡，核对关键身份并完成三组撤离配重（每组 ≤ 45 kg，阿照不可独留）。整批校验通过后即可转运！");
+    Deduction.StatusText = TEXT("结合现场 6 名儿童的衣着身高特征与墙面体征限重卡，核对身份并完成编组：气囊 A / B 各限重 ≤ 45 kg 且须容纳全部 3 名内圈儿童（豆子、虾米、阿照），阿照不可独留；牵手组仅限外圈儿童。");
     OnStateChanged.Broadcast();
 }
 
@@ -2294,6 +2453,9 @@ void UAftertoneStorySubsystem::DeductionSubmitVerify()
     const int32 W2 = GetDeductionGroupWeight(2);
     const bool bWeightOk = (W0 <= 45 && W1 <= 45 && W2 <= 45);
 
+    // Inner-ring children [3]=DouZi, [4]=XiaMi, [5]=AZhao are behind half-vacuum bulkhead -> MUST be in pressurized bags (0 or 1)!
+    const bool bInnerProtected = (Deduction.KidGroups[3] != 2 && Deduction.KidGroups[4] != 2 && Deduction.KidGroups[5] != 2);
+
     const int32 AZhaoGrp = Deduction.KidGroups[5];
     int32 SameGrpCount = 0;
     for (int32 i = 0; i < 6; ++i)
@@ -2302,13 +2464,14 @@ void UAftertoneStorySubsystem::DeductionSubmitVerify()
     }
     const bool bCompanionOk = (SameGrpCount >= 2);
 
-    if (IdErrors > 0 || !bWeightOk || !bCompanionOk)
+    if (IdErrors > 0 || !bWeightOk || !bInnerProtected || !bCompanionOk)
     {
         Deduction.bWarn = true;
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"));
         FString Diag = TEXT("整批核验未通过：");
         if (IdErrors > 0) Diag += FString::Printf(TEXT("有 %d 项现场外观身份辨认不符；"), IdErrors);
-        if (!bWeightOk) Diag += FString::Printf(TEXT("编组超重（气囊A %dkg / 气囊B %dkg / 步行组 %dkg，上限均 45kg）；"), W0, W1, W2);
+        if (!bWeightOk) Diag += FString::Printf(TEXT("编组超重（气囊A %dkg / 气囊B %dkg / 牵手组 %dkg，上限均 45kg）；"), W0, W1, W2);
+        if (!bInnerProtected) Diag += TEXT("内圈儿童（豆子/虾米/阿照）位于半真空隔舱，必须编入气囊 A 或气囊 B，不能直接编入牵手组；");
         if (!bCompanionOk) Diag += TEXT("最小的阿照被单独编组，怕黑不肯进气囊！");
         Deduction.StatusText = Diag;
         OnStateChanged.Broadcast();
@@ -2337,7 +2500,7 @@ void UAftertoneStorySubsystem::DeductionHint()
 {
     if (!Deduction.bOpen) return;
     Deduction.bWarn = false;
-    Deduction.StatusText = TEXT("核查方法：观察房间里 6 个孩子的衣帽颜色与身高，再对照北墙限重卡；三组各装 2 人且大配小即可全部 ≤ 45 kg。");
+    Deduction.StatusText = TEXT("核查方法：观察房间里 6 个孩子的衣帽颜色与身高，再对照北墙限重卡；须将内圈三人（豆子、虾米、阿照）全部放入气囊 A / B，每组 ≤ 45 kg 且阿照需有同伴陪同。");
     OnStateChanged.Broadcast();
 }
 
@@ -2376,20 +2539,24 @@ void UAftertoneStorySubsystem::CloseMorseLampConsole()
     }
 }
 
-void UAftertoneStorySubsystem::MorseLampPress()
+void UAftertoneStorySubsystem::MorseLampPress(int32 InputSource)
 {
     if (!MorseLamp.bOpen || MorseLamp.bSolved) return;
+    if (MorseLamp.bHoldingShutter && InputSource != 0 && MorseHoldSource != 0 && MorseHoldSource != InputSource) return;
+    MorseHoldSource = InputSource;
     MorseLamp.bHoldingShutter = true;
     MorseLamp.HoldSec = 0.0f;
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_lamp_shutter"));
 }
 
-void UAftertoneStorySubsystem::MorseLampRelease()
+void UAftertoneStorySubsystem::MorseLampRelease(int32 InputSource)
 {
     if (!MorseLamp.bOpen || MorseLamp.bSolved || !MorseLamp.bHoldingShutter) return;
+    if (InputSource != 0 && MorseHoldSource != 0 && MorseHoldSource != InputSource) return;
     const bool bLong = (MorseLamp.HoldSec >= 0.35f);
     MorseLamp.bHoldingShutter = false;
     MorseLamp.HoldSec = 0.0f;
+    MorseHoldSource = 0;
     MorseLampTapDirect(bLong);
 }
 
@@ -2472,7 +2639,7 @@ FAftertoneEndingReport UAftertoneStorySubsystem::ComputeEndingReport() const
             R.bHasCen = true; R.bHasLiang = false; R.ChildrenCount = 6; R.EngineersCount = 0;
             R.ArrivalInfo = TEXT("岑遥领着六个孩子报到。广播分了七份热饭，小穗走到桌尾，又要了一只空餐盒。");
             R.ArrivalAction = TEXT("她把梁秋的名字一笔一画写在餐盒盖上。“她来了要找我们。”值班员给她留了门边的椅子。");
-            R.MissingSummary = TEXT("保育员梁秋未能随艇离站。检修井上层的两名轮机员也没有地面交接记录。");
+            R.MissingSummary = TEXT("保育员梁秋未能随艇离站。检修井外轴上层独立气密隔舱内的两名轮机员亦暂未返地。");
             R.MovieFileName = TEXT("nursery.mp4");
         }
         else if (BoardedMode == TEXT("six"))
@@ -2484,7 +2651,7 @@ FAftertoneEndingReport UAftertoneStorySubsystem::ComputeEndingReport() const
             R.bHasCen = true; R.bHasLiang = true; R.ChildrenCount = 6; R.EngineersCount = 0;
             R.ArrivalInfo = TEXT("梁秋带六个孩子越过检伤线，岑遥最后签了工程岗的交接簿。回收站点齐八个人。");
             R.ArrivalAction = TEXT("小穗把压皱的乘员单铺在长凳上。最小的孩子指着自己的签名问：“这个也带回来了？”");
-            R.MissingSummary = TEXT("苗圃六人和梁秋均已点到。检修井上层的两名轮机员尚未抵港。");
+            R.MissingSummary = TEXT("苗圃六人和梁秋均已点到。检修井外轴上层隔舱的两名轮机员因内侧舱门卡死，待地面复搜艇外舱接应。");
             R.MovieFileName = TEXT("allhands.mp4");
         }
         else
@@ -2496,7 +2663,7 @@ FAftertoneEndingReport UAftertoneStorySubsystem::ComputeEndingReport() const
             R.bHasCen = true; R.bHasLiang = true; R.ChildrenCount = 3; R.EngineersCount = 0;
             R.ArrivalInfo = TEXT("岑遥先下艇，回身接过三个孩子。梁秋把同一条毯子一直裹到回收港的检伤线。");
             R.ArrivalAction = TEXT("梁秋把手贴在着陆舱舷窗外。隔着玻璃，正好对上她在轨道上留下的那个手印。");
-            R.MissingSummary = TEXT("苗圃内圈的三名儿童仍在等待。检修井上层两名轮机员尚无抵港记录。");
+            R.MissingSummary = TEXT("苗圃内圈的三名儿童仍在等待。检修井外轴上层的两名轮机员尚无返地记录。");
             R.MovieFileName = TEXT("lifeline.mp4");
         }
         R.EvidenceSummary = HasFlag(TEXT("record"))
@@ -2551,12 +2718,12 @@ FAftertoneEndingReport UAftertoneStorySubsystem::ComputeEndingReport() const
         {
             R.EndingId = TEXT("public");
             R.Title = TEXT("一段不可撤回的录音");
-            R.EpilogueText = TEXT("署名母盘送达了十二座港口。第二天清晨，码头一大半扩音器在放同一段静默。你曾念过的“全员撤离”，终于被人完整听见。");
+            R.EpilogueText = TEXT("署名母盘送达了十二座近岸回收港与测控站。第二天清晨，回收码头一大半扩音器在放同一段静默。你曾念过的“全员撤离”，终于被人完整听见。");
             R.PeopleSummary = TEXT("港务署确认六名儿童与梁秋的存在，派出第二艘搜救艇。人员仍待接回。");
             R.bHasCen = false; R.bHasLiang = false; R.ChildrenCount = 0; R.EngineersCount = 0;
             R.ArrivalInfo = TEXT("阿澄独自进港交出校验副本。地面确认了六名儿童与梁秋的位置，第二艘搜救艇已经出发。");
-            R.ArrivalAction = TEXT("港口电台响起旧日那句“全员撤离”。阿澄把录音机倒回十七分钟后，按住播放键，让值班员听完孩子的那句话。");
-            R.MissingSummary = TEXT("六名儿童和梁秋仍待接回。岑遥仍在低温舱，井上层两名轮机员的下船时间待补。");
+            R.ArrivalAction = TEXT("回收港电台响起旧日那句“全员撤离”。阿澄把录音机倒回十七分钟后，按住播放键，让值班员听完孩子的那句话。");
+            R.MissingSummary = TEXT("六名儿童和梁秋仍待接回。岑遥仍在低温舱，检修井外轴上层两名轮机员的返地交接时间待补。");
             R.EvidenceSummary = TEXT("完整事故母盘与 00:17 独立机械签章已公开传遍十二港，六名儿童的声纹也进入了公开记录。");
             R.MovieFileName = TEXT("public.mp4");
         }
@@ -2651,6 +2818,7 @@ void UAftertoneStorySubsystem::RequestReturnToTitleScreen()
     ActiveDialogue = FAftertoneDialogueCard();
     CloseAllConsoles();
     PendingSpawnTag = NAME_None;
+    PendingRestoreRoom = NAME_None;
     OnRequestTravel.Broadcast(TEXT("/Game/Maps/L_Act1_Wangchao"));
 }
 
@@ -2732,7 +2900,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         RecordJournal(
             TEXT("reboost"),
             TEXT("同一张检修标签"),
-            TEXT("上周，无人姿控完成了最近一次近地抬轨（420 km）。紧挨着的最后一栏是港务封存回收工单，取件人签着阿澄的名字。"));
+            TEXT("上周，无人姿控完成了最近一次近地抬轨（420 km），旋转离心环仍在维持站内模拟重力。紧挨着的最后一栏是七天前签发的港务封存回收工单，取件人签着阿澄的名字。"));
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("旧物柜 · 检修标签");
         Card.Title = TEXT("一张借出的工牌");
@@ -2791,14 +2959,14 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             FAftertoneDialogueChoice C1;
             C1.Id = TEXT("officialChannel");
             C1.Label = TEXT("把线路接给港务台");
-            C1.Detail = TEXT("让陆禾实名撤回报零。港务台需要一份当晚站内交接底联（诊疗室病历夹存有一份）才肯派复搜船。");
+            C1.Detail = TEXT("让陆禾实名撤回报零。港务台需要一份当晚站内交接底联（诊疗室病历夹或货运升降井载重票各存一份）才肯派复搜艇。");
             C1.HotkeyHint = TEXT("1");
             Card.Choices.Add(C1);
 
             FAftertoneDialogueChoice C2;
             C2.Id = TEXT("quietChannel");
             C2.Label = TEXT("留在船间私线");
-            C2.Detail = TEXT("让潮汛号吊出两只应急蓝气瓶送给仍在等待的人（需取得收货灯号）。");
+            C2.Detail = TEXT("让潮汛号外舷转运臂备好两只应急蓝气瓶送给仍在等待的人（需取得收货灯号）。");
             C2.HotkeyHint = TEXT("2");
             Card.Choices.Add(C2);
 
@@ -2821,13 +2989,15 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             {
                 Card.Title = TEXT("公开线还开着");
                 Card.Body = HasFlag(TEXT("correctionCopy"))
-                    ? TEXT("你已经拿到 00:17 病历交接底联。听筒里，陆禾一个字一个字重念着自己的名字，港务台留好了你的联签格。")
-                    : TEXT("陆禾正在港务频道等候。记得从低温诊疗室病历夹揭下 00:17 交接底联。");
+                    ? TEXT("你已经拿到 00:17 交接底联。听筒里，陆禾一个字一个字重念着自己的名字，港务台留好了你的联签格。")
+                    : ((Route == TEXT("relay"))
+                        ? TEXT("陆禾正在港务频道等候。记得从货运升降井书桌上的载重票揭下 00:17 交接底联。")
+                        : TEXT("陆禾正在港务频道等候。记得从低温诊疗室病历夹（或货运升降井载重票）揭下 00:17 交接底联。"));
             }
             else
             {
-                Card.Title = TEXT("甲板上的两只蓝瓶");
-                Card.Body = TEXT("窗外货驳吊臂上挂着旧帆布袋，装着两只应急呼吸蓝瓶。陆禾说：“从岸上看，吊下来什么都像钩子。你得先帮我讨到收货灯号。”");
+                Card.Title = TEXT("外舷臂上的两只蓝瓶");
+                Card.Body = TEXT("窗外货驳机械转运臂上绑着旧帆布转运袋，装着两只应急呼吸蓝瓶。陆禾说：“没确认收货灯号就往外推气瓶太冒险，你得先帮我讨到旧灯号。”");
             }
             ShowCard(Card);
             return;
@@ -2894,7 +3064,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         FAftertoneDialogueChoice C2;
         C2.Id = TEXT("relay");
         C2.Label = TEXT("接入 B 路 · 启动货运升降井");
-        C2.Detail = TEXT("岑遥将继续低温休眠。你将解锁东北侧升降井，经声纹档案库与外环天线寻求外界援手（M4 实装）。");
+        C2.Detail = TEXT("岑遥将继续低温休眠。你将解锁东北侧升降井，经声纹档案库与外环天线寻求外界援手。");
         C2.HotkeyHint = TEXT("2");
         Card.Choices.Add(C2);
 
@@ -3005,14 +3175,14 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             FAftertoneDialogueCard Card;
             Card.Speaker = TEXT("宿舍工具柜 · 工号对上了");
             Card.Title = TEXT("可以公用");
-            Card.Body = TEXT("柜锁听完你耳机里岑遥的留声签名，清脆地弹开。两具折叠气囊塞在雨衣底下，都补过不止一回。标签上的“个人购入”被人用笔勾掉，旁边添了四个小字：“可以公用。”你把它们稳稳背了起来。");
+            Card.Body = TEXT("柜锁听完你耳机里岑遥的留声签名，清脆地弹开。两具折叠气囊塞在防凝露检修工装底下，都补过不止一回。标签上的“个人购入”被人用笔勾掉，旁边添了四个小字：“可以公用。”你把它们稳稳背了起来。");
             ShowCard(Card);
             return;
         }
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("宿舍工具柜");
         Card.Title = TEXT("声纹机械锁闭锁");
-        Card.Body = TEXT("工具柜挂着工程师声纹锁，里面隐约透出雨衣与折叠气囊的轮廓。需要岑遥的留声签名（配合诊疗室病历物资联），或苗圃鲸图线索才能打开。");
+        Card.Body = TEXT("工具柜挂着工程师声纹锁，里面隐约透出隔热工装与折叠气囊的轮廓。需要岑遥的留声签名（配合诊疗室病历物资联），或苗圃鲸图线索才能打开。");
         ShowCard(Card);
         return;
     }
@@ -3060,7 +3230,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         else if (HasFlag(TEXT("well")) && !HasFlag(TEXT("line")))
         {
             Follow.Title = TEXT("牵引绳");
-            Follow.Body = TEXT("“救生柜，黄把手。拿双锁那根。她在水里待久了，手指使不上劲。”");
+            Follow.Body = TEXT("岑遥刚接通泵房工程听诊监测，神色一紧：“七天前封存自动降压启动，梁秋肯定是下井排障才被渗出的冷凝冷却液困住。救生柜，黄把手，拿双锁那根——她在冰水里待久了，手指使不上劲。”");
             Follow.VoiceAssetPath = TEXT("/Game/Audio/Voices/line");
             Follow.FaceClipName = TEXT("line");
         }
@@ -3088,7 +3258,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         Card.Speaker = TEXT("低温遥测台 · C-07");
         Card.Title = HasFlag(TEXT("awakened")) ? TEXT("复温稳定") : TEXT("低温维持中");
         Card.Body = HasFlag(TEXT("awakened"))
-            ? TEXT("舱内温度已回升至 21.4℃，体征曲线平稳。能源母线显示太阳翼与蓄电池三年来一直独自撑着冷眠维持、净水与空气再生。")
+            ? TEXT("舱内温度已回升至 21.4℃，体征曲线平稳。能源母线显示太阳翼、旋转离心环与蓄电池三年来一直独自撑着冷眠维持、净水与空气再生；七天前封存令触发了远程降压自检，才引出泵房冷凝回路渗漏。")
             : TEXT("高耗能回路处于手动断开状态。心率监护条每隔 1.4 秒跳起一次微弱脉冲——切换 [Q] 接触拾音模式可清晰听见舱壁传导的心跳。");
         ShowCard(Card);
         return;
@@ -3176,11 +3346,11 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             RecordJournal(
                 TEXT("deliveryCode"),
                 TEXT("帆布袋的收货灯号（短·长·短）"),
-                TEXT("检修井上层的老钳工老严顺着回压管敲出了码头旧收货码：短、长、短（· — ·）。你用粉笔划在左手手套背上，到逃生艇坞舷侧用黄铜信号灯发给潮汛号。"));
+                TEXT("检修井外轴上层独立隔舱的老钳工老严顺着回压管敲出了轨港旧收货码：短、长、短（· — ·）。他们所在的外轴舱门已因管路变形卡死，只能待外舷潮汛号或复搜艇接应。你把灯号划在左手手套背上，到逃生艇坞打给潮汛号。"));
             FAftertoneDialogueCard Card;
-            Card.Speaker = TEXT("井上层 · 老严");
+            Card.Speaker = TEXT("外轴上层隔舱 · 老严");
             Card.Title = TEXT("灯先亮，手再伸");
-            Card.Body = TEXT("“下边是梁老师，我们俩在上层。”管口那边清清楚楚敲出短、长、短（· — ·）。“以前码头给咱们递饭就这么打。先认灯，再伸手，省得抓到空吊钩。”你低头在左手手套背上划了一点、一横、一点。");
+            Card.Body = TEXT("“下边内井是梁老师，我们俩被卡在外轴上层独立气密隔舱，内门变形打不开，站里绞盘够不到我们，别管咱俩！”管口那边清清楚楚敲出短、长、短（· — ·）。“以前轨港交接就这么打灯。先认灯，再开接驳锁。”你低头在左手手套背上划了一点、一横、一点。");
             ShowCard(Card);
             NotifyToast(TEXT("已记住收货灯号：短·长·短（· — ·）"));
             return;
@@ -3224,8 +3394,8 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             Card.Speaker = TEXT("储气分流阀");
             Card.Title = TEXT("铅封已落下");
             Card.Body = HasFlag(TEXT("well"))
-                ? TEXT("左路（检修井）已保压锁定。苗圃内圈气密隔舱进入低压闭锁，内圈三个孩子需靠便携折叠气囊才能转运。")
-                : TEXT("右路（第七苗圃）舱压稳定。检修井气柱已彻底排空，梁秋主动切断了回流。东侧通往第七苗圃的绿灯已亮起。");
+                ? TEXT("左路（检修内井）已保压锁定。苗圃内圈气密隔舱进入低压闭锁，内圈三个孩子需靠便携折叠气囊才能转运。")
+                : TEXT("右路（第七苗圃）获得全部应急供气，但泵房侧失压触发主隔门防爆焊死，须经东北角上层维修通风管绕行前往苗圃；检修内井气柱已排空，梁秋主动切断了回流。");
             ShowCard(Card);
             return;
         }
@@ -3267,7 +3437,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             FAftertoneDialogueCard Card;
             Card.Speaker = TEXT("检修井口绞盘");
             Card.Title = TEXT("井底尚未保压");
-            Card.Body = TEXT("井下漆黑潮湿，吊篮制动锁死。须先平衡液压并在分流阀向检修井送气，才能启动井口绞盘打捞受困人员。");
+            Card.Body = TEXT("井下漆黑湿冷（热控冷凝液渗积成井底黑水），吊篮制动锁死。须先在 HYD/04 平衡双缸储气并在分流阀向检修内井送气，才能启动井口绞盘打捞梁秋。");
             ShowCard(Card);
             return;
         }
@@ -3285,7 +3455,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             FAftertoneDialogueCard Card;
             Card.Speaker = TEXT("井口绞盘 · 钢缆够不到她");
             Card.Title = TEXT("需要双锁牵引绳");
-            Card.Body = TEXT("卷筒只剩带刺的裸钢芯，梁秋在水里泡久了左手使不上劲，抓不住光缆。穿过西侧气密门回低温诊疗室 C-07，打开黄把手救生柜取出双锁牵引绳！");
+            Card.Body = TEXT("卷筒只剩带刺的裸钢缆，梁秋在冰冷的冷凝积水里泡久了左手使不上劲，抓不住裸钢缆。穿过西侧气密门回低温诊疗室 C-07，打开黄把手救生柜取出双锁牵引绳！");
             Card.VoiceAssetPath = TEXT("/Game/Audio/M3/Voices/line");
             ShowCard(Card);
             return;
@@ -3296,7 +3466,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         RecordJournal(
             TEXT("rescuedLiang"),
             TEXT("绞盘另一头"),
-            TEXT("你和岑遥挂上双锁牵引绳，把浑身湿透的保育员梁秋从检修井接了出来。东侧通往第七苗圃的气密门已解锁，她说苗圃墙上的白鲸画着只有孩子知道的逃生法子。"));
+            TEXT("你在岑遥的远程遥测配合下挂上双锁牵引绳，把浑身湿透的保育员梁秋从冷凝液渗积的内井接了出来（外轴上层两名轮机员被变形内门隔在外舱，待地面复搜艇外舷接应）。东侧通往第七苗圃的气密门已解锁，她说墙上的白鲸画着只有孩子知道的逃生法子。"));
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("梁秋");
         Card.Title = TEXT("另一头有人");
@@ -3391,6 +3561,17 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
 
     if (InteractId == TEXT("xiaosui_garden") || InteractId == TEXT("liang_garden") || InteractId == TEXT("bunks"))
     {
+        if (!HasFlag(TEXT("resonance")))
+        {
+            FAftertoneDialogueCard Card;
+            Card.Speaker = TEXT("苗圃内隔门");
+            Card.Title = TEXT("尚未解锁内隔门");
+            Card.Body = HasFlag(TEXT("nursery"))
+                ? TEXT("请先在 ECLSS-07 航天生保混气台配齐安全呼吸窗，并亲手敲出「三短一长」打开苗圃内门。")
+                : TEXT("请先在 ACU/12 声纹耦合器对齐两路声道，并亲手敲出「三短一长」打开苗圃内门。");
+            ShowCard(Card);
+            return;
+        }
         if (HasFlag(TEXT("boarded")))
         {
             FAftertoneDialogueCard Card;
@@ -3526,7 +3707,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("气密内门 · 声纹档案库");
         Card.Title = TEXT("供电未接入");
-        Card.Body = TEXT("先在北墙 PWR/06 配电柜隔离漏电的检修灯带并按 48V / 30A 欧姆定律减载合闸，升起封存货台即可解锁声纹档案库。");
+        Card.Body = TEXT("先在北墙 PWR/06 配电柜隔离漏电的检修灯带并按 48V / 30A 直流功率公式减载合闸，升起封存货台即可解锁声纹档案库。");
         ShowCard(Card);
         return;
     }
@@ -3616,7 +3797,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             RecordJournal(
                 TEXT("deliveryCode"),
                 TEXT("帆布袋的收货灯号（短·长·短）"),
-                TEXT("引航卷带盒底的旧饭票写着码头旧货规：短、长、短（· — ·）代表可以下放帆布袋。你把它抄在了手套背上，到逃生艇坞打给潮汛号。"));
+                TEXT("引航卷带盒底的旧饭票写着轨港旧交接规程：短、长、短（· — ·）代表接驳锁就绪、可以推送气瓶。你把它抄在了手套背上，到逃生艇坞打给潮汛号。"));
         }
         if (!HasFlag(TEXT("ferry")))
         {
@@ -3624,7 +3805,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             Card.Speaker = TEXT("货运引航卷带");
             Card.Title = bFreshCode ? TEXT("一横两头带点（· — ·）") : TEXT("登船握手音");
             Card.Body = bFreshCode
-                ? TEXT("带盒底粘着一张泛黄饭票，背面画着两只接碗的手和码头旧货规：短、长、短（· — ·），帆布袋可以下放。你把这组三拍抄在左手手套上。卷带上还录着历次进港的握手音。")
+                ? TEXT("带盒底粘着一张泛黄饭票，背面画着两只接碗的手和轨港旧交接规程：短、长、短（· — ·），接驳袋可以推送。你把这组三拍抄在左手手套上。卷带上还录着历次进港的握手音。")
                 : TEXT("磁带上没有写任何人的姓名，只有历次货船进港时的电子握手音。只要在北墙档案终端选择为潮汛号引航，就能把这组节奏复制到外环天线，让被隔离的船也能靠站。");
             ShowCard(Card);
             return;
@@ -3706,6 +3887,15 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             ShowCard(Card);
             return;
         }
+        if (!HasFlag(TEXT("signed")))
+        {
+            FAftertoneDialogueCard Card;
+            Card.Speaker = TEXT("外环发报碟 · 未封装母盘");
+            Card.Title = TEXT("尚无校验封装带");
+            Card.Body = TEXT("请先在声纹档案库 MAG/09 完成 16 秒实机走带与母盘封装，再回来发报。");
+            ShowCard(Card);
+            return;
+        }
         if (!HasFlag(TEXT("signal")))
         {
             FAftertoneDialogueCard Card;
@@ -3719,10 +3909,29 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("外环发报碟 · 谁能听见他们");
         Card.Title = TEXT("选择发报内容（决定最终结局）");
-        Card.Body = TEXT("十二座地面接收器依次点亮。母盘里还留着孩子们拉长了尾音的真名。删错一段就会被公司咬成伪造；唯有同时持有轮班宿舍的「身高册」与「演习原带」，才能精准抽掉六个姓名而保住完整铁证时间线。现在由你决定发出什么。");
-
-        if (HasFlag(TEXT("roster")) && HasFlag(TEXT("tape")))
+        const bool bCanRedact = HasFlag(TEXT("tapeRedacted")) || (HasFlag(TEXT("roster")) && HasFlag(TEXT("tape")));
+        if (HasFlag(TEXT("tapeRedacted")))
         {
+            Card.Body = TEXT("十二座地面回收港接收器依次点亮。你在 MAG/09 封装的脱敏复录带已精准抹去六个孩子真名、完整保留 00:17 铁证；而只读源母盘原件也仍保存在带库中。现在由你决定向外界发送哪一份。");
+
+            FAftertoneDialogueChoice C1;
+            C1.Id = TEXT("redact");
+            C1.Label = TEXT("发送脱敏护童复录带 · 隐去六个孩子姓名，公开铁证时间线");
+            C1.Detail = TEXT("发送已封装的 1kHz 脱敏副本保护孩子隐私，真实坐标送交封闭救援频道！（解锁结局《不公开的姓名》）");
+            C1.HotkeyHint = TEXT("1");
+            Card.Choices.Add(C1);
+
+            FAftertoneDialogueChoice C2;
+            C2.Id = TEXT("public");
+            C2.Label = TEXT("改发只读源母盘完整原件 · 一字不删发往十二座回收港");
+            C2.Detail = TEXT("放弃脱敏副本，直接转发未删节只读源母盘，六名儿童的声纹与姓名也将进入公开记录。（解锁结局《一段不可撤回的录音》）");
+            C2.HotkeyHint = TEXT("2");
+            Card.Choices.Add(C2);
+        }
+        else if (bCanRedact)
+        {
+            Card.Body = TEXT("十二座地面接收器依次点亮。母盘里还留着孩子们拉长了尾音的真名。你同时持有轮班宿舍的「身高册」与「演习原带」，可在此精准抽掉六个姓名并保住完整铁证时间线，或直接公开原件。");
+
             FAftertoneDialogueChoice C1;
             C1.Id = TEXT("redact");
             C1.Label = TEXT("脱敏发送 · 隐去六个孩子名字，公开铁证时间线");
@@ -3732,17 +3941,19 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
 
             FAftertoneDialogueChoice C2;
             C2.Id = TEXT("public");
-            C2.Label = TEXT("公开完整母盘 · 一字不删发往十二座港口");
-            C2.Detail = TEXT("全部港口立即收到未删节原件，六名儿童的声纹与姓名也将进入公开记录。（解锁结局《一段不可撤回的录音》）");
+            C2.Label = TEXT("公开完整母盘 · 一字不删发往十二座回收港");
+            C2.Detail = TEXT("全部回收港立即收到未删节原件，六名儿童的声纹与姓名也将进入公开记录。（解锁结局《一段不可撤回的录音》）");
             C2.HotkeyHint = TEXT("2");
             Card.Choices.Add(C2);
         }
         else
         {
+            Card.Body = TEXT("十二座地面接收器依次点亮。你在 MAG/09 封装的是未删节完整母盘，里面留着孩子们拉长了尾音的真名。若想在不破坏铁证的前提下隐去孩子姓名，可折返轮班宿舍取「身高册」与「演习原带」作为精确脱敏依据。");
+
             FAftertoneDialogueChoice C1;
             C1.Id = TEXT("public");
-            C1.Label = TEXT("公开完整母盘 · 发往十二座港口");
-            C1.Detail = TEXT("所有港口立即收到未删节原件，六名儿童的声纹也会进入公开记录。（解锁结局《一段不可撤回的录音》）");
+            C1.Label = TEXT("公开完整母盘 · 发往十二座回收港");
+            C1.Detail = TEXT("所有回收港立即收到未删节原件，六名儿童的声纹也会进入公开记录。（解锁结局《一段不可撤回的录音》）");
             C1.HotkeyHint = TEXT("1");
             Card.Choices.Add(C1);
 
@@ -3777,12 +3988,23 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             ShowCard(Card);
             return;
         }
+        if (!HasFlag(TEXT("transponder")))
+        {
+            FAftertoneDialogueCard Card;
+            Card.Speaker = TEXT("引航信标 · 缺少进场应答");
+            Card.Title = TEXT("尚未录制潮汛号握手音");
+            Card.Body = TEXT("请先在声纹档案库东南侧引航卷带录制“认船的歌”生成潮汛号临时进场应答。");
+            ShowCard(Card);
+            return;
+        }
         if (!HasFlag(TEXT("signal")))
         {
             FAftertoneDialogueCard Card;
-            Card.Speaker = TEXT("引航信标 · 需要精确方位");
-            Card.Title = TEXT("货驳不敢盲靠");
-            Card.Body = TEXT("先在观景廊中央操作 RF/17 双站测向仪锁定 K07 真载波，潮汛号才知道该从哪一条轨道切入。");
+            Card.Speaker = TEXT("引航信标 · 需要轨道同步");
+            Card.Title = TEXT("货驳尚未进入对接窗口");
+            Card.Body = HasFlag(TEXT("morse_ok"))
+                ? TEXT("先在观景廊中央操作 CX-NAV 开普勒轨道导引仪同步潮汛号的近距交会轨道，陆禾才能安全贴靠指定舷口。")
+                : TEXT("先在窗边用黄铜光信号灯打出 R（· — ·）确认陆禾在位，再操作中央 CX-NAV 开普勒轨道导引仪同步轨道。");
             ShowCard(Card);
             return;
         }
@@ -3817,7 +4039,9 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             FAftertoneDialogueCard Card;
             Card.Speaker = TEXT("气密内门 · 逃生艇坞");
             Card.Title = TEXT("外环任务尚未完成");
-            Card.Body = TEXT("先在外环天线观景廊完成双站测向与最终发报/引航，这道通往逃生艇坞的气密门就会转绿解锁。");
+            Card.Body = HasFlag(TEXT("ferry"))
+                ? TEXT("先在外环观景廊完成窗边摩斯应答、CX-NAV 开普勒交会与引航靠泊指定，这道通往逃生艇坞的气密门就会转绿解锁。")
+                : TEXT("先在外环天线观景廊完成 RF/17 双站测向与母盘最终发报，这道通往逃生艇坞的气密门就会转绿解锁。");
             ShowCard(Card);
             return;
         }
@@ -3890,8 +4114,19 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         {
             FAftertoneDialogueCard Card;
             Card.Speaker = TEXT("舷侧信号灯 · 等的是哪一种灯");
-            Card.Title = TEXT("缺少老严的收货码");
-            Card.Body = TEXT("隔着厚舷窗，你看得见潮汛号吊臂上的旧帆布袋正在缓缓摆动，里面装着两只蓝色应急呼吸瓶。收货码还没拿到——回潮汐泵房南侧贴近回压管，听检修井上层老严敲出的三拍旧灯号！");
+            Card.Title = TEXT("缺少收货灯号");
+            if (Route == TEXT("medical") && HasFlag(TEXT("nursery")))
+            {
+                Card.Body = TEXT("隔着厚舷窗，你看得见潮汛号外舷转运臂上绑着两只蓝色应急呼吸瓶。但泵房主隔门已因失压防爆焊死、通风管仅能单向落入苗圃，已无法折返泵房听取老严的收货灯号，只能直接操作 POD-04 离港。");
+            }
+            else if (Route == TEXT("relay"))
+            {
+                Card.Body = TEXT("隔着厚舷窗，你看得见潮汛号外舷转运臂上绑着旧帆布转运袋，里面装着两只蓝色应急呼吸瓶。收货码还没拿到——回声纹档案库翻看引航卷带盒底的旧饭票，抄下轨港三拍收货灯号！");
+            }
+            else
+            {
+                Card.Body = TEXT("隔着厚舷窗，你看得见潮汛号外舷转运臂上绑着旧帆布转运袋，里面装着两只蓝色应急呼吸瓶。收货码还没拿到——回潮汐泵房南侧贴近回压管，听外轴上层老严敲出的三拍旧灯号！");
+            }
             ShowCard(Card);
             return;
         }
@@ -3901,6 +4136,24 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
 
     if (InteractId == TEXT("launch"))
     {
+        if (Route == TEXT("medical") && !HasFlag(TEXT("boarded")))
+        {
+            FAftertoneDialogueCard Card;
+            Card.Speaker = TEXT("逃生艇 POD-04 · 撤离未就绪");
+            Card.Title = TEXT("尚未完成第七苗圃撤离清点");
+            Card.Body = TEXT("请先在第七苗圃完成生保解锁与人员清点登艇，再启动逃生艇离港程序。");
+            ShowCard(Card);
+            return;
+        }
+        if (Route == TEXT("relay") && !HasFlag(TEXT("sent")))
+        {
+            FAftertoneDialogueCard Card;
+            Card.Speaker = TEXT("逃生艇 POD-04 · 外环任务未完成");
+            Card.Title = TEXT("尚未完成外环发报或引航");
+            Card.Body = TEXT("请先在外环天线观景廊完成最终发报或潮汛号靠泊引航，再启动逃生艇离港程序。");
+            ShowCard(Card);
+            return;
+        }
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("逃生艇 POD-04 · 最后一次清点");
         Card.Title = TEXT("确认离港程序");
@@ -3966,8 +4219,13 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
             ChoiceId,
             bOfficial ? TEXT("让陆禾实名更正") : TEXT("把应急气瓶交给私船"),
             bOfficial
-                ? TEXT("陆禾在港务台面前实名撤回了假报零。诊疗室病历夹存有一份当晚 00:17 的交接底联，带着它回艇坞联签即可派复搜船。")
-                : TEXT("陆禾把货驳上两只应急呼吸蓝瓶挂上了吊臂，等你拿到旧收货灯号就立刻下放给仍在等待的人。"));
+                ? TEXT("陆禾在港务台面前实名撤回了假报零。诊疗室病历夹与货运升降井载重票各存有一份当晚 00:17 的交接底联，带着任意一份回艇坞联签即可派复搜艇。")
+                : TEXT("陆禾把货驳外舷转运臂上的两只应急呼吸蓝瓶备妥锁定，等你拿到轨港旧收货灯号就立刻沿磁吸索道推给仍在等待的人。"));
+
+        if (bOfficial)
+        {
+            ReconcileCorrectionCopy(false);
+        }
 
         FAftertoneDialogueCard Reply;
         if (bOfficial)
@@ -3981,7 +4239,7 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
         {
             Reply.Speaker = TEXT("潮汛号 · 陆禾");
             Reply.Title = TEXT("两只蓝瓶");
-            Reply.Body = TEXT("窗外货驳吊臂垂下两只标着“应急呼吸”的蓝瓶。“行。我的备用气够装两瓶。上回我让人走了。这回有人接住这两瓶，我才走。你替我讨个收货灯号，艇坞那头看得见我。”");
+            Reply.Body = TEXT("窗外货驳外舷转运臂伸出并锁定两只标着“应急呼吸”的蓝瓶。“行。我的备用气够装两瓶。上回我让人走了。这回有人接住这两瓶，我才走。你替我讨个收货灯号，艇坞那头看得见我。”");
             Reply.VoiceAssetPath = TEXT("/Game/Audio/Voices/lu_cargo");
         }
         ShowCard(Reply);
@@ -4057,8 +4315,8 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
             ChoiceId,
             bWell ? TEXT("保住检修井") : TEXT("给第七苗圃保压"),
             bWell
-                ? TEXT("井口恢复保压。梁秋需要低温诊疗室黄把手救生柜里的双锁牵引绳；苗圃内圈将暂时失去转运气压。")
-                : TEXT("第七苗圃内外两圈气压稳定，东侧气密门立即滑开；检修井气柱排空，梁秋切断了回流。"));
+                ? TEXT("内井口恢复保压。梁秋需要低温诊疗室黄把手救生柜里的双锁牵引绳；苗圃内圈将暂时失去转运气压。")
+                : TEXT("应急富氧全量切往第七苗圃，但泵房侧失压触发主隔门防爆焊死，须钻入东北角上层维修通风管绕行苗圃；检修内井气柱排空，梁秋切断了回流。"));
 
         FAftertoneDialogueCard Reply;
         Reply.Speaker = TEXT("梁秋");
@@ -4105,8 +4363,8 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
         Reply.Speaker = TEXT("逃生艇坞通讯");
         Reply.Title = TEXT("撤离队已抵达");
         Reply.Body = bThree
-            ? TEXT("梁秋把小穗的手交给先一步赶来汇合的岑遥，自己最后一次回头，记下内圈亮着微灯的三个铺位。东侧通往逃生艇坞的门已经滑开。")
-            : TEXT("最后一只小鞋踩上软梯的时候，你听见小穗从头轻轻数了一遍。这一次，清清楚楚数到了六。东侧通往逃生艇坞的门已经滑开。");
+            ? TEXT("梁秋把小穗的手交给沿诊疗室维修廊道先一步赶来接应的岑遥，自己最后一次回头，记下内圈亮着微灯的三个铺位。东侧通往逃生艇坞的门已经滑开。")
+            : TEXT("最后一只小鞋踩上软梯的时候，你听见小穗从头轻轻数了一遍。这一次，清清楚楚数到了六。先一步从维修廊道赶往艇坞的岑遥在舱口亮起了绿灯，东侧气密门已经滑开。");
         ShowCard(Reply);
         NotifyToast(TEXT("撤离队已移至逃生艇坞！穿过东侧绿灯门执行离港"));
         return;
@@ -4122,7 +4380,7 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
         FAftertoneDialogueCard Reply;
         Reply.Speaker = TEXT("港务台 · 复搜令");
         Reply.Title = TEXT("复搜船出航");
-        Reply.Body = TEXT("纸页从送件槽滑到底。过了三秒，一个刚被叫醒、嗓子发哑的值班员逐字念出复搜船名与离泊时刻。短波里陆禾轻轻叹了口气：“阿澄，刚才那句话，等进港后让我自己再说一遍。”");
+        Reply.Body = TEXT("你把 00:17 蓝纸底联与联签单推入光学扫描发报槽。过了三秒，地面东海回收港一个刚被叫醒、嗓子发哑的值班员逐字念出复搜艇编号与升空窗口。短波里陆禾轻轻叹了口气：“阿澄，刚才那句话，等进港后让我自己再说一遍。”");
         ShowCard(Reply);
         NotifyToast(TEXT("联签完成！港务台已下令派出复搜船"));
         return;
@@ -4176,13 +4434,15 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
         {
             JTitle = TEXT("公开原始母盘");
             JText = TEXT("十二座近岸港口确认收到未删节事故母盘原件与 00:17 铜盘签章。");
-            Body = TEXT("高增益发报碟轰鸣发射！第一座港口念出完整校验码，接着是第二座、第三座……连开着舷窗的小食堂收音机都在听。没有人能再删掉这盘录音。穿过北侧亮起绿灯的气密门前往逃生艇坞。");
+            Body = TEXT("高增益发报碟轰鸣发射！第一座近岸回收港念出完整校验码，接着是第二座、第三座……连回收码头开着窗的小食堂收音机都在听。没有人能再删掉这盘录音。穿过北侧亮起绿灯的气密门前往逃生艇坞。");
         }
         else if (ChoiceId == TEXT("redact"))
         {
             JTitle = TEXT("匿名证据已发出");
-            JText = TEXT("十二座港口确认原始验签铁证有效，六名儿童的姓名与声纹已完整匿名保护。");
-            Body = TEXT("你用身高册和独立报时轨精准抽掉六个名字，把机械时钟填进留白。港务台回传的验签是干净的绿色。有人只在封闭救援频道里极轻地说了一句：“我知道该去哪里接他们了。”穿过北侧绿灯门前往逃生艇坞。");
+            JText = TEXT("十二座近岸回收港确认原始验签铁证有效，六名儿童的姓名与声纹已完整匿名保护。");
+            Body = HasFlag(TEXT("tapeRedacted"))
+                ? TEXT("你发出在 MAG/09 实机复录并 1kHz 覆写脱敏的广播副本，六个孩子的名字被干净藏起，00:17 铜盘铁证完整无缺。港务台回传的验签是干净的绿色。有人只在封闭救援频道里极轻地说了一句：“我知道该去哪里接他们了。”穿过北侧绿灯门前往逃生艇坞。")
+                : TEXT("你用身高册和独立报时轨精准抽掉六个名字，把机械时钟填进留白。港务台回传的验签是干净的绿色。有人只在封闭救援频道里极轻地说了一句：“我知道该去哪里接他们了。”穿过北侧绿灯门前往逃生艇坞。");
         }
         else if (ChoiceId == TEXT("nurseryAim"))
         {
@@ -4213,8 +4473,11 @@ void UAftertoneStorySubsystem::SelectChoice(FName ChoiceId)
         ActiveDialogue = FAftertoneDialogueCard();
         CloseAllConsoles();
         Ending = ComputeEndingReport();
-        UnlockedEndings.Add(Ending.EndingId);
-        SaveUnlockedEndings();
+        if (!IsWalkthroughActive())
+        {
+            UnlockedEndings.Add(Ending.EndingId);
+            SaveUnlockedEndings();
+        }
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_pod_launch"));
         RecordJournal(TEXT("ending"), Ending.Title, Ending.PeopleSummary);
         OnStateChanged.Broadcast();
@@ -4229,12 +4492,7 @@ void UAftertoneStorySubsystem::OnManifestCarbonLifted()
     SetFlag(TEXT("manifest"));
     if (Channel == TEXT("official"))
     {
-        SetFlag(TEXT("correctionCopy"));
-        RecordJournal(
-            TEXT("correctionCopy"),
-            TEXT("升降井交接底联（00:17）"),
-            TEXT("你小心揭开载重票复写纸——站时 00:17，梁秋左手还在签收六份儿童呼吸面罩，可与陆禾的实名撤回一并带去艇坞联签，立刻派出复搜船！"));
-        NotifyToast(TEXT("已取得 00:17 货运交接底联！带去逃生艇坞联签复搜单"));
+        ReconcileCorrectionCopy(false);
     }
     else
     {
@@ -4267,11 +4525,7 @@ void UAftertoneStorySubsystem::OnChartCarbonLifted()
         TEXT("苗圃床位注销后，生活供氧随即停配。岑遥以“温控货六箱”从货运回路续领六份氧，并拨去一盏夜灯，理由只写“怕黑”。"));
     if (Channel == TEXT("official"))
     {
-        SetFlag(TEXT("correctionCopy"));
-        RecordJournal(
-            TEXT("correctionCopy"),
-            TEXT("诊疗室交接底联（00:17）"),
-            TEXT("你小心揭下站时 00:17 的蓝纸复写底联——梁秋左手签收六份儿童面罩，可与陆禾的实名撤回一并提交港务台启动复搜船。"));
+        ReconcileCorrectionCopy(false);
     }
     else
     {
@@ -4366,18 +4620,56 @@ bool UAftertoneStorySubsystem::SaveToDisk(FString* OutError) const
     }
 
     const FString Path = GetSaveFilePath();
+    const FString TmpPath = Path + TEXT(".tmp");
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
-    if (!FFileHelper::SaveStringToFile(OutStr, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    if (!FFileHelper::SaveStringToFile(OutStr, *TmpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
     {
-        if (OutError) *OutError = TEXT("无法写入存档文件");
+        if (OutError) *OutError = TEXT("无法写入临时存档文件");
+        return false;
+    }
+    if (!IFileManager::Get().Move(*Path, *TmpPath, /*bReplace=*/true, /*bEvenIfReadOnly=*/true, /*bAttributes=*/false, /*bDoNotRetryOrError=*/false))
+    {
+        IFileManager::Get().Delete(*TmpPath, false, true, true);
+        if (OutError) *OutError = TEXT("无法原子替换存档文件");
         return false;
     }
     return true;
 }
 
-bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError)
+namespace
 {
-    const FString Path = GetSaveFilePath();
+struct FParsedAftertoneSave
+{
+    FName Room = NAME_None;
+    FName Route = NAME_None;
+    FName Channel = NAME_None;
+    FName BoardedMode = NAME_None;
+    FName SentMode = NAME_None;
+    bool bRecLampOn = true;
+    EAftertoneEarpieceMode EarpieceMode = EAftertoneEarpieceMode::Radio;
+    bool bPassTapePressed = false;
+    bool bChartCarbonLifted = false;
+    bool bManifestCarbonLifted = false;
+    bool bOpeningPlayed = false;
+    TSet<FName> Flags;
+    TArray<FAftertoneJournalEntry> Journal;
+    bool bHasValveMask = false;
+    int32 ValveMask = 0;
+    bool bHasDepress = false;
+    bool bDepressActive = false;
+    bool bHasDepressTimer = false;
+    double DepressTimer = 90.0;
+};
+
+static FString SanitizeLegacyJournalText(const FString& InStr)
+{
+    return InStr.Replace(TEXT("轨道浮标"), TEXT("轨道信标"))
+                .Replace(TEXT("通讯浮标"), TEXT("通讯信标"))
+                .Replace(TEXT("浮标"), TEXT("信标"));
+}
+
+static bool ParseAndValidateSaveJson(const UAftertoneStorySubsystem* Self, const FString& Path, FParsedAftertoneSave& Out, FString* OutError)
+{
     FString JsonStr;
     if (!FFileHelper::LoadFileToString(JsonStr, *Path))
     {
@@ -4393,77 +4685,258 @@ bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError)
         return false;
     }
 
-    CurrentRoom = FName(*Root->GetStringField(TEXT("room")));
-    Route = FName(*Root->GetStringField(TEXT("route")));
-    Channel = FName(*Root->GetStringField(TEXT("channel")));
-    FString SavedBoarded;
-    BoardedMode = Root->TryGetStringField(TEXT("boardedMode"), SavedBoarded) ? FName(*SavedBoarded) : NAME_None;
-    FString SavedSent;
-    SentMode = Root->TryGetStringField(TEXT("sentMode"), SavedSent) ? FName(*SavedSent) : NAME_None;
-    bRecLampOn = Root->GetBoolField(TEXT("recLampOn"));
-    EarpieceMode = (Root->GetStringField(TEXT("earpieceMode")) == TEXT("contact"))
-        ? EAftertoneEarpieceMode::ContactMic
-        : EAftertoneEarpieceMode::Radio;
-    bPassTapePressed = Root->GetBoolField(TEXT("passTapePressed"));
-    bChartCarbonLifted = Root->GetBoolField(TEXT("chartCarbonLifted"));
-    bool bSavedManif = false;
-    bManifestCarbonLifted = Root->TryGetBoolField(TEXT("manifestCarbonLifted"), bSavedManif) ? bSavedManif : false;
-    bOpeningPlayed = Root->GetBoolField(TEXT("openingPlayed"));
-
-    Flags.Empty();
-    const TArray<TSharedPtr<FJsonValue>>* FlagArr = nullptr;
-    if (Root->TryGetArrayField(TEXT("flags"), FlagArr))
+    double Ver = 0.0;
+    if (!Root->TryGetNumberField(TEXT("version"), Ver) || Ver < 1.0 || Ver > 5.0 || FMath::Abs(Ver - FMath::RoundToDouble(Ver)) > 0.001)
     {
+        if (OutError) *OutError = TEXT("存档版本号无效或不受支持");
+        return false;
+    }
+    const bool bStrictV5 = (FMath::RoundToInt(Ver) >= 5);
+
+    FString RoomStr;
+    if (!Root->TryGetStringField(TEXT("room"), RoomStr) || RoomStr.IsEmpty())
+    {
+        if (OutError) *OutError = TEXT("存档缺少房间信息");
+        return false;
+    }
+    Out.Room = FName(*RoomStr);
+    if (!Self->IsKnownRoom(Out.Room))
+    {
+        if (OutError) *OutError = FString::Printf(TEXT("存档房间无效：%s"), *RoomStr);
+        return false;
+    }
+
+    FString RouteStr, ChannelStr, SavedBoarded, SavedSent, EarpieceStr;
+    if (Root->HasField(TEXT("route")) && !Root->TryGetStringField(TEXT("route"), RouteStr))
+    {
+        if (OutError) *OutError = TEXT("存档 route 字段类型损坏");
+        return false;
+    }
+    if (Root->HasField(TEXT("channel")) && !Root->TryGetStringField(TEXT("channel"), ChannelStr))
+    {
+        if (OutError) *OutError = TEXT("存档 channel 字段类型损坏");
+        return false;
+    }
+    if (Root->HasField(TEXT("boardedMode")) && !Root->TryGetStringField(TEXT("boardedMode"), SavedBoarded))
+    {
+        if (OutError) *OutError = TEXT("存档 boardedMode 字段类型损坏");
+        return false;
+    }
+    if (Root->HasField(TEXT("sentMode")) && !Root->TryGetStringField(TEXT("sentMode"), SavedSent))
+    {
+        if (OutError) *OutError = TEXT("存档 sentMode 字段类型损坏");
+        return false;
+    }
+    if (Root->HasField(TEXT("earpieceMode")) && !Root->TryGetStringField(TEXT("earpieceMode"), EarpieceStr))
+    {
+        if (OutError) *OutError = TEXT("存档 earpieceMode 字段类型损坏");
+        return false;
+    }
+
+    Out.Route = RouteStr.IsEmpty() ? NAME_None : FName(*RouteStr);
+    if (!Out.Route.IsNone() && Out.Route != TEXT("medical") && Out.Route != TEXT("relay"))
+    {
+        if (OutError) *OutError = FString::Printf(TEXT("存档路线无效：%s"), *RouteStr);
+        return false;
+    }
+    Out.Channel = ChannelStr.IsEmpty() ? NAME_None : FName(*ChannelStr);
+    if (!Out.Channel.IsNone() && Out.Channel != TEXT("official") && Out.Channel != TEXT("quiet"))
+    {
+        if (OutError) *OutError = FString::Printf(TEXT("存档频道无效：%s"), *ChannelStr);
+        return false;
+    }
+    Out.BoardedMode = SavedBoarded.IsEmpty() ? NAME_None : FName(*SavedBoarded);
+    if (!Out.BoardedMode.IsNone() && Out.BoardedMode != TEXT("three") && Out.BoardedMode != TEXT("six"))
+    {
+        if (OutError) *OutError = FString::Printf(TEXT("存档撤离模式无效：%s"), *SavedBoarded);
+        return false;
+    }
+    Out.SentMode = SavedSent.IsEmpty() ? NAME_None : FName(*SavedSent);
+    if (!Out.SentMode.IsNone() && Out.SentMode != TEXT("public") && Out.SentMode != TEXT("redact")
+        && Out.SentMode != TEXT("nurseryAim") && Out.SentMode != TEXT("wellAim"))
+    {
+        if (OutError) *OutError = FString::Printf(TEXT("存档发送模式无效：%s"), *SavedSent);
+        return false;
+    }
+    if (!EarpieceStr.IsEmpty() && EarpieceStr != TEXT("radio") && EarpieceStr != TEXT("contact"))
+    {
+        if (OutError) *OutError = FString::Printf(TEXT("存档耳机模式无效：%s"), *EarpieceStr);
+        return false;
+    }
+    Out.EarpieceMode = (EarpieceStr == TEXT("contact")) ? EAftertoneEarpieceMode::ContactMic : EAftertoneEarpieceMode::Radio;
+
+    if (bStrictV5)
+    {
+        if (!Root->TryGetBoolField(TEXT("recLampOn"), Out.bRecLampOn)
+            || !Root->TryGetBoolField(TEXT("passTapePressed"), Out.bPassTapePressed)
+            || !Root->TryGetBoolField(TEXT("chartCarbonLifted"), Out.bChartCarbonLifted)
+            || !Root->TryGetBoolField(TEXT("openingPlayed"), Out.bOpeningPlayed))
+        {
+            if (OutError) *OutError = TEXT("存档缺少必需状态字段或类型损坏");
+            return false;
+        }
+        if (Root->HasField(TEXT("manifestCarbonLifted")) && !Root->TryGetBoolField(TEXT("manifestCarbonLifted"), Out.bManifestCarbonLifted))
+        {
+            if (OutError) *OutError = TEXT("存档 manifestCarbonLifted 类型损坏");
+            return false;
+        }
+    }
+    else
+    {
+        Root->TryGetBoolField(TEXT("recLampOn"), Out.bRecLampOn);
+        Root->TryGetBoolField(TEXT("passTapePressed"), Out.bPassTapePressed);
+        Root->TryGetBoolField(TEXT("chartCarbonLifted"), Out.bChartCarbonLifted);
+        Root->TryGetBoolField(TEXT("manifestCarbonLifted"), Out.bManifestCarbonLifted);
+        Root->TryGetBoolField(TEXT("openingPlayed"), Out.bOpeningPlayed);
+    }
+
+    const TArray<TSharedPtr<FJsonValue>>* FlagArr = nullptr;
+    if (bStrictV5 || Root->HasField(TEXT("flags")))
+    {
+        if (!Root->TryGetArrayField(TEXT("flags"), FlagArr))
+        {
+            if (OutError) *OutError = TEXT("存档 flags 数组缺失或损坏");
+            return false;
+        }
         for (const TSharedPtr<FJsonValue>& V : *FlagArr)
         {
-            Flags.Add(FName(*V->AsString()));
+            FString FStr;
+            if (!V.IsValid() || !V->TryGetString(FStr) || FStr.IsEmpty())
+            {
+                if (OutError) *OutError = TEXT("存档 flags 元素损坏");
+                return false;
+            }
+            Out.Flags.Add(FName(*FStr));
         }
     }
 
-    Journal.Empty();
     const TArray<TSharedPtr<FJsonValue>>* LogArr = nullptr;
-    if (Root->TryGetArrayField(TEXT("log"), LogArr))
+    if (bStrictV5 || Root->HasField(TEXT("log")))
     {
+        if (!Root->TryGetArrayField(TEXT("log"), LogArr))
+        {
+            if (OutError) *OutError = TEXT("存档 log 数组缺失或损坏");
+            return false;
+        }
         for (const TSharedPtr<FJsonValue>& V : *LogArr)
         {
-            const TSharedPtr<FJsonObject> Obj = V->AsObject();
-            if (!Obj.IsValid()) continue;
+            const TSharedPtr<FJsonObject> Obj = V.IsValid() ? V->AsObject() : nullptr;
+            if (!Obj.IsValid())
+            {
+                if (OutError) *OutError = TEXT("存档 log 条目损坏");
+                return false;
+            }
+            FString IdStr, TitleStr, TextStr, EntryRoomStr;
+            if (!Obj->TryGetStringField(TEXT("id"), IdStr)
+                || !Obj->TryGetStringField(TEXT("title"), TitleStr)
+                || !Obj->TryGetStringField(TEXT("text"), TextStr))
+            {
+                if (OutError) *OutError = TEXT("存档 log 条目缺少必需文本字段");
+                return false;
+            }
+            Obj->TryGetStringField(TEXT("room"), EntryRoomStr);
             FAftertoneJournalEntry E;
-            E.Id = FName(*Obj->GetStringField(TEXT("id")));
-            E.Title = Obj->GetStringField(TEXT("title"));
-            E.Text = Obj->GetStringField(TEXT("text"));
-            E.RoomId = FName(*Obj->GetStringField(TEXT("room")));
-            Journal.Add(E);
+            E.Id = IdStr.IsEmpty() ? NAME_None : FName(*IdStr);
+            E.Title = SanitizeLegacyJournalText(TitleStr);
+            E.Text = SanitizeLegacyJournalText(TextStr);
+            E.RoomId = EntryRoomStr.IsEmpty() ? Out.Room : FName(*EntryRoomStr);
+            Out.Journal.Add(E);
         }
     }
 
-    ActiveDialogue = FAftertoneDialogueCard();
-    CloseAllConsoles();
-    Ending = FAftertoneEndingReport();
+    if (Root->HasField(TEXT("pumpLeaksFixedMask")))
+    {
+        if (!Root->TryGetNumberField(TEXT("pumpLeaksFixedMask"), Out.ValveMask))
+        {
+            if (OutError) *OutError = TEXT("存档 pumpLeaksFixedMask 类型损坏");
+            return false;
+        }
+        Out.bHasValveMask = true;
+    }
+    if (Root->HasField(TEXT("depressurizeActive")))
+    {
+        if (!Root->TryGetBoolField(TEXT("depressurizeActive"), Out.bDepressActive))
+        {
+            if (OutError) *OutError = TEXT("存档 depressurizeActive 类型损坏");
+            return false;
+        }
+        Out.bHasDepress = true;
+    }
+    if (Root->HasField(TEXT("depressurizeTimer")))
+    {
+        if (!Root->TryGetNumberField(TEXT("depressurizeTimer"), Out.DepressTimer))
+        {
+            if (OutError) *OutError = TEXT("存档 depressurizeTimer 类型损坏");
+            return false;
+        }
+        Out.bHasDepressTimer = true;
+    }
+    return true;
+}
+} // namespace
 
-    int32 SavedValveMask = 0;
-    if (Root->TryGetNumberField(TEXT("pumpLeaksFixedMask"), SavedValveMask))
+bool UAftertoneStorySubsystem::ValidateSaveFileOnDisk(FName& OutRoom, FString* OutError) const
+{
+    FParsedAftertoneSave Parsed;
+    if (!ParseAndValidateSaveJson(this, GetSaveFilePath(), Parsed, OutError))
     {
-        PumpLeaksFixedMask = SavedValveMask;
+        return false;
     }
-    else
+    OutRoom = Parsed.Room;
+    return true;
+}
+
+bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError, bool bBroadcastAfterLoad, FName ExpectedRoom)
+{
+    FParsedAftertoneSave Parsed;
+    if (!ParseAndValidateSaveJson(this, GetSaveFilePath(), Parsed, OutError))
     {
-        PumpLeaksFixedMask = HasFlag(TEXT("valves_sealed")) ? 0x5 : 0;
+        return false;
     }
-    bool bSavedDepress = false;
-    if (Root->TryGetBoolField(TEXT("depressurizeActive"), bSavedDepress))
+    if (!ExpectedRoom.IsNone() && Parsed.Room != ExpectedRoom)
     {
-        bDepressurizeActive = bSavedDepress;
+        if (OutError) *OutError = TEXT("存档目标舱室在读档期间已变化，与当前关卡不匹配");
+        return false;
     }
-    else
+
+    // 2. Commit cleanly with ZERO intermediate broadcasts (all 11 puzzle structs fully default-reconstructed!)
+    PendingSpawnTag = NAME_None;
+    PendingRestoreRoom = NAME_None;
+    bPendingCrossMapLoad = false;
+    ActiveDialogue = FAftertoneDialogueCard();
+    Ending = FAftertoneEndingReport();
+    ResetTransientPuzzleStates();
+
+    CurrentRoom = Parsed.Room;
+    Route = Parsed.Route;
+    Channel = Parsed.Channel;
+    BoardedMode = Parsed.BoardedMode;
+    SentMode = Parsed.SentMode;
+    bRecLampOn = Parsed.bRecLampOn;
+    EarpieceMode = Parsed.EarpieceMode;
+    bPassTapePressed = Parsed.bPassTapePressed;
+    bChartCarbonLifted = Parsed.bChartCarbonLifted;
+    bManifestCarbonLifted = Parsed.bManifestCarbonLifted;
+    bOpeningPlayed = Parsed.bOpeningPlayed;
+
+    Flags = MoveTemp(Parsed.Flags);
+    Journal = MoveTemp(Parsed.Journal);
+    VisitedRooms.Empty();
+    VisitedRooms.Add(CurrentRoom);
+    for (const FAftertoneJournalEntry& E : Journal)
     {
-        bDepressurizeActive = (HasFlag(TEXT("nursery")) && !HasFlag(TEXT("resonance")));
+        if (!E.RoomId.IsNone()) VisitedRooms.Add(E.RoomId);
     }
-    double SavedDepressTimer = 90.0;
-    DepressurizeTimer = Root->TryGetNumberField(TEXT("depressurizeTimer"), SavedDepressTimer)
-        ? FMath::Clamp(static_cast<float>(SavedDepressTimer), 10.f, 90.f)
+
+    PumpLeaksFixedMask = Parsed.bHasValveMask ? Parsed.ValveMask : (HasFlag(TEXT("valves_sealed")) ? 0x5 : 0);
+    bDepressurizeActive = Parsed.bHasDepress ? Parsed.bDepressActive : (HasFlag(TEXT("nursery")) && !HasFlag(TEXT("resonance")));
+    DepressurizeTimer = Parsed.bHasDepressTimer
+        ? FMath::Clamp(static_cast<float>(Parsed.DepressTimer), 10.f, 90.f)
         : 90.0f;
     bInsideVentTunnel = false;
+
+    // 3. Silent idempotent flag reconciliation & derived puzzle completion states
+    ReconcileCorrectionCopy(true);
 
     Duplex.bSolved = HasFlag(TEXT("duplex"));
     Pressure.bSolved = HasFlag(TEXT("pressure"));
@@ -4476,10 +4949,19 @@ bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError)
     OrbitDock.bSolved = HasFlag(TEXT("signal"));
     OrbitDock.bMorseDone = HasFlag(TEXT("morse_ok"));
     OrbitDock.bOrbitSynced = HasFlag(TEXT("signal"));
-    if (OrbitDock.bSolved) OrbitDock.ApproachProgress = 1.0f;
+    if (OrbitDock.bSolved)
+    {
+        OrbitDock.RelAltitudeKm = 0.0f;
+        OrbitDock.PhaseDeg = 0.0f;
+        OrbitDock.ApproachProgress = 1.0f;
+    }
     Deduction.bSolved = HasFlag(TEXT("boarded"));
     MorseLamp.bSolved = HasFlag(TEXT("morse_ok"));
-    OnStateChanged.Broadcast();
+
+    if (bBroadcastAfterLoad)
+    {
+        OnStateChanged.Broadcast();
+    }
     return true;
 }
 
@@ -4512,11 +4994,17 @@ void UAftertoneStorySubsystem::LogWalkthroughRoom(FName RoomId)
             WalkthroughFrameIndex, *RoomId.ToString()));
 }
 
-void UAftertoneStorySubsystem::FlushWalkthroughMeta() const
+void UAftertoneStorySubsystem::FlushWalkthroughMeta(const FString& StatusOverride, const FString& FailureReason) const
 {
     if (!IsWalkthroughActive() || WalkthroughOutDir.IsEmpty()) return;
+    const FString EscReason = FailureReason.Replace(TEXT("\\"), TEXT("\\\\")).Replace(TEXT("\""), TEXT("\\\""));
     FString Json = TEXT("{\n");
     Json += FString::Printf(TEXT("  \"id\": \"%s\",\n"), *WalkthroughId.ToString());
+    Json += FString::Printf(TEXT("  \"status\": \"%s\",\n"), *StatusOverride);
+    if (!EscReason.IsEmpty())
+    {
+        Json += FString::Printf(TEXT("  \"failure_reason\": \"%s\",\n"), *EscReason);
+    }
     Json += FString::Printf(TEXT("  \"fps\": 24,\n"));
     Json += FString::Printf(TEXT("  \"total_frames\": %d,\n"), WalkthroughFrameIndex);
     Json += FString::Printf(TEXT("  \"ending_cut_frame\": %d,\n"), WalkthroughEndingCutFrame);
@@ -4586,7 +5074,7 @@ void UAftertoneStorySubsystem::PrepareWalkthroughBranchState(FName BranchId)
         VisitedRooms.Append({ TEXT("dock"), TEXT("commons"), TEXT("quarters"), TEXT("lift") });
         CurrentRoom = TEXT("lift");
         PendingSpawnTag = TEXT("to_lift");
-        RecordJournal(TEXT("power"), TEXT("一条通往站外的路"), TEXT("已向货运升降井供电，准备按欧姆定律修复 48V 直流母线。"));
+        RecordJournal(TEXT("power"), TEXT("一条通往站外的路"), TEXT("已向货运升降井供电，准备按直流功率公式修复 48V 直流母线。"));
         return;
     }
     if (BranchId == TEXT("ferrynursery") || BranchId == TEXT("ferrywell"))

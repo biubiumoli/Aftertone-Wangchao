@@ -347,13 +347,38 @@ void AAftertoneClinicCharacter::BeginPlay()
         if (A->Tags.Contains(FName(TEXT("ValveAlertLight_2")))) ValveAlertLights[1] = A->FindComponentByClass<UPointLightComponent>();
         if (A->Tags.Contains(FName(TEXT("VentJet_0")))) VentJetActors[0] = A;
         if (A->Tags.Contains(FName(TEXT("VentJet_1")))) VentJetActors[1] = A;
-        if (bIsMedicalLowerLevel && A->GetName().Contains(TEXT("PumpsOverhead"), ESearchCase::IgnoreCase))
+        if (bIsMedicalLowerLevel && (A->Tags.Contains(FName(TEXT("PumpsOverhead"))) || A->GetName().Contains(TEXT("PumpsOverhead"), ESearchCase::IgnoreCase)))
         {
             PumpsOverheadLight = A->FindComponentByClass<URectLightComponent>();
+        }
+        else if (bIsMedicalLowerLevel && !PumpsOverheadLight.IsValid())
+        {
+            if (URectLightComponent* FallbackRect = A->FindComponentByClass<URectLightComponent>())
+            {
+                const FVector RL = A->GetActorLocation();
+                if (RL.X < -100.f && RL.Z > 200.f)
+                {
+                    PumpsOverheadLight = FallbackRect;
+                }
+            }
+        }
+        if (PumpsOverheadLight.IsValid() && !bSavedPumpsLightInit)
+        {
+            bSavedPumpsLightInit = true;
+            PumpsLightInitColor = PumpsOverheadLight->GetLightColor();
+            bPumpsLightInitUseTemp = PumpsOverheadLight->bUseTemperature;
+            PumpsLightInitTemp = PumpsOverheadLight->Temperature;
+            PumpsLightInitIntensity = PumpsOverheadLight->Intensity;
         }
         if (bIsMedicalLowerLevel && A->FindComponentByClass<UExponentialHeightFogComponent>() && !MedicalFogComp.IsValid())
         {
             MedicalFogComp = A->FindComponentByClass<UExponentialHeightFogComponent>();
+            if (MedicalFogComp.IsValid() && !bSavedMedFogInit)
+            {
+                bSavedMedFogInit = true;
+                MedFogInitDensity = MedicalFogComp->FogDensity;
+                MedFogInitColor = MedicalFogComp->FogInscatteringLuminance;
+            }
         }
         if (A->Tags.Contains(FName(TEXT("RelayLiftPlatform"))))
         {
@@ -418,21 +443,65 @@ void AAftertoneClinicCharacter::BeginPlay()
         GEngine->GameViewport->AddViewportWidgetContent(HudViewportContainer.ToSharedRef(), 20);
     }
 
-    // Level-specific setup
+    // Level-specific setup (commit any staged cross-map F9 save atomically FIRST so old map never writes back!)
+    const bool bShouldCommitCrossMapSave = Story && Story->ConsumePendingCrossMapLoad();
+    const FName RestoreRoom = Story ? Story->ConsumePendingRestoreRoom() : NAME_None;
+    bool bRestoringCrossMapSave = false;
+    if (bShouldCommitCrossMapSave && Story)
+    {
+        FName ExpectedMap = NAME_None;
+        FVector SpawnLoc = GetActorLocation();
+        FRotator SpawnRot = FRotator::ZeroRotator;
+        const bool bResolved = !RestoreRoom.IsNone() && ResolveRoomSpawn(RestoreRoom, ExpectedMap, SpawnLoc, SpawnRot);
+        const bool bMapMatches = bResolved && (
+            (ExpectedMap == TEXT("/Game/Maps/L_Act1_Wangchao") && bIsAct1Level) ||
+            (ExpectedMap == TEXT("/Game/Maps/L_Clinic_Awakening") && bIsClinicLevel) ||
+            (ExpectedMap == TEXT("/Game/Maps/L_Medical_Lower") && bIsMedicalLowerLevel) ||
+            (ExpectedMap == TEXT("/Game/Maps/L_Relay_Upper") && bIsRelayUpperLevel));
+        FString LoadErr;
+        if (!bMapMatches)
+        {
+            if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("跨图读档失败：目标舱室与当前关卡不匹配"));
+        }
+        else if (Story->LoadFromDisk(&LoadErr, false, RestoreRoom))
+        {
+            bRestoringCrossMapSave = true;
+            Story->MarkTitleScreenDismissed();
+            bTitleScreenActive = false;
+            bIntroFilmPlaying = false;
+            bPauseMenuOpen = false;
+            SetActorLocation(SpawnLoc, false, nullptr, ETeleportType::TeleportPhysics);
+            if (AController* Ctrl = GetController())
+            {
+                Ctrl->SetControlRotation(SpawnRot);
+            }
+            Story->SetCurrentRoom(RestoreRoom);
+            bLastRouteWasEmpty = Story->GetRoute().IsNone();
+            bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
+        }
+        else if (HudWidget.IsValid())
+        {
+            HudWidget->PushToast(TEXT("跨图读档失败：") + LoadErr);
+        }
+    }
+
     if (bIsClinicLevel)
     {
         const FName SpawnTag = Story ? Story->ConsumePendingSpawnTag() : NAME_None;
-        if (Story)
+        if (!bRestoringCrossMapSave)
         {
-            Story->MarkTitleScreenDismissed();
-            Story->EnsureStandaloneClinicDefaults();
-        }
-        if (SpawnTag == TEXT("from_pumps"))
-        {
-            SetActorLocation(FVector(-115.f, -325.f, 92.f));
-            if (AController* Ctrl = GetController())
+            if (Story)
             {
-                Ctrl->SetControlRotation(FRotator(0.f, 90.f, 0.f));
+                Story->MarkTitleScreenDismissed();
+                Story->EnsureStandaloneClinicDefaults();
+            }
+            if (SpawnTag == TEXT("from_pumps"))
+            {
+                SetActorLocation(FVector(-115.f, -325.f, 92.f));
+                if (AController* Ctrl = GetController())
+                {
+                    Ctrl->SetControlRotation(FRotator(0.f, 90.f, 0.f));
+                }
             }
         }
 
@@ -477,39 +546,46 @@ void AAftertoneClinicCharacter::BeginPlay()
     else if (bIsAct1Level)
     {
         const FName SpawnTag = Story ? Story->ConsumePendingSpawnTag() : NAME_None;
-        if (SpawnTag == TEXT("from_clinic"))
+        if (!bRestoringCrossMapSave)
         {
-            SetActorLocation(FVector(335.f, -155.f, 92.f));
-            if (AController* Ctrl = GetController())
+            if (SpawnTag == TEXT("from_clinic"))
             {
-                Ctrl->SetControlRotation(FRotator(0.f, 180.f, 0.f));
+                SetActorLocation(FVector(335.f, -155.f, 92.f));
+                if (AController* Ctrl = GetController())
+                {
+                    Ctrl->SetControlRotation(FRotator(0.f, 180.f, 0.f));
+                }
+                if (Story) Story->SetCurrentRoom(TEXT("commons"));
             }
-            if (Story) Story->SetCurrentRoom(TEXT("commons"));
-        }
-        else if (SpawnTag == TEXT("from_lift"))
-        {
-            SetActorLocation(FVector(335.f, 195.f, 92.f));
-            if (AController* Ctrl = GetController())
+            else if (SpawnTag == TEXT("from_lift"))
             {
-                Ctrl->SetControlRotation(FRotator(0.f, 180.f, 0.f));
-            }
-            if (Story) Story->SetCurrentRoom(TEXT("commons"));
-        }
-        else
-        {
-            if (Story) Story->SetCurrentRoom(TEXT("dock"));
-            if (Story && !Story->HasDismissedTitleScreen())
-            {
-                bTitleScreenActive = true;
-                bIntroFilmPlaying = false;
-                bPauseMenuOpen = false;
-                if (RadioAudio) RadioAudio->SetVolumeMultiplier(0.f);
-                if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(0.35f);
+                SetActorLocation(FVector(335.f, 195.f, 92.f));
+                if (AController* Ctrl = GetController())
+                {
+                    Ctrl->SetControlRotation(FRotator(0.f, 180.f, 0.f));
+                }
+                if (Story) Story->SetCurrentRoom(TEXT("commons"));
             }
             else
             {
-                BeginDockGameplayAfterTitle();
+                if (Story) Story->SetCurrentRoom(TEXT("dock"));
+                if (Story && !Story->HasDismissedTitleScreen())
+                {
+                    bTitleScreenActive = true;
+                    bIntroFilmPlaying = false;
+                    bPauseMenuOpen = false;
+                    if (RadioAudio) RadioAudio->SetVolumeMultiplier(0.f);
+                    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(0.35f);
+                }
+                else
+                {
+                    BeginDockGameplayAfterTitle();
+                }
             }
+        }
+        else
+        {
+            if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(1.0f);
         }
 
         if (USoundBase* BuoySnd = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/Radio/buoy_loop")))
@@ -526,38 +602,41 @@ void AAftertoneClinicCharacter::BeginPlay()
     {
         if (Story) Story->MarkTitleScreenDismissed();
         const FName SpawnTag = Story ? Story->ConsumePendingSpawnTag() : NAME_None;
-        if (SpawnTag == TEXT("from_antenna"))
+        if (!bRestoringCrossMapSave)
         {
-            // Arriving from Relay Outer-Ring Antenna straight into Escape Pod Bay (cradle)!
-            SetActorLocation(FVector(860.f, 0.f, 92.f));
-            if (AController* Ctrl = GetController())
+            if (SpawnTag == TEXT("from_antenna"))
             {
-                Ctrl->SetControlRotation(FRotator(0.f, 0.f, 0.f));
-            }
-            if (Story) Story->SetCurrentRoom(TEXT("cradle"));
-        }
-        else
-        {
-            if (Story)
-            {
-                Story->EnsureStandaloneMedicalDefaults();
-            }
-            if (SpawnTag == TEXT("to_garden"))
-            {
-                SetActorLocation(FVector(-15.f, 0.f, 92.f));
-            }
-            else if (SpawnTag == TEXT("to_cradle"))
-            {
-                SetActorLocation(FVector(820.f, 0.f, 92.f));
-            }
-            else
-            {
-                SetActorLocation(FVector(-780.f, 0.f, 92.f));
+                // Arriving from Relay Outer-Ring Antenna straight into Escape Pod Bay (cradle)!
+                SetActorLocation(FVector(860.f, 0.f, 92.f));
                 if (AController* Ctrl = GetController())
                 {
                     Ctrl->SetControlRotation(FRotator(0.f, 0.f, 0.f));
                 }
-                if (Story) Story->SetCurrentRoom(TEXT("pumps"));
+                if (Story) Story->SetCurrentRoom(TEXT("cradle"));
+            }
+            else
+            {
+                if (Story)
+                {
+                    Story->EnsureStandaloneMedicalDefaults();
+                }
+                if (SpawnTag == TEXT("to_garden"))
+                {
+                    SetActorLocation(FVector(-15.f, 0.f, 92.f));
+                }
+                else if (SpawnTag == TEXT("to_cradle"))
+                {
+                    SetActorLocation(FVector(820.f, 0.f, 92.f));
+                }
+                else
+                {
+                    SetActorLocation(FVector(-780.f, 0.f, 92.f));
+                    if (AController* Ctrl = GetController())
+                    {
+                        Ctrl->SetControlRotation(FRotator(0.f, 0.f, 0.f));
+                    }
+                    if (Story) Story->SetCurrentRoom(TEXT("pumps"));
+                }
             }
         }
 
@@ -587,36 +666,39 @@ void AAftertoneClinicCharacter::BeginPlay()
     else if (bIsRelayUpperLevel)
     {
         const FName SpawnTag = Story ? Story->ConsumePendingSpawnTag() : NAME_None;
-        if (Story)
+        if (!bRestoringCrossMapSave)
         {
-            Story->MarkTitleScreenDismissed();
-            Story->EnsureStandaloneRelayDefaults();
-        }
-        if (SpawnTag == TEXT("from_cradle"))
-        {
-            SetActorLocation(FVector(820.f, 250.f, 92.f));
-            if (AController* Ctrl = GetController())
+            if (Story)
             {
-                Ctrl->SetControlRotation(FRotator(0.f, -90.f, 0.f));
+                Story->MarkTitleScreenDismissed();
+                Story->EnsureStandaloneRelayDefaults();
             }
-            if (Story) Story->SetCurrentRoom(TEXT("antenna"));
-        }
-        else if (SpawnTag == TEXT("to_archive"))
-        {
-            SetActorLocation(FVector(50.f, 0.f, 92.f));
-        }
-        else if (SpawnTag == TEXT("to_antenna"))
-        {
-            SetActorLocation(FVector(860.f, 0.f, 92.f));
-        }
-        else
-        {
-            SetActorLocation(FVector(-780.f, 0.f, 92.f));
-            if (AController* Ctrl = GetController())
+            if (SpawnTag == TEXT("from_cradle"))
             {
-                Ctrl->SetControlRotation(FRotator(0.f, 0.f, 0.f));
+                SetActorLocation(FVector(820.f, 250.f, 92.f));
+                if (AController* Ctrl = GetController())
+                {
+                    Ctrl->SetControlRotation(FRotator(0.f, -90.f, 0.f));
+                }
+                if (Story) Story->SetCurrentRoom(TEXT("antenna"));
             }
-            if (Story) Story->SetCurrentRoom(TEXT("lift"));
+            else if (SpawnTag == TEXT("to_archive"))
+            {
+                SetActorLocation(FVector(50.f, 0.f, 92.f));
+            }
+            else if (SpawnTag == TEXT("to_antenna"))
+            {
+                SetActorLocation(FVector(860.f, 0.f, 92.f));
+            }
+            else
+            {
+                SetActorLocation(FVector(-780.f, 0.f, 92.f));
+                if (AController* Ctrl = GetController())
+                {
+                    Ctrl->SetControlRotation(FRotator(0.f, 0.f, 0.f));
+                }
+                if (Story) Story->SetCurrentRoom(TEXT("lift"));
+            }
         }
 
         // Start Cargo Lift Platform lowered 220 cm down in shaft if circuit is not yet solved!
@@ -631,7 +713,12 @@ void AAftertoneClinicCharacter::BeginPlay()
         }
     }
 
-    RefreshAllInteractables(false);
+    RefreshRoomRadio(true);
+    RefreshAllInteractables(false, true);
+    if (bRestoringCrossMapSave && HudWidget.IsValid())
+    {
+        HudWidget->PushToast(TEXT("已读取上次保存的航行日志（F9）"));
+    }
     InitFirstPersonRig();
     if (VoiceAudio)
     {
@@ -824,12 +911,8 @@ void AAftertoneClinicCharacter::StartNewGameSkipIntro()
 
 void AAftertoneClinicCharacter::ContinueSavedGameFromTitle()
 {
-    if (!Story || !Story->HasSaveFileOnDisk()) return;
-    Story->MarkTitleScreenDismissed();
-    bTitleScreenActive = false;
-    bIntroFilmPlaying = false;
-    bPauseMenuOpen = false;
-    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(1.0f);
+    if (!Story || !Story->HasSaveFileOnDisk() || IsTravelLocked()) return;
+    // Keep title screen intact if HandleQuickLoad() fails on a corrupted/invalid save!
     HandleQuickLoad();
 }
 
@@ -841,6 +924,7 @@ void AAftertoneClinicCharacter::FinishIntroFilm()
     {
         VoiceAudio->Stop();
     }
+    PendingCinemaAudioPath.Empty();
     if (EndingMediaPlayer)
     {
         EndingMediaPlayer->Close();
@@ -867,10 +951,10 @@ void AAftertoneClinicCharacter::ResumeFromPauseMenu()
 
 void AAftertoneClinicCharacter::ReturnToTitleFromUI()
 {
+    if (IsTravelLocked()) return;
+    ResetTransientPresentation();
     bPauseMenuOpen = false;
     bJournalOpen = false;
-    if (IsInspectingProp()) ClosePropInspect();
-    if (EndingMediaPlayer) EndingMediaPlayer->Close();
     if (Story)
     {
         Story->RequestReturnToTitleScreen();
@@ -977,8 +1061,15 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
     }
     CadenceTimers.Empty();
 
+    if (VoiceAudio)
+    {
+        VoiceAudio->OnAudioSingleEnvelopeValue.RemoveAll(this);
+        if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
+    }
     if (EndingMediaPlayer)
     {
+        EndingMediaPlayer->OnMediaOpened.RemoveAll(this);
+        EndingMediaPlayer->OnEndReached.RemoveAll(this);
         EndingMediaPlayer->Close();
     }
     if (Story)
@@ -1035,11 +1126,53 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
     Input->BindKey(EKeys::F9, IE_Pressed, this, &AAftertoneClinicCharacter::HandleQuickLoad);
 }
 
+bool AAftertoneClinicCharacter::CanSubmitDialogueInput() const
+{
+    return !IsTravelLocked()
+        && !IsSystemOverlayActive()
+        && !IsInspectingProp()
+        && !bJournalOpen
+        && Story != nullptr
+        && Story->HasActiveDialogue()
+        && !Story->IsAnyConsoleOpen()
+        && !Story->IsEndingActive();
+}
+
+bool AAftertoneClinicCharacter::CanUseWorldInteraction() const
+{
+    return !IsTravelLocked()
+        && !IsSystemOverlayActive()
+        && !IsInspectingProp()
+        && !bJournalOpen
+        && (!Story || (!Story->IsAnyConsoleOpen() && !Story->IsEndingActive()));
+}
+
+void AAftertoneClinicCharacter::SubmitChoiceFromUI(FName ChoiceId)
+{
+    if (!CanSubmitDialogueInput() || !Story) return;
+    if (ChoiceId == TEXT("promise")) PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_rec_click"), 0.85f);
+    Story->SelectChoice(ChoiceId);
+}
+
+void AAftertoneClinicCharacter::Lower()
+{
+    if (!CanUseWorldInteraction()) return;
+    if (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0) return;
+    Crouch();
+}
+
+void AAftertoneClinicCharacter::InspectOn()
+{
+    if (!CanUseWorldInteraction()) return;
+    if (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0) return;
+    bZoomInspect = true;
+}
+
 void AAftertoneClinicCharacter::Forward(float Value)
 {
     if (Story && Story->IsWalkthroughActive()) return;
-    const bool bModal = IsSystemOverlayActive() || IsInspectingProp() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()));
-    if (!bModal && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
+    const bool bChoiceLock = (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
+    if (CanUseWorldInteraction() && !bChoiceLock && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
     {
         AddMovementInput(GetActorForwardVector(), Value);
     }
@@ -1049,8 +1182,8 @@ void AAftertoneClinicCharacter::Strafe(float Value)
 {
     StrafeInputAxis = 0.f;
     if (Story && Story->IsWalkthroughActive()) return;
-    const bool bModal = IsSystemOverlayActive() || IsInspectingProp() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()));
-    if (!bModal && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
+    const bool bChoiceLock = (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
+    if (CanUseWorldInteraction() && !bChoiceLock && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
     {
         StrafeInputAxis = FMath::Clamp(Value, -1.f, 1.f);
         AddMovementInput(GetActorRightVector(), Value);
@@ -1060,7 +1193,7 @@ void AAftertoneClinicCharacter::Strafe(float Value)
 void AAftertoneClinicCharacter::TurnInput(float Value)
 {
     if (bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
-    if (IsSystemOverlayActive()) return;
+    if (IsSystemOverlayActive() || IsTravelLocked()) return;
     if (IsInspectingProp())
     {
         InspectTargetRot.Yaw += Value * 4.5f;
@@ -1077,7 +1210,7 @@ void AAftertoneClinicCharacter::TurnInput(float Value)
 void AAftertoneClinicCharacter::LookInput(float Value)
 {
     if (bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
-    if (IsSystemOverlayActive()) return;
+    if (IsSystemOverlayActive() || IsTravelLocked()) return;
     if (IsInspectingProp())
     {
         InspectTargetRot.Pitch = FMath::Clamp(InspectTargetRot.Pitch + Value * 3.8f, -68.f, 68.f);
@@ -1093,7 +1226,7 @@ void AAftertoneClinicCharacter::LookInput(float Value)
 
 void AAftertoneClinicCharacter::HandlePrimaryInteract()
 {
-    if (IsSystemOverlayActive() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive())))
+    if (IsTravelLocked() || IsSystemOverlayActive() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive())))
     {
         return;
     }
@@ -1338,16 +1471,23 @@ void AAftertoneClinicCharacter::HandleDockAimed(FName TargetMode)
 
 void AAftertoneClinicCharacter::OnRequestTravel(FName TargetMapName)
 {
+    if (IsTravelLocked()) return;
+
+    GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
+    GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
+    if (ActiveCenYaoPlayer) ActiveCenYaoPlayer->Pause();
     if (VoiceAudio && VoiceAudio->IsPlaying()) VoiceAudio->Stop();
     if (EndingMediaPlayer) EndingMediaPlayer->Close();
+    PendingCinemaAudioPath.Empty();
+    InteractiveTravelWatchdogSec = 0.f;
 
     // CLI walkthrough remains instant; interactive play uses physical airlock seal & pressure-equalization sequence!
     if ((Story && Story->IsWalkthroughActive()) || bV23PreviewMode)
     {
+        bTravelCommitted = true;
         UGameplayStatics::OpenLevel(this, TargetMapName);
         return;
     }
-    if (bAirlockTransitionOut) return;
 
     bAirlockTransitionOut = true;
     bAirlockTransitionIn = false;
@@ -1476,6 +1616,7 @@ void AAftertoneClinicCharacter::HandleEndingMediaEnded()
     {
         VoiceAudio->Stop();
     }
+    PendingCinemaAudioPath.Empty();
     if (EndingMediaPlayer)
     {
         EndingMediaPlayer->Close();
@@ -1494,7 +1635,7 @@ void AAftertoneClinicCharacter::SkipEndingFilm()
 
 void AAftertoneClinicCharacter::HandleToggleEarpiece()
 {
-    if (!IsSystemOverlayActive() && Story && !Story->IsAnyConsoleOpen() && !Story->IsEndingActive())
+    if (CanUseWorldInteraction() && Story)
     {
         Story->ToggleEarpieceMode();
         PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_earpiece_mode"), 0.72f);
@@ -1506,39 +1647,46 @@ void AAftertoneClinicCharacter::HandleToggleEarpiece()
 
 void AAftertoneClinicCharacter::HandleToggleFlashlight()
 {
-    if (IsSystemOverlayActive() || bJournalOpen || IsInspectingProp()
-        || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive())))
+    if (!CanUseWorldInteraction())
     {
         return;
     }
     bFlashlightOn = !bFlashlightOn;
     PlayOneShotSfx(bFlashlightOn ? TEXT("/Game/V23/Audio/sfx_flashlight_on") : TEXT("/Game/V23/Audio/sfx_flashlight_off"), 0.75f);
-    if (FPFlashlightMesh)
-    {
-        FPFlashlightMesh->SetVisibility(bFlashlightOn);
-    }
     RefreshFPDeviceMaterials();
 }
 
 void AAftertoneClinicCharacter::HandleToggleRecLamp()
 {
-    if (!IsSystemOverlayActive() && Story && !Story->IsAnyConsoleOpen() && !Story->IsEndingActive())
+    if (!Story || IsTravelLocked() || IsSystemOverlayActive() || Story->IsAnyConsoleOpen() || Story->IsEndingActive())
     {
-        PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_rec_click"), 0.85f);
-        Story->ToggleRecLamp();
+        return;
     }
+    // Prevent blind [R] submission of Cen Yao's irreversible recording choice while G/Tab obscures the choice card!
+    if (Story->HasActiveDialogue() && Story->GetActiveDialogue().bWaitingForRecLampToggle)
+    {
+        if (!CanSubmitDialogueInput()) return;
+    }
+    else if (!CanUseWorldInteraction())
+    {
+        return;
+    }
+    PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_rec_click"), 0.85f);
+    Story->ToggleRecLamp();
 }
 
 void AAftertoneClinicCharacter::HandleTogglePassInspect()
 {
-    if (IsSystemOverlayActive() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()))) return;
+    if (IsTravelLocked() || IsSystemOverlayActive() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()))) return;
+    if (Story) Story->CancelActiveHoldInputs();
     if (ActiveInspectProp == EAftertoneInspectProp::OldPass) ClosePropInspect();
     else OpenPropInspect(EAftertoneInspectProp::OldPass);
 }
 
 void AAftertoneClinicCharacter::HandleToggleJournal()
 {
-    if (IsSystemOverlayActive() || (Story && Story->IsEndingActive())) return;
+    if (IsTravelLocked() || IsSystemOverlayActive() || (Story && Story->IsEndingActive())) return;
+    if (Story) Story->CancelActiveHoldInputs();
     if (Story && Story->IsAnyConsoleOpen()) Story->CloseAllConsoles();
     if (IsInspectingProp()) ClosePropInspect();
     bJournalOpen = !bJournalOpen;
@@ -1548,7 +1696,7 @@ void AAftertoneClinicCharacter::HandleToggleJournal()
 
 void AAftertoneClinicCharacter::HandleSpacePressed()
 {
-    if (bTitleScreenActive || bPauseMenuOpen) return;
+    if (bTitleScreenActive || bPauseMenuOpen || IsTravelLocked()) return;
     if (bIntroFilmPlaying)
     {
         SkipIntroFilm();
@@ -1564,20 +1712,20 @@ void AAftertoneClinicCharacter::HandleSpacePressed()
     }
     if (Story && Story->IsPipeOpen() && Story->GetPipeState().bGasSafeLocked)
     {
-        Story->PipeKnockPress();
+        Story->PipeKnockPress(1);
         return;
     }
     if (Story && Story->IsMorseLampOpen())
     {
-        Story->MorseLampPress();
+        Story->MorseLampPress(1);
         return;
     }
     if (Story && Story->IsTapeEditOpen() && Story->GetTapeEditState().bTransportPlaying)
     {
-        Story->TapeEditSetDegaussHeld(true);
+        Story->TapeEditSetDegaussHeld(true, 1);
         return;
     }
-    if (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() == 0)
+    if (CanSubmitDialogueInput() && Story->GetActiveDialogue().Choices.Num() == 0)
     {
         Story->DismissDialogue();
     }
@@ -1588,26 +1736,27 @@ void AAftertoneClinicCharacter::HandleSpaceReleased()
     if (!Story) return;
     if (Story->IsPipeOpen() && Story->GetPipeState().bKnockHolding)
     {
-        Story->PipeKnockRelease();
+        Story->PipeKnockRelease(1);
     }
     if (Story->IsMorseLampOpen() && Story->GetMorseLampState().bHoldingShutter)
     {
-        Story->MorseLampRelease();
+        Story->MorseLampRelease(1);
     }
     if (Story->IsTapeEditOpen() && Story->GetTapeEditState().bDegaussHeld)
     {
-        Story->TapeEditSetDegaussHeld(false);
+        Story->TapeEditSetDegaussHeld(false, 1);
     }
 }
 
 void AAftertoneClinicCharacter::HandleEscapePressed()
 {
-    if (bTitleScreenActive) return;
+    if (bTitleScreenActive || IsTravelLocked()) return;
     if (bIntroFilmPlaying)
     {
         SkipIntroFilm();
         return;
     }
+    if (Story) Story->CancelActiveHoldInputs();
     if (bPauseMenuOpen)
     {
         ResumeFromPauseMenu();
@@ -1616,7 +1765,7 @@ void AAftertoneClinicCharacter::HandleEscapePressed()
     if ((Story && (Story->IsEndingActive() || Story->IsAnyConsoleOpen()))
         || IsInspectingProp()
         || bJournalOpen
-        || (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() == 0))
+        || (CanSubmitDialogueInput() && Story->GetActiveDialogue().Choices.Num() == 0))
     {
         HandleCancelOrBack();
         return;
@@ -1649,10 +1798,11 @@ void AAftertoneClinicCharacter::HandleCancelOrBack()
     if (bJournalOpen)
     {
         bJournalOpen = false;
+        if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
         UpdateCursorMode();
         return;
     }
-    if (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() == 0)
+    if (CanSubmitDialogueInput() && Story->GetActiveDialogue().Choices.Num() == 0)
     {
         Story->DismissDialogue();
     }
@@ -1660,13 +1810,11 @@ void AAftertoneClinicCharacter::HandleCancelOrBack()
 
 void AAftertoneClinicCharacter::HandleChoiceIndex(int32 Index)
 {
-    if (IsSystemOverlayActive() || !Story || !Story->HasActiveDialogue() || Story->IsAnyConsoleOpen() || Story->IsEndingActive()) return;
+    if (!CanSubmitDialogueInput() || !Story) return;
     const auto& Choices = Story->GetActiveDialogue().Choices;
     if (Choices.IsValidIndex(Index))
     {
-        const FName Cid = Choices[Index].Id;
-        if (Cid == TEXT("promise")) PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_rec_click"), 0.85f);
-        Story->SelectChoice(Cid);
+        SubmitChoiceFromUI(Choices[Index].Id);
     }
 }
 
@@ -1921,9 +2069,297 @@ FString AAftertoneClinicCharacter::GetInspectHintBar() const
     }
 }
 
+bool AAftertoneClinicCharacter::ResolveRoomSpawn(FName RoomId, FName& OutMapPath, FVector& OutLoc, FRotator& OutRot)
+{
+    if (RoomId == TEXT("dock"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Act1_Wangchao");
+        OutLoc = FVector(-620.f, 0.f, 92.f);
+        OutRot = FRotator(0.f, 0.f, 0.f);
+        return true;
+    }
+    if (RoomId == TEXT("commons"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Act1_Wangchao");
+        OutLoc = FVector(0.f, 0.f, 92.f);
+        OutRot = FRotator(0.f, 0.f, 0.f);
+        return true;
+    }
+    if (RoomId == TEXT("quarters"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Act1_Wangchao");
+        OutLoc = FVector(0.f, 620.f, 92.f);
+        OutRot = FRotator(0.f, 90.f, 0.f);
+        return true;
+    }
+    if (RoomId == TEXT("clinic"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Clinic_Awakening");
+        OutLoc = FVector(-85.f, 165.f, 88.f);
+        OutRot = FRotator(-6.f, -65.f, 0.f);
+        return true;
+    }
+    if (RoomId == TEXT("pumps"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Medical_Lower");
+        OutLoc = FVector(-780.f, 0.f, 92.f);
+        OutRot = FRotator(0.f, 0.f, 0.f);
+        return true;
+    }
+    if (RoomId == TEXT("garden"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Medical_Lower");
+        OutLoc = FVector(-15.f, 0.f, 92.f);
+        OutRot = FRotator(0.f, 0.f, 0.f);
+        return true;
+    }
+    if (RoomId == TEXT("cradle"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Medical_Lower");
+        OutLoc = FVector(820.f, 0.f, 92.f);
+        OutRot = FRotator(0.f, 0.f, 0.f);
+        return true;
+    }
+    if (RoomId == TEXT("lift"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Relay_Upper");
+        OutLoc = FVector(-780.f, 0.f, 92.f);
+        OutRot = FRotator(0.f, 0.f, 0.f);
+        return true;
+    }
+    if (RoomId == TEXT("archive"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Relay_Upper");
+        OutLoc = FVector(50.f, 0.f, 92.f);
+        OutRot = FRotator(0.f, 0.f, 0.f);
+        return true;
+    }
+    if (RoomId == TEXT("antenna"))
+    {
+        OutMapPath = TEXT("/Game/Maps/L_Relay_Upper");
+        OutLoc = FVector(860.f, 0.f, 92.f);
+        OutRot = FRotator(0.f, 0.f, 0.f);
+        return true;
+    }
+    return false;
+}
+
+void AAftertoneClinicCharacter::ResetTransientPresentation()
+{
+    GetWorldTimerManager().ClearTimer(OpeningKnockTimer);
+    GetWorldTimerManager().ClearTimer(IntroFilmFallbackTimer);
+    GetWorldTimerManager().ClearTimer(EndingFilmFallbackTimer);
+    GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
+    GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
+    for (FTimerHandle& H : CadenceTimers)
+    {
+        GetWorldTimerManager().ClearTimer(H);
+    }
+    CadenceTimers.Empty();
+
+    if (IsInspectingProp())
+    {
+        ClosePropInspect();
+    }
+    bZoomInspect = false;
+    UnCrouch();
+    if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+    {
+        MoveComp->StopMovementImmediately();
+    }
+    if (UCapsuleComponent* Cap = GetCapsuleComponent())
+    {
+        Cap->SetCapsuleHalfHeight(85.f, false);
+    }
+    if (Eyes)
+    {
+        CurrentEyeHeight = 72.f;
+        Eyes->SetRelativeLocation(FVector(0.f, 0.f, 72.f));
+    }
+
+    if (ActiveCenYaoPlayer)
+    {
+        ActiveCenYaoPlayer->Pause();
+    }
+    PendingCinemaAudioPath.Empty();
+    if (VoiceAudio && VoiceAudio->IsPlaying())
+    {
+        VoiceAudio->Stop();
+    }
+    if (EndingMediaPlayer)
+    {
+        EndingMediaPlayer->Close();
+    }
+
+    ActiveFPAction = NAME_None;
+    FPActionTimer = 0.f;
+    CameraTrauma = 0.f;
+    HeroSpeechTimer = 0.f;
+    ActiveHeroSpeakerTag = NAME_None;
+    CurrentVoiceEnvelope = 0.f;
+    SmoothedVoiceEnvelope = 0.f;
+    LampBeamTimer = 0.f;
+    ChaoReplyTimer = 0.f;
+    TapeSpinTimer = 0.f;
+    DockAimTarget = NAME_None;
+    FocusedActor.Reset();
+    FocusedPrompt.Empty();
+    DoorThresholdCooldown = 2.0f;
+    for (float& Spin : PumpValveSpinRemaining)
+    {
+        Spin = 0.f;
+    }
+
+    if (HudWidget.IsValid())
+    {
+        HudWidget->ClearTransientBanners();
+    }
+}
+
+void AAftertoneClinicCharacter::ApplyRestoredWorldState(FName RestoredRoom)
+{
+    if (!Story) return;
+
+    // Sync edge-detection caches BEFORE broadcasting restored state so load NEVER triggers false weld/lock SFX!
+    bLastRouteWasEmpty = Story->GetRoute().IsNone();
+    bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
+
+    // Restart looping world/spatial audio that may have been stopped by an ending sequence
+    if (AmbientVentAudio.IsValid())
+    {
+        AmbientVentAudio->SetVolumeMultiplier(1.0f);
+        if (!AmbientVentAudio->IsPlaying()) AmbientVentAudio->Play();
+    }
+    if (bIsAct1Level && BuoyLoopAudio && BuoyLoopAudio->GetSound() && !BuoyLoopAudio->IsPlaying())
+    {
+        BuoyLoopAudio->Play();
+    }
+    if (bIsMedicalLowerLevel)
+    {
+        if (HydHissAudio && HydHissAudio->GetSound() && !HydHissAudio->IsPlaying()) HydHissAudio->Play();
+        if (PipeLeftAudio && PipeLeftAudio->GetSound() && !PipeLeftAudio->IsPlaying()) PipeLeftAudio->Play();
+        if (PipeRightAudio && PipeRightAudio->GetSound() && !PipeRightAudio->IsPlaying()) PipeRightAudio->Play();
+
+        // Restore pumps emergency light & fog when rolling back before 'nursery'
+        if (!Story->HasFlag(TEXT("nursery")))
+        {
+            bNurseryAtmosphereApplied = false;
+            if (bSavedPumpsLightInit && PumpsOverheadLight.IsValid())
+            {
+                PumpsOverheadLight->SetUseTemperature(bPumpsLightInitUseTemp);
+                PumpsOverheadLight->SetTemperature(PumpsLightInitTemp);
+                PumpsOverheadLight->SetLightColor(PumpsLightInitColor);
+                PumpsOverheadLight->SetIntensity(PumpsLightInitIntensity);
+            }
+            if (bSavedMedFogInit && MedicalFogComp.IsValid())
+            {
+                MedicalFogComp->SetFogDensity(MedFogInitDensity);
+                MedicalFogComp->SetFogInscatteringColor(MedFogInitColor);
+            }
+        }
+        RefreshM3CastVisibility();
+    }
+    else if (bIsRelayUpperLevel)
+    {
+        const bool bRaised = Story->HasFlag(TEXT("circuit"));
+        if (RelayLiftPlatformActor.IsValid())
+        {
+            RelayLiftPlatformActor->SetActorLocation(bRaised ? LiftPlatformRaisedLoc : (LiftPlatformRaisedLoc - FVector(0.f, 0.f, 220.f)));
+        }
+        if (RelayCopperSealActor.IsValid())
+        {
+            RelayCopperSealActor->SetActorLocation(bRaised ? CopperSealRaisedLoc : (CopperSealRaisedLoc - FVector(0.f, 0.f, 220.f)));
+        }
+    }
+    else if (bIsClinicLevel)
+    {
+        const bool bAwakened = Story->HasFlag(TEXT("awakened"));
+        if (bAwakened)
+        {
+            bWakeTriggered = true;
+            bInSeatedIdle = true;
+            if (ActiveCenYaoPlayer)
+            {
+                JumpMasterToRange(504, 624, true, false);
+            }
+        }
+        else
+        {
+            bWakeTriggered = false;
+            bInSeatedIdle = false;
+            bMasterLoopingIdle = false;
+            bPlayingSpeechFace = false;
+            ActiveRangeStartFrame = 0;
+            ActiveRangeEndFrame = 480;
+            if (ActiveCenYaoPlayer)
+            {
+                ActiveCenYaoPlayer->SetPlaybackPosition(FMovieSceneSequencePlaybackParams(0.f, EUpdatePositionMethod::Jump));
+                ActiveCenYaoPlayer->Play();
+                ActiveCenYaoPlayer->Pause();
+            }
+            if (!Story->IsWalkthroughActive())
+            {
+                GetWorldTimerManager().SetTimer(ClinicAutoWakeTimer, this, &AAftertoneClinicCharacter::StartCenYaoAwakening, 1.2f, false);
+            }
+        }
+    }
+
+    RefreshRoomRadio(true);
+    RefreshAllInteractables(false, true);
+    UpdateCursorMode();
+    if (HudWidget.IsValid())
+    {
+        HudWidget->RebuildDynamicSections();
+    }
+}
+
+void AAftertoneClinicCharacter::RefreshRoomRadio(bool bForce)
+{
+    if (!RadioAudio || !Story) return;
+    const FName Room = Story->GetCurrentRoom();
+    const TCHAR* RadioPath = nullptr;
+    if (bIsAct1Level)
+    {
+        RadioPath = (Room == TEXT("dock")) ? TEXT("/Game/Audio/Radio/radio_dock") : TEXT("/Game/Audio/Radio/radio_commons");
+    }
+    else if (bIsMedicalLowerLevel)
+    {
+        RadioPath = (Room == TEXT("cradle")) ? TEXT("/Game/Audio/M3/Radio/radio_cradle") : TEXT("/Game/Audio/M3/Radio/radio_garden");
+    }
+    else if (bIsRelayUpperLevel)
+    {
+        RadioPath = (Room == TEXT("antenna")) ? TEXT("/Game/Audio/M4/Radio/radio_antenna") : TEXT("/Game/Audio/M4/Radio/radio_lift");
+    }
+    else if (bIsClinicLevel)
+    {
+        RadioPath = TEXT("/Game/Audio/clinic_radio");
+    }
+    if (!RadioPath) return;
+
+    if (USoundBase* Snd = LoadObject<USoundBase>(nullptr, RadioPath))
+    {
+        if (bForce || RadioAudio->GetSound() != Snd || !RadioAudio->IsPlaying())
+        {
+            if (RadioAudio->GetSound() != Snd)
+            {
+                RadioAudio->SetSound(Snd);
+            }
+            if (!RadioAudio->IsPlaying())
+            {
+                RadioAudio->Play();
+            }
+        }
+    }
+}
+
 void AAftertoneClinicCharacter::HandleQuickSave()
 {
     if (bTitleScreenActive || bIntroFilmPlaying || !Story || Story->IsEndingActive()) return;
+    if (IsTravelLocked())
+    {
+        if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("气闸泄压切图中，暂不可保存进度"));
+        return;
+    }
     FString Err;
     if (Story->SaveToDisk(&Err))
     {
@@ -1939,99 +2375,77 @@ void AAftertoneClinicCharacter::HandleQuickSave()
 void AAftertoneClinicCharacter::HandleQuickLoad()
 {
     if (bIntroFilmPlaying || !Story) return;
+    if (IsTravelLocked())
+    {
+        if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("气闸泄压切图中，请等待抵达后再读取存档"));
+        return;
+    }
+
     FString Err;
-    if (Story->LoadFromDisk(&Err))
+    FName SavedRoom = NAME_None;
+    // Step 1: Validate save JSON on disk WITHOUT mutating live state!
+    if (!Story->ValidateSaveFileOnDisk(SavedRoom, &Err))
+    {
+        if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("读取失败：") + Err);
+        return;
+    }
+
+    FName DestMap = NAME_None;
+    FVector SpawnLoc = GetActorLocation();
+    FRotator SpawnRot = FRotator::ZeroRotator;
+    if (!ResolveRoomSpawn(SavedRoom, DestMap, SpawnLoc, SpawnRot))
+    {
+        if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("读取失败：未知存档房间"));
+        return;
+    }
+
+    const bool bSameMap =
+        (DestMap == TEXT("/Game/Maps/L_Act1_Wangchao") && bIsAct1Level) ||
+        (DestMap == TEXT("/Game/Maps/L_Clinic_Awakening") && bIsClinicLevel) ||
+        (DestMap == TEXT("/Game/Maps/L_Medical_Lower") && bIsMedicalLowerLevel) ||
+        (DestMap == TEXT("/Game/Maps/L_Relay_Upper") && bIsRelayUpperLevel);
+
+    if (!bSameMap)
+    {
+        // Cross-map F9: Stage save load for target map BeginPlay so old world can NEVER mutate the restored voyage during airlock fade!
+        bTitleScreenActive = false;
+        bPauseMenuOpen = false;
+        bJournalOpen = false;
+        ResetTransientPresentation();
+        Story->SetPendingCrossMapLoad(true);
+        Story->SetPendingRestoreRoom(SavedRoom);
+        OnRequestTravel(DestMap);
+        return;
+    }
+
+    // Same-map F9: Atomic silent commit (guarded by SavedRoom against TOCTOU) -> reset transient presentation -> teleport -> restore world & audio!
+    if (Story->LoadFromDisk(&Err, false, SavedRoom))
     {
         bTitleScreenActive = false;
         bPauseMenuOpen = false;
         bJournalOpen = false;
         Story->MarkTitleScreenDismissed();
-        if (EndingMediaPlayer) EndingMediaPlayer->Close();
-        const FName SavedRoom = Story->GetCurrentRoom();
-        const bool bSavedInAct1 = (SavedRoom == TEXT("dock") || SavedRoom == TEXT("commons") || SavedRoom == TEXT("quarters"));
-        const bool bSavedInClinic = (SavedRoom == TEXT("clinic"));
-        const bool bSavedInMedical = (SavedRoom == TEXT("pumps") || SavedRoom == TEXT("garden") || SavedRoom == TEXT("cradle"));
-        const bool bSavedInRelay = (SavedRoom == TEXT("lift") || SavedRoom == TEXT("archive") || SavedRoom == TEXT("antenna"));
-
-        if (bSavedInAct1 && !bIsAct1Level)
+        ResetTransientPresentation();
+        SetActorLocation(SpawnLoc, false, nullptr, ETeleportType::TeleportPhysics);
+        if (AController* Ctrl = GetController())
         {
-            OnRequestTravel(TEXT("/Game/Maps/L_Act1_Wangchao"));
-            return;
+            Ctrl->SetControlRotation(SpawnRot);
         }
-        if (bSavedInClinic && !bIsClinicLevel)
-        {
-            OnRequestTravel(TEXT("/Game/Maps/L_Clinic_Awakening"));
-            return;
-        }
-        if (bSavedInMedical && !bIsMedicalLowerLevel)
-        {
-            const FName Tag = (SavedRoom == TEXT("garden")) ? FName(TEXT("to_garden"))
-                : ((SavedRoom == TEXT("cradle")) ? FName(TEXT("to_cradle")) : FName(NAME_None));
-            Story->SetPendingSpawnTag(Tag);
-            OnRequestTravel(TEXT("/Game/Maps/L_Medical_Lower"));
-            return;
-        }
-        if (bSavedInRelay && !bIsRelayUpperLevel)
-        {
-            const FName Tag = (SavedRoom == TEXT("archive")) ? FName(TEXT("to_archive"))
-                : ((SavedRoom == TEXT("antenna")) ? FName(TEXT("to_antenna")) : FName(NAME_None));
-            Story->SetPendingSpawnTag(Tag);
-            OnRequestTravel(TEXT("/Game/Maps/L_Relay_Upper"));
-            return;
-        }
-
-        // Always restore standing posture when quick-loading (prevents staying crouched if loaded from inside the 3D Vent Tunnel)
-        if (UCapsuleComponent* Cap = GetCapsuleComponent())
-        {
-            Cap->SetCapsuleHalfHeight(85.f, false);
-        }
-        if (Eyes)
-        {
-            CurrentEyeHeight = 72.f;
-            Eyes->SetRelativeLocation(FVector(0.f, 0.f, 72.f));
-        }
-
-        if (bIsAct1Level)
-        {
-            if (SavedRoom == TEXT("dock")) SetActorLocation(FVector(-620.f, 0.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
-            else if (SavedRoom == TEXT("commons")) SetActorLocation(FVector(0.f, 0.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
-            else if (SavedRoom == TEXT("quarters")) SetActorLocation(FVector(0.f, 620.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
-            if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(1.0f);
-            if (RadioAudio && !RadioAudio->IsPlaying()) RadioAudio->Play();
-            if (BuoyLoopAudio && !BuoyLoopAudio->IsPlaying()) BuoyLoopAudio->Play();
-        }
-        else if (bIsMedicalLowerLevel)
-        {
-            if (SavedRoom == TEXT("pumps")) SetActorLocation(FVector(-780.f, 0.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
-            else if (SavedRoom == TEXT("garden")) SetActorLocation(FVector(-15.f, 0.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
-            else if (SavedRoom == TEXT("cradle")) SetActorLocation(FVector(820.f, 0.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
-        }
-        else if (bIsRelayUpperLevel)
-        {
-            if (SavedRoom == TEXT("lift")) SetActorLocation(FVector(-780.f, 0.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
-            else if (SavedRoom == TEXT("archive")) SetActorLocation(FVector(50.f, 0.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
-            else if (SavedRoom == TEXT("antenna")) SetActorLocation(FVector(860.f, 0.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
-        }
-        if (bIsClinicLevel && Story->HasFlag(TEXT("awakened")) && !bInSeatedIdle)
-        {
-            bWakeTriggered = true;
-            EnterCenYaoSeatedIdle();
-        }
-        RefreshM3CastVisibility();
-        RefreshAllInteractables(false);
-        UpdateCursorMode();
+        ApplyRestoredWorldState(SavedRoom);
         if (HudWidget.IsValid())
         {
-            HudWidget->RebuildDynamicSections();
             HudWidget->PushToast(TEXT("已读取上次保存的航行日志（F9）"));
         }
     }
-    else if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("读取失败：") + Err);
+    else if (HudWidget.IsValid())
+    {
+        HudWidget->PushToast(TEXT("读取失败：") + Err);
+    }
 }
 
 void AAftertoneClinicCharacter::UpdateRoomTracking()
 {
-    if (!Story) return;
+    if (!Story || IsTravelLocked() || bTitleScreenActive || bIntroFilmPlaying) return;
     const FVector P = GetActorLocation();
 
     if (bIsAct1Level)
@@ -2040,18 +2454,7 @@ void AAftertoneClinicCharacter::UpdateRoomTracking()
         if (Story->GetCurrentRoom() != NewRoom)
         {
             Story->SetCurrentRoom(NewRoom);
-            if (RadioAudio)
-            {
-                const TCHAR* RadioPath = (NewRoom == TEXT("dock")) ? TEXT("/Game/Audio/Radio/radio_dock") : TEXT("/Game/Audio/Radio/radio_commons");
-                if (USoundBase* Snd = LoadObject<USoundBase>(nullptr, RadioPath))
-                {
-                    if (RadioAudio->GetSound() != Snd)
-                    {
-                        RadioAudio->SetSound(Snd);
-                        RadioAudio->Play();
-                    }
-                }
-            }
+            RefreshRoomRadio(false);
         }
     }
     else if (bIsMedicalLowerLevel)
@@ -2060,20 +2463,7 @@ void AAftertoneClinicCharacter::UpdateRoomTracking()
         if (Story->GetCurrentRoom() != NewRoom)
         {
             Story->SetCurrentRoom(NewRoom);
-            if (RadioAudio)
-            {
-                const TCHAR* RadioPath = (NewRoom == TEXT("cradle"))
-                    ? TEXT("/Game/Audio/M3/Radio/radio_cradle")
-                    : TEXT("/Game/Audio/M3/Radio/radio_garden");
-                if (USoundBase* Snd = LoadObject<USoundBase>(nullptr, RadioPath))
-                {
-                    if (RadioAudio->GetSound() != Snd)
-                    {
-                        RadioAudio->SetSound(Snd);
-                        RadioAudio->Play();
-                    }
-                }
-            }
+            RefreshRoomRadio(false);
         }
     }
     else if (bIsRelayUpperLevel)
@@ -2082,20 +2472,7 @@ void AAftertoneClinicCharacter::UpdateRoomTracking()
         if (Story->GetCurrentRoom() != NewRoom)
         {
             Story->SetCurrentRoom(NewRoom);
-            if (RadioAudio)
-            {
-                const TCHAR* RadioPath = (NewRoom == TEXT("antenna"))
-                    ? TEXT("/Game/Audio/M4/Radio/radio_antenna")
-                    : TEXT("/Game/Audio/M4/Radio/radio_lift");
-                if (USoundBase* Snd = LoadObject<USoundBase>(nullptr, RadioPath))
-                {
-                    if (RadioAudio->GetSound() != Snd)
-                    {
-                        RadioAudio->SetSound(Snd);
-                        RadioAudio->Play();
-                    }
-                }
-            }
+            RefreshRoomRadio(false);
         }
     }
 }
@@ -2778,6 +3155,7 @@ void AAftertoneClinicCharacter::UpdateAirlockTransition(float DeltaSeconds)
             const FName Dest = PendingTravelMap;
             PendingTravelMap = NAME_None;
             bAirlockTransitionOut = false;
+            bTravelCommitted = true;
             UGameplayStatics::OpenLevel(this, Dest);
         }
     }
@@ -2796,7 +3174,7 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
 {
     FocusedActor.Reset();
     FocusedPrompt.Empty();
-    if (IsSystemOverlayActive() || IsInspectingProp() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()))) return;
+    if (!CanUseWorldInteraction()) return;
 
     const FVector Start = Eyes->GetComponentLocation();
     const FVector Dir = Eyes->GetForwardVector();
@@ -2925,7 +3303,7 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
             }
             if (Story && Story->GetPressureState().bBypassLeakOpen && !Story->HasFlag(TEXT("pressure")))
             {
-                SampleSource(FVector(-600.f, 295.f, 145.f), 320.f, 0.78f, TEXT("均压台旁通 · 高压油路嘶嘶泄压"));
+                SampleSource(FVector(-600.f, 295.f, 145.f), 320.f, 0.78f, TEXT("均压台旁通 · 高压储气管路嘶嘶泄压"));
             }
             if (!bResonanceDone)
             {
@@ -3097,11 +3475,11 @@ void AAftertoneClinicCharacter::UpdateAdaptiveBgm(float DeltaSeconds)
     }
 }
 
-void AAftertoneClinicCharacter::RefreshAllInteractables(bool bPlayUnlockSfx)
+void AAftertoneClinicCharacter::RefreshAllInteractables(bool bPlayUnlockSfx, bool bSnapInstant)
 {
     for (TActorIterator<AAftertoneInteractableActor> It(GetWorld()); It; ++It)
     {
-        It->RefreshVisualState(Story, bPlayUnlockSfx);
+        It->RefreshVisualState(Story, bPlayUnlockSfx, bSnapInstant);
     }
 }
 
@@ -3299,6 +3677,54 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
 
         UpdateFirstPersonArms(DeltaSeconds, Speed2D, bFreeWalk);
         UpdateAirlockTransition(DeltaSeconds);
+        if (bTravelCommitted)
+        {
+            if (Story && Story->IsWalkthroughActive())
+            {
+                TickWalkthrough(DeltaSeconds);
+            }
+            else
+            {
+                InteractiveTravelWatchdogSec += DeltaSeconds;
+                if (InteractiveTravelWatchdogSec > 10.f)
+                {
+                    bTravelCommitted = false;
+                    bAirlockTransitionOut = false;
+                    AirlockFadeAlpha = 0.f;
+                    InteractiveTravelWatchdogSec = 0.f;
+                    if (Story)
+                    {
+                        Story->ConsumePendingCrossMapLoad();
+                        Story->ConsumePendingRestoreRoom();
+                        Story->ConsumePendingSpawnTag();
+                    }
+                    if (bIsClinicLevel && ActiveCenYaoPlayer)
+                    {
+                        if (bWakeTriggered && !bInSeatedIdle)
+                        {
+                            ActiveCenYaoPlayer->Play();
+                            GetWorldTimerManager().SetTimer(ClinicWakeFallbackTimer, this, &AAftertoneClinicCharacter::EnterCenYaoSeatedIdle, 22.5f, false);
+                        }
+                        else if (!bWakeTriggered && Story && !Story->HasFlag(TEXT("awakened")) && !Story->IsWalkthroughActive())
+                        {
+                            GetWorldTimerManager().SetTimer(ClinicAutoWakeTimer, this, &AAftertoneClinicCharacter::StartCenYaoAwakening, 1.2f, false);
+                        }
+                    }
+                    if (HudWidget.IsValid())
+                    {
+                        HudWidget->RebuildDynamicSections();
+                        HudWidget->PushToast(TEXT("切图响应超时，已恢复当前舱室控制"));
+                    }
+                    UpdateCursorMode();
+                }
+            }
+            return;
+        }
+        if (bAirlockTransitionOut)
+        {
+            // During airlock fade-out, pause old-world gameplay/story/sequence simulation so nothing writes back into pending travel!
+            return;
+        }
 
         const float TargetFov = IsInspectingProp() ? 50.f
             : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 61.f : 67.f));
@@ -3355,7 +3781,7 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
         DoorThresholdCooldown = FMath::Max(0.f, DoorThresholdCooldown - DeltaSeconds);
     }
     if (DoorThresholdCooldown <= 0.f && Story && !Story->IsWalkthroughActive()
-        && !IsSystemOverlayActive() && !Story->IsAnyConsoleOpen() && !Story->IsEndingActive())
+        && CanUseWorldInteraction() && !(Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0))
     {
         const FVector P = GetActorLocation();
         if (bIsAct1Level)
@@ -3391,21 +3817,28 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
     UpdateM4RelayMachinery(DeltaSeconds);
     UpdateV20WorldEffects(DeltaSeconds);
 
-    // Dynamic A2 Depressurization Atmosphere (red-amber pulsing emergency light & dense fog in Pumps!)
+    // Dynamic A2 Depressurization Atmosphere (apply static color/fog once on transition; pulse intensity only per tick!)
     if (bIsMedicalLowerLevel && Story && Story->HasFlag(TEXT("nursery")))
     {
         const float T = GetWorld()->GetTimeSeconds();
         const float Pulse = 0.62f + 0.38f * FMath::Sin(T * 3.8f);
+        if (!bNurseryAtmosphereApplied)
+        {
+            bNurseryAtmosphereApplied = true;
+            if (PumpsOverheadLight.IsValid())
+            {
+                PumpsOverheadLight->SetUseTemperature(false);
+                PumpsOverheadLight->SetLightColor(FLinearColor(1.0f, 0.22f, 0.12f, 1.0f));
+            }
+            if (MedicalFogComp.IsValid())
+            {
+                MedicalFogComp->SetFogDensity(0.0092f);
+                MedicalFogComp->SetFogInscatteringColor(FLinearColor(0.24f, 0.08f, 0.06f, 1.0f));
+            }
+        }
         if (PumpsOverheadLight.IsValid())
         {
-            PumpsOverheadLight->SetUseTemperature(false);
-            PumpsOverheadLight->SetLightColor(FLinearColor(1.0f, 0.22f, 0.12f, 1.0f));
             PumpsOverheadLight->SetIntensity(1750.f * Pulse);
-        }
-        if (MedicalFogComp.IsValid())
-        {
-            MedicalFogComp->SetFogDensity(0.0092f);
-            MedicalFogComp->SetFogInscatteringColor(FLinearColor(0.24f, 0.08f, 0.06f, 1.0f));
         }
     }
 
