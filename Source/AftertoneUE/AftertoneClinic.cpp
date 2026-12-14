@@ -508,27 +508,26 @@ void AAftertoneClinicCharacter::BeginPlay()
         GEngine->GameViewport->AddViewportWidgetContent(HudViewportContainer.ToSharedRef(), 20);
     }
 
-    // Level-specific setup (commit any staged cross-map F9 save atomically FIRST so old map never writes back!)
-    const bool bShouldCommitCrossMapSave = Story && Story->ConsumePendingCrossMapLoad();
-    const FName RestoreRoom = Story ? Story->ConsumePendingRestoreRoom() : NAME_None;
+    // Level-specific setup: commit any staged in-memory cross-map F9 snapshot atomically FIRST (zero second disk read / zero TOCTOU!)
+    const FName CurrentMapPath = bIsAct1Level ? FName(TEXT("/Game/Maps/L_Act1_Wangchao"))
+        : (bIsClinicLevel ? FName(TEXT("/Game/Maps/L_Clinic_Awakening"))
+        : (bIsMedicalLowerLevel ? FName(TEXT("/Game/Maps/L_Medical_Lower"))
+        : (bIsRelayUpperLevel ? FName(TEXT("/Game/Maps/L_Relay_Upper")) : NAME_None)));
+    const FName RollbackRoom = Story ? Story->ConsumePendingOriginRollbackRoom() : NAME_None;
     bool bRestoringCrossMapSave = false;
-    if (bShouldCommitCrossMapSave && Story)
+    bool bRestoredOriginRollback = false;
+    if (Story && Story->HasStagedCrossMapSave())
     {
+        const FName RestoreRoom = Story->GetStagedCrossMapRoom();
+        const FName OriginMap = Story->GetStagedOriginMap();
+        const FName OriginRoom = Story->GetStagedOriginRoom();
         FName ExpectedMap = NAME_None;
         FVector SpawnLoc = GetActorLocation();
         FRotator SpawnRot = FRotator::ZeroRotator;
         const bool bResolved = !RestoreRoom.IsNone() && ResolveRoomSpawn(RestoreRoom, ExpectedMap, SpawnLoc, SpawnRot);
-        const bool bMapMatches = bResolved && (
-            (ExpectedMap == TEXT("/Game/Maps/L_Act1_Wangchao") && bIsAct1Level) ||
-            (ExpectedMap == TEXT("/Game/Maps/L_Clinic_Awakening") && bIsClinicLevel) ||
-            (ExpectedMap == TEXT("/Game/Maps/L_Medical_Lower") && bIsMedicalLowerLevel) ||
-            (ExpectedMap == TEXT("/Game/Maps/L_Relay_Upper") && bIsRelayUpperLevel));
+        const bool bMapMatches = bResolved && (ExpectedMap == CurrentMapPath);
         FString LoadErr;
-        if (!bMapMatches)
-        {
-            if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("跨图读档失败：目标舱室与当前关卡不匹配"));
-        }
-        else if (Story->LoadFromDisk(&LoadErr, false, RestoreRoom))
+        if (bMapMatches && Story->CommitStagedCrossMapLoad(RestoreRoom, &LoadErr, false))
         {
             bRestoringCrossMapSave = true;
             Story->MarkTitleScreenDismissed();
@@ -544,9 +543,45 @@ void AAftertoneClinicCharacter::BeginPlay()
             bLastRouteWasEmpty = Story->GetRoute().IsNone();
             bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
         }
-        else if (HudWidget.IsValid())
+        else
         {
-            HudWidget->PushToast(TEXT("跨图读档失败：") + LoadErr);
+            // Never fall through into EnsureStandalone*Defaults() on cross-map load failure: safely rollback to intact origin map & room!
+            Story->ClearStagedCrossMapLoad();
+            const FString ErrMsg = bMapMatches
+                ? (TEXT("跨图读档失败：") + LoadErr)
+                : TEXT("跨图读档中止：目标舱室与当前关卡不匹配，已安全返回原舱室");
+            if (!OriginMap.IsNone() && OriginMap != CurrentMapPath)
+            {
+                Story->SetPendingOriginRollbackRoom(OriginRoom);
+                Story->SetPendingStartupToast(ErrMsg);
+                bTravelCommitted = true;
+                UGameplayStatics::OpenLevel(this, OriginMap);
+                return;
+            }
+            if (HudWidget.IsValid()) HudWidget->PushToast(ErrMsg);
+        }
+    }
+    else if (!RollbackRoom.IsNone() && Story)
+    {
+        FName ExpectedMap = NAME_None;
+        FVector SpawnLoc = GetActorLocation();
+        FRotator SpawnRot = FRotator::ZeroRotator;
+        if (ResolveRoomSpawn(RollbackRoom, ExpectedMap, SpawnLoc, SpawnRot) && ExpectedMap == CurrentMapPath)
+        {
+            bRestoredOriginRollback = true;
+            bRestoringCrossMapSave = true;
+            Story->MarkTitleScreenDismissed();
+            bTitleScreenActive = false;
+            bIntroFilmPlaying = false;
+            bPauseMenuOpen = false;
+            SetActorLocation(SpawnLoc, false, nullptr, ETeleportType::TeleportPhysics);
+            if (AController* Ctrl = GetController())
+            {
+                Ctrl->SetControlRotation(SpawnRot);
+            }
+            Story->SetCurrentRoom(RollbackRoom);
+            bLastRouteWasEmpty = Story->GetRoute().IsNone();
+            bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
         }
     }
 
@@ -780,7 +815,12 @@ void AAftertoneClinicCharacter::BeginPlay()
 
     RefreshRoomRadio(true);
     RefreshAllInteractables(false, true);
-    if (bRestoringCrossMapSave && HudWidget.IsValid())
+    const FString StartupToast = Story ? Story->ConsumePendingStartupToast() : FString();
+    if (!StartupToast.IsEmpty() && HudWidget.IsValid())
+    {
+        HudWidget->PushToast(StartupToast);
+    }
+    else if (bRestoringCrossMapSave && !bRestoredOriginRollback && HudWidget.IsValid())
     {
         HudWidget->PushToast(TEXT("已读取上次保存的航行日志（F9）"));
     }
@@ -2496,10 +2536,15 @@ void AAftertoneClinicCharacter::HandleQuickLoad()
         return;
     }
 
+    const FName CurrentMapPath = bIsAct1Level ? FName(TEXT("/Game/Maps/L_Act1_Wangchao"))
+        : (bIsClinicLevel ? FName(TEXT("/Game/Maps/L_Clinic_Awakening"))
+        : (bIsMedicalLowerLevel ? FName(TEXT("/Game/Maps/L_Medical_Lower"))
+        : (bIsRelayUpperLevel ? FName(TEXT("/Game/Maps/L_Relay_Upper")) : NAME_None)));
+
     FString Err;
     FName SavedRoom = NAME_None;
-    // Step 1: Validate save JSON on disk WITHOUT mutating live state!
-    if (!Story->ValidateSaveFileOnDisk(SavedRoom, &Err))
+    // Step 1: Parse & stage validated save snapshot into Story memory ONCE (eliminates cross-map/same-map disk TOCTOU!)
+    if (!Story->StageCrossMapLoadFromDisk(CurrentMapPath, Story->GetCurrentRoom(), SavedRoom, &Err))
     {
         if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("读取失败：") + Err);
         return;
@@ -2510,31 +2555,26 @@ void AAftertoneClinicCharacter::HandleQuickLoad()
     FRotator SpawnRot = FRotator::ZeroRotator;
     if (!ResolveRoomSpawn(SavedRoom, DestMap, SpawnLoc, SpawnRot))
     {
+        Story->ClearStagedCrossMapLoad();
         if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("读取失败：未知存档房间"));
         return;
     }
 
-    const bool bSameMap =
-        (DestMap == TEXT("/Game/Maps/L_Act1_Wangchao") && bIsAct1Level) ||
-        (DestMap == TEXT("/Game/Maps/L_Clinic_Awakening") && bIsClinicLevel) ||
-        (DestMap == TEXT("/Game/Maps/L_Medical_Lower") && bIsMedicalLowerLevel) ||
-        (DestMap == TEXT("/Game/Maps/L_Relay_Upper") && bIsRelayUpperLevel);
+    const bool bSameMap = (DestMap == CurrentMapPath);
 
     if (!bSameMap)
     {
-        // Cross-map F9: Stage save load for target map BeginPlay so old world can NEVER mutate the restored voyage during airlock fade!
+        // Cross-map F9: Snapshot stays staged in UAftertoneStorySubsystem across OpenLevel -> target BeginPlay commits purely from memory!
         bTitleScreenActive = false;
         bPauseMenuOpen = false;
         bJournalOpen = false;
         ResetTransientPresentation();
-        Story->SetPendingCrossMapLoad(true);
-        Story->SetPendingRestoreRoom(SavedRoom);
         OnRequestTravel(DestMap);
         return;
     }
 
-    // Same-map F9: Atomic silent commit (guarded by SavedRoom against TOCTOU) -> reset transient presentation -> teleport -> restore world & audio!
-    if (Story->LoadFromDisk(&Err, false, SavedRoom))
+    // Same-map F9: Commit the already-validated in-memory snapshot atomically -> reset transient presentation -> teleport -> restore world & audio!
+    if (Story->CommitStagedCrossMapLoad(SavedRoom, &Err, false))
     {
         bTitleScreenActive = false;
         bPauseMenuOpen = false;
@@ -2552,9 +2592,10 @@ void AAftertoneClinicCharacter::HandleQuickLoad()
             HudWidget->PushToast(TEXT("已读取上次保存的航行日志（F9）"));
         }
     }
-    else if (HudWidget.IsValid())
+    else
     {
-        HudWidget->PushToast(TEXT("读取失败：") + Err);
+        Story->ClearStagedCrossMapLoad();
+        if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("读取失败：") + Err);
     }
 }
 
@@ -4266,8 +4307,8 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
                     InteractiveTravelWatchdogSec = 0.f;
                     if (Story)
                     {
-                        Story->ConsumePendingCrossMapLoad();
-                        Story->ConsumePendingRestoreRoom();
+                        Story->ClearStagedCrossMapLoad();
+                        Story->ConsumePendingOriginRollbackRoom();
                         Story->ConsumePendingSpawnTag();
                     }
                     if (bIsClinicLevel && ActiveCenYaoPlayer)

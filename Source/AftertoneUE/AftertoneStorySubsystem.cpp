@@ -250,6 +250,30 @@ bool UAftertoneStorySubsystem::ConsumePendingCrossMapLoad()
     return bOut;
 }
 
+FName UAftertoneStorySubsystem::ConsumePendingOriginRollbackRoom()
+{
+    const FName Out = PendingOriginRollbackRoom;
+    PendingOriginRollbackRoom = NAME_None;
+    return Out;
+}
+
+FString UAftertoneStorySubsystem::ConsumePendingStartupToast()
+{
+    const FString Out = PendingStartupToast;
+    PendingStartupToast.Empty();
+    return Out;
+}
+
+void UAftertoneStorySubsystem::ClearStagedCrossMapLoad()
+{
+    bPendingCrossMapLoad = false;
+    PendingRestoreRoom = NAME_None;
+    bHasStagedSaveSnapshot = false;
+    StagedSaveSnapshot = FParsedAftertoneSave();
+    StagedOriginMap = NAME_None;
+    StagedOriginRoom = NAME_None;
+}
+
 bool UAftertoneStorySubsystem::IsKnownRoom(FName RoomId) const
 {
     return RoomId == TEXT("dock")
@@ -4864,38 +4888,17 @@ bool UAftertoneStorySubsystem::SaveToDisk(FString* OutError) const
 
 namespace
 {
-struct FParsedAftertoneSave
-{
-    FName Room = NAME_None;
-    FName Route = NAME_None;
-    FName Channel = NAME_None;
-    FName BoardedMode = NAME_None;
-    FName SentMode = NAME_None;
-    bool bRecLampOn = true;
-    EAftertoneEarpieceMode EarpieceMode = EAftertoneEarpieceMode::Radio;
-    bool bPassTapePressed = false;
-    bool bChartCarbonLifted = false;
-    bool bManifestCarbonLifted = false;
-    bool bOpeningPlayed = false;
-    TSet<FName> Flags;
-    TArray<FAftertoneJournalEntry> Journal;
-    bool bHasValveMask = false;
-    int32 ValveMask = 0;
-    bool bHasDepress = false;
-    bool bDepressActive = false;
-    bool bHasDepressTimer = false;
-    double DepressTimer = 90.0;
-};
-
 static FString SanitizeLegacyJournalText(const FString& InStr)
 {
     return InStr.Replace(TEXT("轨道浮标"), TEXT("轨道信标"))
                 .Replace(TEXT("通讯浮标"), TEXT("通讯信标"))
                 .Replace(TEXT("浮标"), TEXT("信标"));
 }
+} // namespace
 
-static bool ParseAndValidateSaveJson(const UAftertoneStorySubsystem* Self, const FString& Path, FParsedAftertoneSave& Out, FString* OutError)
+bool UAftertoneStorySubsystem::ParseSaveFileOnDisk(FParsedAftertoneSave& Out, FString* OutError) const
 {
+    const FString Path = GetSaveFilePath();
     FString JsonStr;
     if (!FFileHelper::LoadFileToString(JsonStr, *Path))
     {
@@ -4926,7 +4929,7 @@ static bool ParseAndValidateSaveJson(const UAftertoneStorySubsystem* Self, const
         return false;
     }
     Out.Room = FName(*RoomStr);
-    if (!Self->IsKnownRoom(Out.Room))
+    if (!IsKnownRoom(Out.Room))
     {
         if (OutError) *OutError = FString::Printf(TEXT("存档房间无效：%s"), *RoomStr);
         return false;
@@ -5099,12 +5102,11 @@ static bool ParseAndValidateSaveJson(const UAftertoneStorySubsystem* Self, const
     }
     return true;
 }
-} // namespace
 
 bool UAftertoneStorySubsystem::ValidateSaveFileOnDisk(FName& OutRoom, FString* OutError) const
 {
     FParsedAftertoneSave Parsed;
-    if (!ParseAndValidateSaveJson(this, GetSaveFilePath(), Parsed, OutError))
+    if (!ParseSaveFileOnDisk(Parsed, OutError))
     {
         return false;
     }
@@ -5112,10 +5114,45 @@ bool UAftertoneStorySubsystem::ValidateSaveFileOnDisk(FName& OutRoom, FString* O
     return true;
 }
 
+bool UAftertoneStorySubsystem::StageCrossMapLoadFromDisk(FName OriginMap, FName OriginRoom, FName& OutRoom, FString* OutError)
+{
+    FParsedAftertoneSave Parsed;
+    if (!ParseSaveFileOnDisk(Parsed, OutError))
+    {
+        return false;
+    }
+    StagedSaveSnapshot = MoveTemp(Parsed);
+    bHasStagedSaveSnapshot = true;
+    bPendingCrossMapLoad = true;
+    PendingRestoreRoom = StagedSaveSnapshot.Room;
+    StagedOriginMap = OriginMap;
+    StagedOriginRoom = OriginRoom;
+    OutRoom = StagedSaveSnapshot.Room;
+    return true;
+}
+
+bool UAftertoneStorySubsystem::CommitStagedCrossMapLoad(FName ExpectedRoom, FString* OutError, bool bBroadcastAfterLoad)
+{
+    if (!bHasStagedSaveSnapshot)
+    {
+        if (OutError) *OutError = TEXT("未找到已缓存的跨图存档快照");
+        return false;
+    }
+    if (!ExpectedRoom.IsNone() && StagedSaveSnapshot.Room != ExpectedRoom)
+    {
+        if (OutError) *OutError = TEXT("目标舱室与缓存存档快照不匹配");
+        return false;
+    }
+    const FParsedAftertoneSave Snapshot = MoveTemp(StagedSaveSnapshot);
+    ClearStagedCrossMapLoad();
+    CommitParsedSaveSnapshot(Snapshot, bBroadcastAfterLoad);
+    return true;
+}
+
 bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError, bool bBroadcastAfterLoad, FName ExpectedRoom)
 {
     FParsedAftertoneSave Parsed;
-    if (!ParseAndValidateSaveJson(this, GetSaveFilePath(), Parsed, OutError))
+    if (!ParseSaveFileOnDisk(Parsed, OutError))
     {
         return false;
     }
@@ -5124,8 +5161,14 @@ bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError, bool bBroadcastAf
         if (OutError) *OutError = TEXT("存档目标舱室在读档期间已变化，与当前关卡不匹配");
         return false;
     }
+    ClearStagedCrossMapLoad();
+    CommitParsedSaveSnapshot(Parsed, bBroadcastAfterLoad);
+    return true;
+}
 
-    // 2. Commit cleanly with ZERO intermediate broadcasts (all 11 puzzle structs fully default-reconstructed!)
+void UAftertoneStorySubsystem::CommitParsedSaveSnapshot(const FParsedAftertoneSave& Parsed, bool bBroadcastAfterLoad)
+{
+    // Commit cleanly with ZERO intermediate broadcasts (all 11 puzzle structs fully default-reconstructed!)
     PendingSpawnTag = NAME_None;
     PendingRestoreRoom = NAME_None;
     bPendingCrossMapLoad = false;
@@ -5145,8 +5188,8 @@ bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError, bool bBroadcastAf
     bManifestCarbonLifted = Parsed.bManifestCarbonLifted;
     bOpeningPlayed = Parsed.bOpeningPlayed;
 
-    Flags = MoveTemp(Parsed.Flags);
-    Journal = MoveTemp(Parsed.Journal);
+    Flags = Parsed.Flags;
+    Journal = Parsed.Journal;
     VisitedRooms.Empty();
     VisitedRooms.Add(CurrentRoom);
     for (const FAftertoneJournalEntry& E : Journal)
@@ -5162,7 +5205,7 @@ bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError, bool bBroadcastAf
         : 90.0f;
     bInsideVentTunnel = false;
 
-    // 3. Silent idempotent flag reconciliation & derived puzzle completion states
+    // Silent idempotent flag reconciliation & derived puzzle completion states
     ReconcileCorrectionCopy(true);
 
     Duplex.bSolved = HasFlag(TEXT("duplex"));
@@ -5189,7 +5232,6 @@ bool UAftertoneStorySubsystem::LoadFromDisk(FString* OutError, bool bBroadcastAf
     {
         OnStateChanged.Broadcast();
     }
-    return true;
 }
 
 void UAftertoneStorySubsystem::NotifyToast(const FString& Message)

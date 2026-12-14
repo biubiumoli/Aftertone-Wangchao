@@ -353,19 +353,45 @@ def find_capture_dir(route_id: str) -> Path:
 
 def assemble_route(route_id: str, out_name: str, kicker: str, title: str, subtitle: str) -> dict:
     cap_dir = find_capture_dir(route_id)
-    meta = json.loads((cap_dir / "walkthrough_meta.json").read_text(encoding="utf-8"))
-    frames = sorted(cap_dir.glob("frame_*.png"))
-    if not frames:
-        raise RuntimeError(f"No frames in {cap_dir}")
+    meta_path = cap_dir / "walkthrough_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
 
-    # Re-index existing frames sequentially into temp symlinks so any level-load gap never breaks ffmpeg!
+    # Strict capture integrity validation (macOS UnrealEditor may exit 0 even on FailWalkthrough, so meta is authoritative!)
+    status = meta.get("status")
+    if status != "completed":
+        raise RuntimeError(
+            f"Refusing to master incomplete/failed capture for '{route_id}': "
+            f"status={status!r}, failure_reason={meta.get('failure_reason')!r}"
+        )
+    if meta.get("id") != route_id:
+        raise RuntimeError(f"Capture id mismatch in {meta_path}: expected '{route_id}', got {meta.get('id')!r}")
+
+    expected_movie = f"{route_id}.mp4"
+    movie_name = meta.get("ending_movie")
+    if movie_name != expected_movie:
+        raise RuntimeError(f"Ending movie mismatch in {meta_path}: expected '{expected_movie}', got {movie_name!r}")
+
+    frames = sorted(cap_dir.glob("frame_*.png"))
+    total_frames = int(meta.get("total_frames", 0))
+    if total_frames <= 0 or len(frames) != total_frames:
+        raise RuntimeError(f"Frame count mismatch in {cap_dir}: meta total_frames={total_frames}, actual pngs={len(frames)}")
+
+    # Verify strict contiguous frame_000000.png .. frame_{N-1:06d}.png numbering
+    for expected_idx, fp in enumerate(frames):
+        expected_name = f"frame_{expected_idx:06d}.png"
+        if fp.name != expected_name:
+            raise RuntimeError(f"Non-contiguous frame sequence in {cap_dir}: expected {expected_name}, got {fp.name}")
+
     cut_orig = int(meta.get("ending_cut_frame", -1))
+    if cut_orig <= 0 or cut_orig > total_frames:
+        raise RuntimeError(f"Invalid ending_cut_frame in {meta_path}: {cut_orig} (total_frames={total_frames})")
+
     pre_frames: list[Path] = []
     post_frames: list[Path] = []
     frame_remap: dict[int, int] = {}
     for p in frames:
         idx = int(p.stem.split("_")[1])
-        if cut_orig >= 0 and idx >= cut_orig:
+        if idx >= cut_orig:
             post_frames.append(p)
         else:
             frame_remap[idx] = len(pre_frames)
@@ -375,7 +401,7 @@ def assemble_route(route_id: str, out_name: str, kicker: str, title: str, subtit
     pre_events = []
     for ev in meta.get("audio_events", []):
         orig_f = int(ev["frame"])
-        if cut_orig >= 0 and orig_f >= cut_orig:
+        if orig_f >= cut_orig:
             continue
         # Find nearest existing frame <= orig_f
         mapped = frame_remap.get(orig_f)
@@ -384,7 +410,6 @@ def assemble_route(route_id: str, out_name: str, kicker: str, title: str, subtit
         if mapped is not None:
             pre_events.append({"frame": mapped, "asset": ev["asset"], "gain": ev.get("gain", 0.9)})
 
-    movie_name = meta.get("ending_movie") or f"{route_id}.mp4"
     ending_video_only = MOVIES_DIR / movie_name
     ending_audio_wav = CINEMA_AUDIO_DIR / f"cinema_{Path(movie_name).stem}.wav"
     ending_muxed = EXPORTS_DIR / movie_name

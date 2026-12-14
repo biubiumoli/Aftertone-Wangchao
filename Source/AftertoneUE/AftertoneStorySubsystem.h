@@ -59,6 +59,17 @@ public:
     void SetPendingRestoreRoom(FName RoomId) { PendingRestoreRoom = RoomId; }
     bool ConsumePendingCrossMapLoad();
     void SetPendingCrossMapLoad(bool bPending) { bPendingCrossMapLoad = bPending; }
+    bool StageCrossMapLoadFromDisk(FName OriginMap, FName OriginRoom, FName& OutRoom, FString* OutError = nullptr);
+    bool HasStagedCrossMapSave() const { return bHasStagedSaveSnapshot; }
+    FName GetStagedCrossMapRoom() const { return bHasStagedSaveSnapshot ? StagedSaveSnapshot.Room : NAME_None; }
+    FName GetStagedOriginMap() const { return StagedOriginMap; }
+    FName GetStagedOriginRoom() const { return StagedOriginRoom; }
+    bool CommitStagedCrossMapLoad(FName ExpectedRoom, FString* OutError = nullptr, bool bBroadcastAfterLoad = false);
+    void ClearStagedCrossMapLoad();
+    void SetPendingOriginRollbackRoom(FName RoomId) { PendingOriginRollbackRoom = RoomId; }
+    FName ConsumePendingOriginRollbackRoom();
+    void SetPendingStartupToast(const FString& Msg) { PendingStartupToast = Msg; }
+    FString ConsumePendingStartupToast();
     bool IsKnownRoom(FName RoomId) const;
     bool ValidateSaveFileOnDisk(FName& OutRoom, FString* OutError = nullptr) const;
     void BroadcastRestoredState() { OnStateChanged.Broadcast(); }
@@ -326,6 +337,31 @@ private:
     FString GetEndingsFilePath() const;
     FString GetAcousticsFilePath() const;
 
+    struct FParsedAftertoneSave
+    {
+        FName Room = NAME_None;
+        FName Route = NAME_None;
+        FName Channel = NAME_None;
+        FName BoardedMode = NAME_None;
+        FName SentMode = NAME_None;
+        bool bRecLampOn = true;
+        EAftertoneEarpieceMode EarpieceMode = EAftertoneEarpieceMode::Radio;
+        bool bPassTapePressed = false;
+        bool bChartCarbonLifted = false;
+        bool bManifestCarbonLifted = false;
+        bool bOpeningPlayed = false;
+        TSet<FName> Flags;
+        TArray<FAftertoneJournalEntry> Journal;
+        bool bHasValveMask = false;
+        int32 ValveMask = 0;
+        bool bHasDepress = false;
+        bool bDepressActive = false;
+        bool bHasDepressTimer = false;
+        double DepressTimer = 90.0;
+    };
+    bool ParseSaveFileOnDisk(FParsedAftertoneSave& Out, FString* OutError = nullptr) const;
+    void CommitParsedSaveSnapshot(const FParsedAftertoneSave& Parsed, bool bBroadcastAfterLoad);
+
     FName CurrentRoom = TEXT("dock");
     FName Route = NAME_None;
     FName Channel = NAME_None;
@@ -333,7 +369,13 @@ private:
     FName SentMode = NAME_None; // "public", "redact", "nurseryAim", "wellAim"
     FName PendingSpawnTag = NAME_None;
     FName PendingRestoreRoom = NAME_None;
+    FName PendingOriginRollbackRoom = NAME_None;
+    FString PendingStartupToast;
     bool bPendingCrossMapLoad = false;
+    bool bHasStagedSaveSnapshot = false;
+    FParsedAftertoneSave StagedSaveSnapshot;
+    FName StagedOriginMap = NAME_None;
+    FName StagedOriginRoom = NAME_None;
     int32 PipeHoldSource = 0;      // 0=None, 1=Keyboard, 2=Mouse
     int32 MorseHoldSource = 0;     // 0=None, 1=Keyboard, 2=Mouse
     int32 TapeDegaussSource = 0;   // 0=None, 1=Keyboard, 2=Mouse
