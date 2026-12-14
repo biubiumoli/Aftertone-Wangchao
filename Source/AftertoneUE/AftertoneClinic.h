@@ -18,10 +18,12 @@ class UMaterialInterface;
 class UMediaPlayer;
 class UMediaSoundComponent;
 class UMediaTexture;
+class UNiagaraComponent;
 class UExponentialHeightFogComponent;
 class UPointLightComponent;
 class URectLightComponent;
 class USkeletalMeshComponent;
+class USoundBase;
 class USoundWave;
 class USpotLightComponent;
 class UStaticMeshComponent;
@@ -190,6 +192,8 @@ private:
     void ReassertGameViewportCapture();
     void OnStoryStateChanged();
     void OnStoryToast(const FString& Msg);
+    USoundBase* GetCachedSound(const FString& AssetPath, bool bAllowCache = true);
+    void PrewarmCommonAudioCache();
     void PlayOneShotSfx(const TCHAR* AssetPath, float Volume = 0.85f);
 
     UPROPERTY(VisibleAnywhere)
@@ -321,16 +325,38 @@ private:
     FVector CopperSealRaisedLoc = FVector::ZeroVector;
 
     // Cached M3 living skeletal actors (Liang Qiu, Xiao Sui, 6 children, Cen Yao pod)
-    TMap<FName, TWeakObjectPtr<AActor>> M3CastActors;
-    TMap<FName, float> M3CastBaseYaw;
-    TArray<TWeakObjectPtr<USkeletalMeshComponent>> M3MorphMeshes;
+    struct FM3CastEntry
+    {
+        FName Tag = NAME_None;
+        TWeakObjectPtr<AActor> Actor;
+        TWeakObjectPtr<USkeletalMeshComponent> FaceMesh;
+        float BaseYaw = 0.f;
+        bool bIsLiang = false;
+        bool bIsXiaoSui = false;
+        bool bIsPodCast = false;
+    };
+    TArray<FM3CastEntry> M3CastEntries;
+    TMap<FName, int32> M3CastTagToIndex;
+
+    // Cached level interactables (eliminates per-state-change TActorIterator scans)
+    TArray<TWeakObjectPtr<AAftertoneInteractableActor>> LevelInteractables;
+
+    // Cached SFX/BGM/Radio sound assets (skips long /Voices/ & /Audio/Cinema/ streams)
+    UPROPERTY(Transient)
+    TMap<FString, TObjectPtr<USoundBase>> SoundCache;
+    TSet<FString> MissingSoundPaths;
 
     // Cached V2.0 interactive 3D world props (Steam Valves, Vent Tunnel Hazards, Live Chao Xun Nav Light)
     TArray<TWeakObjectPtr<AActor>> PumpValveActors;
     TArray<float> PumpValveSpinRemaining;
     TWeakObjectPtr<AActor> SteamValveActors[2];
+    TWeakObjectPtr<UNiagaraComponent> SteamValveNiagara[2];
+    int32 SteamValveCompCount[2] = { -1, -1 };
     TWeakObjectPtr<UPointLightComponent> ValveAlertLights[2];
     TWeakObjectPtr<AActor> VentJetActors[2];
+    TWeakObjectPtr<UNiagaraComponent> VentJetNiagara[2];
+    int32 VentJetCompCount[2] = { -1, -1 };
+    float NextNiagaraRecheckTime = 0.f;
     TArray<TWeakObjectPtr<UPointLightComponent>> VentLightComps;
     TWeakObjectPtr<UPointLightComponent> ChaoXunDockNavLight;
 
@@ -346,6 +372,8 @@ private:
     FString PendingCinemaAudioPath;
     FString ActiveBgmPath;
     FString LastLoggedWalkthroughBgm;
+    bool bBgmPlaybackActive = false;
+    bool bBgmDeviceObservedPlaying = false;
     float CurrentBgmVol = 0.f;
     float AcousticMeterLevel = 0.08f;
 
@@ -366,6 +394,7 @@ private:
     bool bPauseMenuOpen = false;
     bool bLastRouteWasEmpty = true;
     bool bLastDuplexWasFalse = true;
+    int32 AppliedCursorMode = -1; // -1=Unset, 0=GameOnly, 1=GameAndUI, 2=WalkthroughUIOnly
 
     float LampBeamTimer = 0.f;
     float ChaoReplyTimer = 0.f;

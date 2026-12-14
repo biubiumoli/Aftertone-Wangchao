@@ -10,6 +10,7 @@
 AAftertoneInteractableActor::AAftertoneInteractableActor()
 {
     PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = false;
 
     Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
     SetRootComponent(Root);
@@ -63,7 +64,7 @@ void AAftertoneInteractableActor::BeginPlay()
     {
         if (const UAftertoneStorySubsystem* Story = GI->GetSubsystem<UAftertoneStorySubsystem>())
         {
-            RefreshVisualState(Story, false);
+            RefreshVisualState(Story, false, true);
         }
     }
 }
@@ -71,14 +72,31 @@ void AAftertoneInteractableActor::BeginPlay()
 void AAftertoneInteractableActor::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if (bSlideOpenWhenUnlocked && PrimaryMesh)
+    if (!bSlideOpenWhenUnlocked || !PrimaryMesh)
     {
-        const FVector TargetLoc = bDoorSlideTargetOpen ? (PrimaryClosedRelLoc + SlideOpenLocalOffset) : PrimaryClosedRelLoc;
-        const FVector Cur = PrimaryMesh->GetRelativeLocation();
-        if (!Cur.Equals(TargetLoc, 0.2f))
+        SetActorTickEnabled(false);
+        return;
+    }
+
+    const FVector TargetLoc = bDoorSlideTargetOpen ? (PrimaryClosedRelLoc + SlideOpenLocalOffset) : PrimaryClosedRelLoc;
+    const FVector Cur = PrimaryMesh->GetRelativeLocation();
+    if (!Cur.Equals(TargetLoc, 0.2f))
+    {
+        const FVector Next = FMath::VInterpTo(Cur, TargetLoc, DeltaSeconds, 3.8f);
+        if (Next.Equals(TargetLoc, 0.2f))
         {
-            PrimaryMesh->SetRelativeLocation(FMath::VInterpTo(Cur, TargetLoc, DeltaSeconds, 3.8f));
+            PrimaryMesh->SetRelativeLocation(TargetLoc);
+            SetActorTickEnabled(false);
         }
+        else
+        {
+            PrimaryMesh->SetRelativeLocation(Next);
+        }
+    }
+    else
+    {
+        PrimaryMesh->SetRelativeLocation(TargetLoc);
+        SetActorTickEnabled(false);
     }
 }
 
@@ -519,14 +537,23 @@ void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsys
         // Separate "interactable/unlocked" from "physically slid open": Relay's door_cradle stays closed & solid as a return portal!
         const bool bPhysicalOpen = bUnlocked && !bRelayCradleReturn;
         bDoorSlideTargetOpen = bPhysicalOpen;
+        const FVector TargetLoc = bPhysicalOpen ? (PrimaryClosedRelLoc + SlideOpenLocalOffset) : PrimaryClosedRelLoc;
         if (PrimaryMesh)
         {
             PrimaryMesh->SetCollisionEnabled(bPhysicalOpen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
             if (bSnapInstant)
             {
-                const FVector SnapLoc = bPhysicalOpen ? (PrimaryClosedRelLoc + SlideOpenLocalOffset) : PrimaryClosedRelLoc;
-                PrimaryMesh->SetRelativeLocation(SnapLoc);
+                PrimaryMesh->SetRelativeLocation(TargetLoc);
+                SetActorTickEnabled(false);
             }
+            else
+            {
+                SetActorTickEnabled(!PrimaryMesh->GetRelativeLocation().Equals(TargetLoc, 0.2f));
+            }
+        }
+        else
+        {
+            SetActorTickEnabled(false);
         }
         if (FocusVolume)
         {
@@ -536,9 +563,13 @@ void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsys
 
     if (bPlayUnlockSfx && bUnlocked && !bWasUnlocked)
     {
-        if (USoundBase* UnlockSfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/sfx_door_unlock")))
+        if (!CachedUnlockSfx)
         {
-            UGameplayStatics::PlaySoundAtLocation(this, UnlockSfx, GetActorLocation(), 0.85f);
+            CachedUnlockSfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/sfx_door_unlock"));
+        }
+        if (CachedUnlockSfx)
+        {
+            UGameplayStatics::PlaySoundAtLocation(this, CachedUnlockSfx, GetActorLocation(), 0.85f);
         }
     }
     bWasUnlocked = bUnlocked;

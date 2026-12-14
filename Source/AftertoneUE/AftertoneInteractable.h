@@ -9,6 +9,7 @@ class UPointLightComponent;
 class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UAftertoneStorySubsystem;
+class USoundBase;
 
 UCLASS()
 class AAftertoneInteractableActor : public AActor
@@ -82,4 +83,6 @@ private:
     FVector PrimaryClosedRelLoc = FVector::ZeroVector;
     UPROPERTY(Transient)
     UMaterialInstanceDynamic* DynamicLedMat = nullptr;
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> CachedUnlockSfx;
 };

@@ -223,13 +223,18 @@ void AAftertoneClinicCharacter::BeginPlay()
     Super::BeginPlay();
     DoorThresholdCooldown = 2.5f;
 
-    // Restore persisted 4-tier graphics quality preset on session startup
-    if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+    // Restore persisted 4-tier graphics quality preset once per process startup (avoid stutter on level travel!)
+    static bool bAppliedStartupGraphicsPreset = false;
+    if (!bAppliedStartupGraphicsPreset)
     {
-        const int32 SavedLevel = Settings->GetOverallScalabilityLevel();
-        if (SavedLevel >= 0 && SavedLevel <= 3)
+        bAppliedStartupGraphicsPreset = true;
+        if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
         {
-            SetGraphicsQualityPreset(SavedLevel, false);
+            const int32 SavedLevel = Settings->GetOverallScalabilityLevel();
+            if (SavedLevel >= 0 && SavedLevel <= 3)
+            {
+                SetGraphicsQualityPreset(SavedLevel, false);
+            }
         }
     }
 
@@ -281,23 +286,48 @@ void AAftertoneClinicCharacter::BeginPlay()
         }
     }
 
-    // Locate ambient vent, hovering Chao Xun freighter, M3 signal lights, M3 living cast, and V2.0 props
-    M3CastActors.Empty();
-    M3CastBaseYaw.Empty();
-    M3MorphMeshes.Empty();
+    // Locate ambient vent, hovering Chao Xun freighter, M3 signal lights, M3 living cast, interactables, and V2.0 props
+    M3CastEntries.Empty();
+    M3CastTagToIndex.Empty();
+    LevelInteractables.Empty();
     PumpValveActors.SetNum(4);
     PumpValveSpinRemaining.Init(0.f, 4);
     SteamValveActors[0].Reset(); SteamValveActors[1].Reset();
+    SteamValveNiagara[0].Reset(); SteamValveNiagara[1].Reset();
+    SteamValveCompCount[0] = -1; SteamValveCompCount[1] = -1;
     ValveAlertLights[0].Reset(); ValveAlertLights[1].Reset();
     VentJetActors[0].Reset(); VentJetActors[1].Reset();
+    VentJetNiagara[0].Reset(); VentJetNiagara[1].Reset();
+    VentJetCompCount[0] = -1; VentJetCompCount[1] = -1;
+    NextNiagaraRecheckTime = 0.f;
+    AppliedCursorMode = -1;
     VentLightComps.Empty();
     ChaoXunDockNavLight.Reset();
     DockAimTarget = NAME_None;
+
+    auto ResolveCastFaceMesh = [](AActor* CastActor) -> USkeletalMeshComponent*
+    {
+        if (!CastActor) return nullptr;
+        TArray<USkeletalMeshComponent*> SkComps;
+        CastActor->GetComponents<USkeletalMeshComponent>(SkComps);
+        for (USkeletalMeshComponent* C : SkComps)
+        {
+            if (C && C->GetName().Contains(TEXT("Face"), ESearchCase::IgnoreCase))
+            {
+                return C;
+            }
+        }
+        return SkComps.Num() > 0 ? SkComps[0] : nullptr;
+    };
 
     for (TActorIterator<AActor> It(GetWorld()); It; ++It)
     {
         AActor* A = *It;
         if (!A) continue;
+        if (AAftertoneInteractableActor* IA = Cast<AAftertoneInteractableActor>(A))
+        {
+            LevelInteractables.Add(IA);
+        }
         if (AAmbientSound* Amb = Cast<AAmbientSound>(A))
         {
             if (Amb->GetAudioComponent() && !AmbientVentAudio.IsValid())
@@ -341,12 +371,32 @@ void AAftertoneClinicCharacter::BeginPlay()
                 }
             }
         }
-        if (A->Tags.Contains(FName(TEXT("SteamValve_0")))) SteamValveActors[0] = A;
-        if (A->Tags.Contains(FName(TEXT("SteamValve_2")))) SteamValveActors[1] = A;
+        if (A->Tags.Contains(FName(TEXT("SteamValve_0"))))
+        {
+            SteamValveActors[0] = A;
+            SteamValveNiagara[0] = A->FindComponentByClass<UNiagaraComponent>();
+            SteamValveCompCount[0] = A->GetComponents().Num();
+        }
+        if (A->Tags.Contains(FName(TEXT("SteamValve_2"))))
+        {
+            SteamValveActors[1] = A;
+            SteamValveNiagara[1] = A->FindComponentByClass<UNiagaraComponent>();
+            SteamValveCompCount[1] = A->GetComponents().Num();
+        }
         if (A->Tags.Contains(FName(TEXT("ValveAlertLight_0")))) ValveAlertLights[0] = A->FindComponentByClass<UPointLightComponent>();
         if (A->Tags.Contains(FName(TEXT("ValveAlertLight_2")))) ValveAlertLights[1] = A->FindComponentByClass<UPointLightComponent>();
-        if (A->Tags.Contains(FName(TEXT("VentJet_0")))) VentJetActors[0] = A;
-        if (A->Tags.Contains(FName(TEXT("VentJet_1")))) VentJetActors[1] = A;
+        if (A->Tags.Contains(FName(TEXT("VentJet_0"))))
+        {
+            VentJetActors[0] = A;
+            VentJetNiagara[0] = A->FindComponentByClass<UNiagaraComponent>();
+            VentJetCompCount[0] = A->GetComponents().Num();
+        }
+        if (A->Tags.Contains(FName(TEXT("VentJet_1"))))
+        {
+            VentJetActors[1] = A;
+            VentJetNiagara[1] = A->FindComponentByClass<UNiagaraComponent>();
+            VentJetCompCount[1] = A->GetComponents().Num();
+        }
         if (bIsMedicalLowerLevel && (A->Tags.Contains(FName(TEXT("PumpsOverhead"))) || A->GetName().Contains(TEXT("PumpsOverhead"), ESearchCase::IgnoreCase)))
         {
             PumpsOverheadLight = A->FindComponentByClass<URectLightComponent>();
@@ -404,29 +454,43 @@ void AAftertoneClinicCharacter::BeginPlay()
         }
         for (const FName& Tag : A->Tags)
         {
-            if (Tag.ToString().StartsWith(TEXT("Cast_")))
+            const FString TagStr = Tag.ToString();
+            if (TagStr.StartsWith(TEXT("Cast_")))
             {
-                M3CastActors.Add(Tag, A);
-                M3CastBaseYaw.Add(Tag, A->GetActorRotation().Yaw);
-                if (USkeletalMeshComponent* Sk = A->FindComponentByClass<USkeletalMeshComponent>())
+                FM3CastEntry Entry;
+                Entry.Tag = Tag;
+                Entry.Actor = A;
+                Entry.FaceMesh = ResolveCastFaceMesh(A);
+                Entry.BaseYaw = A->GetActorRotation().Yaw;
+                Entry.bIsLiang = TagStr.Contains(TEXT("LiangQiu"));
+                Entry.bIsXiaoSui = TagStr.Contains(TEXT("XiaoSui"));
+                Entry.bIsPodCast = TagStr.Contains(TEXT("Pod"));
+                if (int32* ExistingIdx = M3CastTagToIndex.Find(Tag))
                 {
-                    M3MorphMeshes.Add(Sk);
+                    M3CastEntries[*ExistingIdx] = Entry;
+                }
+                else
+                {
+                    const int32 NewIdx = M3CastEntries.Add(Entry);
+                    M3CastTagToIndex.Add(Tag, NewIdx);
                 }
             }
         }
     }
 
+    PrewarmCommonAudioCache();
+
     // Dual-channel earpiece audio loops
     const TCHAR* RadioPath = bIsAct1Level ? TEXT("/Game/Audio/Radio/radio_dock")
         : (bIsMedicalLowerLevel ? TEXT("/Game/Audio/M3/Radio/radio_garden")
         : (bIsRelayUpperLevel ? TEXT("/Game/Audio/M4/Radio/radio_lift") : TEXT("/Game/Audio/clinic_radio")));
-    if (USoundBase* RadioSnd = LoadObject<USoundBase>(nullptr, RadioPath))
+    if (USoundBase* RadioSnd = GetCachedSound(RadioPath))
     {
         RadioAudio->SetSound(RadioSnd);
         RadioAudio->SetVolumeMultiplier(0.14f);
         RadioAudio->Play();
     }
-    if (USoundBase* HbSnd = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/sfx_contact_heartbeat")))
+    if (USoundBase* HbSnd = GetCachedSound(TEXT("/Game/Audio/SFX/sfx_contact_heartbeat")))
     {
         ContactHeartbeatAudio->SetSound(HbSnd);
         ContactHeartbeatAudio->SetVolumeMultiplier(0.f);
@@ -588,7 +652,7 @@ void AAftertoneClinicCharacter::BeginPlay()
             if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(1.0f);
         }
 
-        if (USoundBase* BuoySnd = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/Radio/buoy_loop")))
+        if (USoundBase* BuoySnd = GetCachedSound(TEXT("/Game/Audio/Radio/buoy_loop")))
         {
             BuoyLoopAudio->SetWorldLocation(FVector(-640.f, -215.f, 118.f));
             BuoyLoopAudio->SetSound(BuoySnd);
@@ -641,20 +705,20 @@ void AAftertoneClinicCharacter::BeginPlay()
         }
 
         // Spatial bypass leak hiss at Hydraulics bench (silences once closed!)
-        if (USoundBase* HissSnd = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss")))
+        if (USoundBase* HissSnd = GetCachedSound(TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss")))
         {
             HydHissAudio->SetWorldLocation(FVector(-600.f, 295.f, 145.f));
             HydHissAudio->SetSound(HissSnd);
             HydHissAudio->SetVolumeMultiplier(0.28f);
             HydHissAudio->Play();
         }
-        if (USoundBase* LeftPipeSnd = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/M3/SFX/sfx_pipe_cough_wrench")))
+        if (USoundBase* LeftPipeSnd = GetCachedSound(TEXT("/Game/Audio/M3/SFX/sfx_pipe_cough_wrench")))
         {
             PipeLeftAudio->SetSound(LeftPipeSnd);
             PipeLeftAudio->SetVolumeMultiplier(0.f);
             PipeLeftAudio->Play();
         }
-        if (USoundBase* RightPipeSnd = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/M3/SFX/sfx_pipe_child_taps")))
+        if (USoundBase* RightPipeSnd = GetCachedSound(TEXT("/Game/Audio/M3/SFX/sfx_pipe_child_taps")))
         {
             PipeRightAudio->SetSound(RightPipeSnd);
             PipeRightAudio->SetVolumeMultiplier(0.f);
@@ -997,10 +1061,11 @@ void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool
     {
         if (Idx == 0)
         {
-            // Low: disable Lumen GI/reflections & lower internal resolution for maximum FPS on fanless / base M1 Macs
+            // Low: disable Lumen GI/reflections & contact shadows for maximum FPS on fanless / base M1 Macs
             GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 0"));
             GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 2"));
             GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 75"));
+            GEngine->Exec(GetWorld(), TEXT("r.ContactShadows 0"));
         }
         else if (Idx == 1)
         {
@@ -1008,6 +1073,7 @@ void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool
             GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 1"));
             GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 1"));
             GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 85"));
+            GEngine->Exec(GetWorld(), TEXT("r.ContactShadows 1"));
         }
         else if (Idx == 2)
         {
@@ -1015,6 +1081,7 @@ void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool
             GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 1"));
             GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 1"));
             GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 100"));
+            GEngine->Exec(GetWorld(), TEXT("r.ContactShadows 1"));
         }
         else
         {
@@ -2205,6 +2272,7 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     FocusedActor.Reset();
     FocusedPrompt.Empty();
     DoorThresholdCooldown = 2.0f;
+    AppliedCursorMode = -1;
     for (float& Spin : PumpValveSpinRemaining)
     {
         Spin = 0.f;
@@ -2336,7 +2404,7 @@ void AAftertoneClinicCharacter::RefreshRoomRadio(bool bForce)
     }
     if (!RadioPath) return;
 
-    if (USoundBase* Snd = LoadObject<USoundBase>(nullptr, RadioPath))
+    if (USoundBase* Snd = GetCachedSound(RadioPath))
     {
         if (bForce || RadioAudio->GetSound() != Snd || !RadioAudio->IsPlaying())
         {
@@ -2648,26 +2716,39 @@ void AAftertoneClinicCharacter::UpdateV20WorldEffects(float DeltaSeconds)
         }
     }
 
-    // 2. Toggle & pulse high-pressure steam plumes (Niagara VFX preferred, legacy mesh fallback) & crimson alert lights on faulty valves 0 (NW) & 2 (SE)!
+    // 2. Toggle & pulse high-pressure steam plumes (cached Niagara VFX with stale/count + 1Hz null rebind, legacy mesh fallback) & crimson alert lights on faulty valves 0 (NW) & 2 (SE)!
+    const bool bPeriodicNiagaraRecheck = (T >= NextNiagaraRecheckTime);
+    if (bPeriodicNiagaraRecheck)
+    {
+        NextNiagaraRecheckTime = T + 1.0f;
+    }
     static const int32 LeakValveIdx[2] = { 0, 2 };
     for (int32 k = 0; k < 2; ++k)
     {
         const bool bLeaking = !Story->IsPumpValveFixed(LeakValveIdx[k]);
-        if (SteamValveActors[k].IsValid())
+        if (AActor* SteamActor = SteamValveActors[k].Get())
         {
-            if (UNiagaraComponent* NC = SteamValveActors[k]->FindComponentByClass<UNiagaraComponent>())
+            UNiagaraComponent* NC = SteamValveNiagara[k].Get();
+            const int32 CurCompCount = SteamActor->GetComponents().Num();
+            if ((!NC && (SteamValveNiagara[k].IsStale() || bPeriodicNiagaraRecheck)) || CurCompCount != SteamValveCompCount[k])
             {
-                SteamValveActors[k]->SetActorHiddenInGame(false);
+                NC = SteamActor->FindComponentByClass<UNiagaraComponent>();
+                SteamValveNiagara[k] = NC;
+                SteamValveCompCount[k] = CurCompCount;
+            }
+            if (NC)
+            {
+                SteamActor->SetActorHiddenInGame(false);
                 if (bLeaking && !NC->IsActive()) NC->Activate(true);
                 else if (!bLeaking && NC->IsActive()) NC->Deactivate();
             }
             else
             {
-                SteamValveActors[k]->SetActorHiddenInGame(!bLeaking);
+                SteamActor->SetActorHiddenInGame(!bLeaking);
                 if (bLeaking)
                 {
                     const float Billow = 1.0f + 0.14f * FMath::Sin(T * 11.5f + k * 1.9f);
-                    SteamValveActors[k]->SetActorScale3D(FVector(Billow, 1.15f * Billow, Billow));
+                    SteamActor->SetActorScale3D(FVector(Billow, 1.15f * Billow, Billow));
                 }
             }
         }
@@ -2678,27 +2759,35 @@ void AAftertoneClinicCharacter::UpdateV20WorldEffects(float DeltaSeconds)
         }
     }
 
-    // 3. Animate periodic 4.0s Steam Jet Hazards (Niagara VFX preferred) & flickering crimson lights inside 3D Upper Maintenance Vent Tunnel!
+    // 3. Animate periodic 4.0s Steam Jet Hazards (cached Niagara VFX with stale/count + 1Hz null rebind) & flickering crimson lights inside 3D Upper Maintenance Vent Tunnel!
     for (int32 j = 0; j < 2; ++j)
     {
-        if (VentJetActors[j].IsValid())
+        if (AActor* JetActor = VentJetActors[j].Get())
         {
             const float Phase = FMath::Fmod(T + j * 2.0f, 4.0f);
             const bool bJetOn = (Phase >= 2.15f);
-            if (UNiagaraComponent* NC = VentJetActors[j]->FindComponentByClass<UNiagaraComponent>())
+            UNiagaraComponent* NC = VentJetNiagara[j].Get();
+            const int32 CurCompCount = JetActor->GetComponents().Num();
+            if ((!NC && (VentJetNiagara[j].IsStale() || bPeriodicNiagaraRecheck)) || CurCompCount != VentJetCompCount[j])
             {
-                VentJetActors[j]->SetActorHiddenInGame(false);
+                NC = JetActor->FindComponentByClass<UNiagaraComponent>();
+                VentJetNiagara[j] = NC;
+                VentJetCompCount[j] = CurCompCount;
+            }
+            if (NC)
+            {
+                JetActor->SetActorHiddenInGame(false);
                 if (bJetOn && !NC->IsActive()) NC->Activate(true);
                 else if (!bJetOn && NC->IsActive()) NC->Deactivate();
             }
             else
             {
-                VentJetActors[j]->SetActorHiddenInGame(!bJetOn);
+                JetActor->SetActorHiddenInGame(!bJetOn);
                 if (bJetOn)
                 {
                     const float Ramp = FMath::Clamp((Phase - 2.15f) / 0.25f, 0.2f, 1.0f);
                     const float Billow = 1.0f + 0.12f * FMath::Sin(T * 15.f + j);
-                    VentJetActors[j]->SetActorScale3D(FVector(0.85f * Ramp * Billow, 1.12f * Ramp, 0.85f * Ramp * Billow));
+                    JetActor->SetActorScale3D(FVector(0.85f * Ramp * Billow, 1.12f * Ramp, 0.85f * Ramp * Billow));
                 }
             }
         }
@@ -2727,11 +2816,11 @@ void AAftertoneClinicCharacter::RefreshM3CastVisibility()
 
     auto SetVis = [&](FName Tag, bool bVisible)
     {
-        if (TWeakObjectPtr<AActor>* Found = M3CastActors.Find(Tag))
+        if (const int32* FoundIdx = M3CastTagToIndex.Find(Tag))
         {
-            if (Found->IsValid())
+            if (M3CastEntries.IsValidIndex(*FoundIdx) && M3CastEntries[*FoundIdx].Actor.IsValid())
             {
-                Found->Get()->SetActorHiddenInGame(!bVisible);
+                M3CastEntries[*FoundIdx].Actor->SetActorHiddenInGame(!bVisible);
             }
         }
     };
@@ -2773,24 +2862,22 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
 
     const FVector PlayerEyePos = Eyes ? Eyes->GetComponentLocation() : (GetActorLocation() + FVector(0.f, 0.f, 72.f));
 
-    int32 Idx = 0;
-    for (const TPair<FName, TWeakObjectPtr<AActor>>& Pair : M3CastActors)
+    for (int32 Idx = 0; Idx < M3CastEntries.Num(); ++Idx)
     {
-        ++Idx;
-        AActor* A = Pair.Value.Get();
+        FM3CastEntry& Entry = M3CastEntries[Idx];
+        AActor* A = Entry.Actor.Get();
         if (!A || A->IsHidden()) continue;
 
-        const bool bIsXiaoSui = Pair.Key.ToString().Contains(TEXT("XiaoSui"));
-        const bool bIsLiang = Pair.Key.ToString().Contains(TEXT("LiangQiu"));
-        const bool bIsPodCast = Pair.Key.ToString().Contains(TEXT("Pod"));
+        const bool bIsXiaoSui = Entry.bIsXiaoSui;
+        const bool bIsLiang = Entry.bIsLiang;
+        const bool bIsPodCast = Entry.bIsPodCast;
 
         // 1. Living procedural stance look-at toward player when nearby (< 460 cm), clamped gently around base yaw!
         float ResidualYawDeg = 0.f;
         float ResidualPitchDeg = 0.f;
         if (!bIsPodCast)
         {
-            const float* BaseYawPtr = M3CastBaseYaw.Find(Pair.Key);
-            const float BaseYaw = BaseYawPtr ? *BaseYawPtr : A->GetActorRotation().Yaw;
+            const float BaseYaw = Entry.BaseYaw;
             const FVector CharHeadPos = A->GetActorLocation() + FVector(0.f, 0.f, bIsLiang ? 152.f : 112.f);
             const FVector ToPlayer = PlayerEyePos - CharHeadPos;
             const float Dist2D = ToPlayer.Size2D();
@@ -2816,30 +2903,35 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
             A->SetActorRotation(CurRot);
         }
 
-        USkeletalMeshComponent* Sk = nullptr;
-        TArray<USkeletalMeshComponent*> SkComps;
-        A->GetComponents<USkeletalMeshComponent>(SkComps);
-        for (USkeletalMeshComponent* C : SkComps)
+        USkeletalMeshComponent* Sk = Entry.FaceMesh.Get();
+        if (!Sk)
         {
-            if (C && C->GetName().Contains(TEXT("Face"), ESearchCase::IgnoreCase))
+            TArray<USkeletalMeshComponent*> SkComps;
+            A->GetComponents<USkeletalMeshComponent>(SkComps);
+            for (USkeletalMeshComponent* C : SkComps)
             {
-                Sk = C;
-                break;
+                if (C && C->GetName().Contains(TEXT("Face"), ESearchCase::IgnoreCase))
+                {
+                    Sk = C;
+                    break;
+                }
             }
+            if (!Sk && SkComps.Num() > 0) Sk = SkComps[0];
+            Entry.FaceMesh = Sk;
         }
-        if (!Sk && SkComps.Num() > 0) Sk = SkComps[0];
         if (!Sk) continue;
 
         // 2. Natural asynchronous blinking every ~3.5-5.0 seconds per character
-        const float Period = 3.5f + (Idx % 5) * 0.38f;
-        const float Phase = FMath::Fmod(T + Idx * 1.13f, Period);
+        const int32 Seed = Idx + 1;
+        const float Period = 3.5f + (Seed % 5) * 0.38f;
+        const float Phase = FMath::Fmod(T + Seed * 1.13f, Period);
         float Blink = 0.f;
         if (Phase < 0.16f)
         {
             Blink = FMath::Sin((Phase / 0.16f) * PI);
         }
 
-        const bool bSpeaking = (HeroSpeechTimer > 0.f && Pair.Key == ActiveHeroSpeakerTag)
+        const bool bSpeaking = (HeroSpeechTimer > 0.f && Entry.Tag == ActiveHeroSpeakerTag)
             && (bVoiceActive || (Story && Story->HasActiveDialogue()));
         const float EnvGain = bVoiceActive
             ? FMath::Clamp(SmoothedVoiceEnvelope * 2.8f, 0.08f, 1.0f)
@@ -3013,14 +3105,7 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
     const float TargetHide = bShouldHide ? 1.f : 0.f;
     FPArmsHideAlpha = FMath::FInterpTo(FPArmsHideAlpha, TargetHide, DeltaSeconds, 10.f);
 
-    const bool bVisible = (FPArmsHideAlpha < 0.96f);
-    FPArmsHands->SetVisibility(bVisible, true);
-    if (FPFlashlightMesh)
-    {
-        FPFlashlightMesh->SetVisibility(bVisible && bFlashlightOn && ActiveFPAction.IsNone());
-    }
-
-    // Advance one-shot interaction action timers -> return smoothly to Idle or FlashlightIdle
+    // Advance one-shot interaction action timers BEFORE updating flashlight mesh visibility (eliminates 1-frame pop-in!)
     if (FPActionTimer > 0.f && !bV23PreviewMode)
     {
         FPActionTimer = FMath::Max(0.f, FPActionTimer - DeltaSeconds);
@@ -3029,6 +3114,14 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
             ActiveFPAction = NAME_None;
         }
     }
+
+    const bool bVisible = (FPArmsHideAlpha < 0.96f);
+    FPArmsHands->SetVisibility(bVisible, true);
+    if (FPFlashlightMesh)
+    {
+        FPFlashlightMesh->SetVisibility(bVisible && bFlashlightOn && ActiveFPAction.IsNone());
+    }
+
     if (ActiveFPAction.IsNone() && !bV23PreviewMode)
     {
         const FName WantAnim = bFlashlightOn ? TEXT("flashlight") : TEXT("idle");
@@ -3079,12 +3172,12 @@ void AAftertoneClinicCharacter::PlaySurfaceFootstep(bool bInVent)
         Prefix = TEXT("/Game/V23/Audio/sfx_step_vent_0");
         BaseVol = 0.48f;
     }
-    else if (Room == TEXT("nursery") || Room == TEXT("quarters"))
+    else if (Room == TEXT("garden") || Room == TEXT("quarters"))
     {
         Prefix = TEXT("/Game/V23/Audio/sfx_step_wood_0");
         BaseVol = 0.42f;
     }
-    else if (Room == TEXT("pumps") || Room == TEXT("pod"))
+    else if (Room == TEXT("pumps") || Room == TEXT("cradle"))
     {
         Prefix = TEXT("/Game/V23/Audio/sfx_step_wet_0");
         BaseVol = 0.46f;
@@ -3101,7 +3194,7 @@ void AAftertoneClinicCharacter::PlaySurfaceFootstep(bool bInVent)
     {
         Story->LogWalkthroughAudio(*Path, BaseVol);
     }
-    if (USoundBase* Sfx = LoadObject<USoundBase>(nullptr, *Path))
+    if (USoundBase* Sfx = GetCachedSound(Path))
     {
         const float Pitch = FMath::FRandRange(0.95f, 1.05f);
         UGameplayStatics::PlaySound2D(this, Sfx, BaseVol, Pitch);
@@ -3427,13 +3520,6 @@ void AAftertoneClinicCharacter::UpdateAdaptiveBgm(float DeltaSeconds)
         }
     }
 
-    // Log adaptive BGM switches for Walkthrough MP4 mastering so videos share identical dynamic scoring!
-    if (Story && Story->IsWalkthroughActive() && !DesiredPath.IsEmpty() && DesiredPath != LastLoggedWalkthroughBgm)
-    {
-        LastLoggedWalkthroughBgm = DesiredPath;
-        Story->LogWalkthroughAudio(DesiredPath, BaseVol);
-    }
-
     // Automatic respectful ducking under Contact Mic [Q] and character speech
     float TargetVol = BaseVol;
     if (Story && Story->GetEarpieceMode() == EAftertoneEarpieceMode::ContactMic)
@@ -3449,37 +3535,79 @@ void AAftertoneClinicCharacter::UpdateAdaptiveBgm(float DeltaSeconds)
     // Smooth crossfade when switching BGM theme
     if (!DesiredPath.IsEmpty() && DesiredPath != ActiveBgmPath)
     {
-        if (BgmAudio->IsPlaying() && CurrentBgmVol > 0.015f)
+        if (bBgmPlaybackActive && CurrentBgmVol > 0.015f)
         {
             CurrentBgmVol = FMath::FInterpTo(CurrentBgmVol, 0.f, DeltaSeconds, 3.6f);
             BgmAudio->SetVolumeMultiplier(CurrentBgmVol);
             return;
         }
-        if (USoundBase* NewBgm = LoadObject<USoundBase>(nullptr, *DesiredPath))
+        if (BaseVol > 0.f)
         {
-            BgmAudio->Stop();
-            BgmAudio->SetSound(NewBgm);
-            BgmAudio->SetVolumeMultiplier(0.001f);
-            BgmAudio->Play();
-            ActiveBgmPath = DesiredPath;
-            CurrentBgmVol = 0.001f;
+            if (USoundBase* NewBgm = GetCachedSound(DesiredPath))
+            {
+                BgmAudio->Stop();
+                BgmAudio->SetSound(NewBgm);
+                BgmAudio->SetVolumeMultiplier(0.001f);
+                BgmAudio->Play();
+                ActiveBgmPath = DesiredPath;
+                CurrentBgmVol = 0.001f;
+                bBgmPlaybackActive = true;
+                bBgmDeviceObservedPlaying = BgmAudio->IsPlaying();
+                if (Story && Story->IsWalkthroughActive())
+                {
+                    LastLoggedWalkthroughBgm = DesiredPath;
+                    Story->LogWalkthroughAudio(DesiredPath, BaseVol);
+                }
+            }
         }
         return;
     }
 
+    if (TargetVol > 0.005f && BgmAudio->GetSound())
+    {
+        const bool bDevPlaying = BgmAudio->IsPlaying();
+        if (bDevPlaying)
+        {
+            bBgmDeviceObservedPlaying = true;
+        }
+        const bool bNeedLogicalStart = !bBgmPlaybackActive;
+        const bool bNeedNaturalRestart = bBgmPlaybackActive && bBgmDeviceObservedPlaying && !bDevPlaying;
+        if (bNeedLogicalStart || bNeedNaturalRestart)
+        {
+            CurrentBgmVol = FMath::Max(CurrentBgmVol, 0.001f);
+            BgmAudio->SetVolumeMultiplier(CurrentBgmVol);
+            BgmAudio->Play();
+            bBgmPlaybackActive = true;
+            bBgmDeviceObservedPlaying = BgmAudio->IsPlaying();
+            if (Story && Story->IsWalkthroughActive() && !ActiveBgmPath.IsEmpty())
+            {
+                LastLoggedWalkthroughBgm = ActiveBgmPath;
+                Story->LogWalkthroughAudio(ActiveBgmPath, BaseVol);
+            }
+        }
+    }
     CurrentBgmVol = FMath::FInterpTo(CurrentBgmVol, TargetVol, DeltaSeconds, 2.2f);
     BgmAudio->SetVolumeMultiplier(CurrentBgmVol);
-    if (CurrentBgmVol < 0.004f && TargetVol <= 0.f && BgmAudio->IsPlaying())
+    if (CurrentBgmVol < 0.004f && TargetVol <= 0.f && (bBgmPlaybackActive || BgmAudio->IsPlaying()))
     {
-        BgmAudio->Stop();
+        if (BgmAudio->IsPlaying())
+        {
+            BgmAudio->Stop();
+        }
+        bBgmPlaybackActive = false;
+        bBgmDeviceObservedPlaying = false;
+        LastLoggedWalkthroughBgm.Empty();
     }
 }
 
 void AAftertoneClinicCharacter::RefreshAllInteractables(bool bPlayUnlockSfx, bool bSnapInstant)
 {
-    for (TActorIterator<AAftertoneInteractableActor> It(GetWorld()); It; ++It)
+    for (const TWeakObjectPtr<AAftertoneInteractableActor>& WeakIA : LevelInteractables)
     {
-        It->RefreshVisualState(Story, bPlayUnlockSfx, bSnapInstant);
+        if (AAftertoneInteractableActor* IA = WeakIA.Get())
+        {
+            IA->RefreshVisualState(Story, bPlayUnlockSfx, bSnapInstant);
+        }
     }
 }
 
@@ -3491,6 +3619,8 @@ void AAftertoneClinicCharacter::UpdateCursorMode()
     // Never lock or hide the user's macOS cursor during automated walkthrough recording!
     if (Story && Story->IsWalkthroughActive())
     {
+        if (AppliedCursorMode == 2 && PC->bShowMouseCursor) return;
+        AppliedCursorMode = 2;
         PC->bShowMouseCursor = true;
         FInputModeUIOnly Mode;
         Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
@@ -3505,6 +3635,9 @@ void AAftertoneClinicCharacter::UpdateCursorMode()
         || (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
     if (bNeedPointer && !IsInspectingProp())
     {
+        // Avoid redundant SetInputMode(GameAndUI) on OnStateChanged broadcasts so Slate mouse capture never drops mid-hold!
+        if (AppliedCursorMode == 1 && PC->bShowMouseCursor) return;
+        AppliedCursorMode = 1;
         PC->bShowMouseCursor = true;
         FInputModeGameAndUI Mode;
         Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
@@ -3513,6 +3646,8 @@ void AAftertoneClinicCharacter::UpdateCursorMode()
     }
     else
     {
+        if (AppliedCursorMode == 0 && !PC->bShowMouseCursor) return;
+        AppliedCursorMode = 0;
         PC->bShowMouseCursor = false;
         FInputModeGameOnly Mode;
         Mode.SetConsumeCaptureMouseDown(false);
@@ -3539,6 +3674,7 @@ void AAftertoneClinicCharacter::ReassertGameViewportCapture()
         || (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
     if (bNeedPointer && !IsInspectingProp()) return;
 
+    AppliedCursorMode = 0;
     PC->bShowMouseCursor = false;
     FInputModeGameOnly Mode;
     Mode.SetConsumeCaptureMouseDown(false);
@@ -3580,16 +3716,84 @@ void AAftertoneClinicCharacter::OnStoryToast(const FString& Msg)
     if (HudWidget.IsValid()) HudWidget->PushToast(Msg);
 }
 
+USoundBase* AAftertoneClinicCharacter::GetCachedSound(const FString& AssetPath, bool bAllowCache)
+{
+    if (AssetPath.IsEmpty()) return nullptr;
+    if (MissingSoundPaths.Contains(AssetPath)) return nullptr;
+
+    const bool bCacheable = bAllowCache
+        && !AssetPath.Contains(TEXT("/Voices/"), ESearchCase::IgnoreCase)
+        && !AssetPath.Contains(TEXT("/Audio/Cinema/"), ESearchCase::IgnoreCase);
+
+    if (bCacheable)
+    {
+        if (TObjectPtr<USoundBase>* Found = SoundCache.Find(AssetPath))
+        {
+            if (*Found) return Found->Get();
+        }
+    }
+
+    USoundBase* Loaded = LoadObject<USoundBase>(nullptr, *AssetPath);
+    if (!Loaded)
+    {
+        MissingSoundPaths.Add(AssetPath);
+        return nullptr;
+    }
+    if (bCacheable)
+    {
+        SoundCache.Add(AssetPath, Loaded);
+    }
+    return Loaded;
+}
+
+void AAftertoneClinicCharacter::PrewarmCommonAudioCache()
+{
+    static const TCHAR* StepPrefixes[4] = {
+        TEXT("/Game/V23/Audio/sfx_step_grate_0"),
+        TEXT("/Game/V23/Audio/sfx_step_vent_0"),
+        TEXT("/Game/V23/Audio/sfx_step_wood_0"),
+        TEXT("/Game/V23/Audio/sfx_step_wet_0")
+    };
+    for (const TCHAR* Prefix : StepPrefixes)
+    {
+        for (int32 i = 1; i <= 4; ++i)
+        {
+            GetCachedSound(FString::Printf(TEXT("%s%d"), Prefix, i));
+        }
+    }
+
+    static const TCHAR* CommonSfx[] = {
+        TEXT("/Game/Audio/SFX/sfx_paper_flip"),
+        TEXT("/Game/Audio/SFX/sfx_earpiece_mode"),
+        TEXT("/Game/Audio/SFX/sfx_rec_click"),
+        TEXT("/Game/Audio/SFX/sfx_fuse_weld"),
+        TEXT("/Game/Audio/SFX/sfx_duplex_lock"),
+        TEXT("/Game/Audio/SFX/sfx_knock_short"),
+        TEXT("/Game/Audio/SFX/sfx_knock_long"),
+        TEXT("/Game/V23/Audio/sfx_flashlight_on"),
+        TEXT("/Game/V23/Audio/sfx_flashlight_off"),
+        TEXT("/Game/V23/Audio/sfx_hand_rustle"),
+        TEXT("/Game/V23/Audio/sfx_airlock_open"),
+        TEXT("/Game/V23/Audio/sfx_airlock_seal")
+    };
+    for (const TCHAR* Path : CommonSfx)
+    {
+        GetCachedSound(Path);
+    }
+}
+
 void AAftertoneClinicCharacter::PlayOneShotSfx(const TCHAR* AssetPath, float Volume)
 {
-    if (Story && Story->IsWalkthroughActive() && AssetPath)
+    if (!AssetPath || !AssetPath[0]) return;
+    if (Story && Story->IsWalkthroughActive())
     {
         Story->LogWalkthroughAudio(AssetPath, Volume);
     }
-    if (USoundBase* Sfx = LoadObject<USoundBase>(nullptr, AssetPath))
+    const bool bIsVoice = (FCString::Stristr(AssetPath, TEXT("/Voices/")) != nullptr);
+    if (USoundBase* Sfx = GetCachedSound(AssetPath, !bIsVoice))
     {
         // Route any /Voices/ cue through the single monophonic VoiceAudio channel so voices NEVER overlap!
-        if (AssetPath && FCString::Stristr(AssetPath, TEXT("/Voices/")) != nullptr && VoiceAudio)
+        if (bIsVoice && VoiceAudio)
         {
             if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
             VoiceAudio->SetSound(Sfx);

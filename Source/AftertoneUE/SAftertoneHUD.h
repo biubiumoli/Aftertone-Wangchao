@@ -67,8 +67,16 @@ private:
     TSharedPtr<class SVerticalBox> IntroBodyBox;
     TSharedPtr<class SVerticalBox> TitleBodyBox;
     TSharedPtr<class SVerticalBox> PauseBodyBox;
+    TSharedPtr<class SBox> PipeMorseSlot;
+    TSharedPtr<class SBox> MorseLampStripSlot;
 
     FSlateBrush EndingVideoBrush;
+
+    bool bPipeStage2Built = false;
+    bool bTapePanelBuilt = false;
+    bool bMorsePanelBuilt = false;
+    FString LastPipeKnockSeq;
+    FString LastMorseInputCode;
 
     FString ToastMessage;
     float ToastTimer = 0.f;

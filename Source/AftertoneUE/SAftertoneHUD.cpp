@@ -1592,7 +1592,6 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
 void SAftertoneHUD::RebuildDynamicSections()
 {
     if (!StoryPtr.IsValid()) return;
-    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
 
     RebuildDuplexPanel();
     RebuildPressurePanel();
@@ -1658,45 +1657,57 @@ void SAftertoneHUD::RebuildDynamicSections()
         }
     }
 
-    // Rebuild journal entries (newest on top) + 7-Ending Collection Gallery footer
+    // Lazy-build journal entries only while Journal [Tab] is open
     if (JournalEntriesBox.IsValid())
     {
-        JournalEntriesBox->ClearChildren();
-        JournalEntriesBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
-        [
-            BuildEndingsGalleryStrip()
-        ];
-        const TArray<FAftertoneJournalEntry>& Entries = StoryPtr->GetJournal();
-        for (int32 i = Entries.Num() - 1; i >= 0; --i)
+        const bool bJournalOpen = CharacterPtr.IsValid() && CharacterPtr->IsJournalOpen();
+        if (!bJournalOpen)
         {
-            const FAftertoneJournalEntry& E = Entries[i];
-            JournalEntriesBox->AddSlot()
-            .AutoHeight()
-            .Padding(FMargin(0.f, 0.f, 0.f, 10.f))
+            if (JournalEntriesBox->GetChildren()->Num() > 0)
+            {
+                JournalEntriesBox->ClearChildren();
+            }
+        }
+        else
+        {
+            const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
+            JournalEntriesBox->ClearChildren();
+            JournalEntriesBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
             [
-                SNew(SBorder)
-                .BorderImage(WhiteBrush)
-                .BorderBackgroundColor(FLinearColor(0.06f, 0.11f, 0.12f, 0.90f))
-                .Padding(FMargin(14.f, 10.f))
-                [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight()
-                    [
-                        SNew(STextBlock)
-                        .Font(MakeCJKFont(15))
-                        .ColorAndOpacity(FLinearColor(0.92f, 0.72f, 0.30f, 1.f))
-                        .Text(FText::FromString(E.Title))
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
-                    [
-                        SNew(STextBlock)
-                        .Font(MakeCJKFont(13))
-                        .ColorAndOpacity(FLinearColor(0.86f, 0.90f, 0.89f, 1.f))
-                        .AutoWrapText(true)
-                        .Text(FText::FromString(E.Text))
-                    ]
-                ]
+                BuildEndingsGalleryStrip()
             ];
+            const TArray<FAftertoneJournalEntry>& Entries = StoryPtr->GetJournal();
+            for (int32 i = Entries.Num() - 1; i >= 0; --i)
+            {
+                const FAftertoneJournalEntry& E = Entries[i];
+                JournalEntriesBox->AddSlot()
+                .AutoHeight()
+                .Padding(FMargin(0.f, 0.f, 0.f, 10.f))
+                [
+                    SNew(SBorder)
+                    .BorderImage(WhiteBrush)
+                    .BorderBackgroundColor(FLinearColor(0.06f, 0.11f, 0.12f, 0.90f))
+                    .Padding(FMargin(14.f, 10.f))
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight()
+                        [
+                            SNew(STextBlock)
+                            .Font(MakeCJKFont(15))
+                            .ColorAndOpacity(FLinearColor(0.92f, 0.72f, 0.30f, 1.f))
+                            .Text(FText::FromString(E.Title))
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+                        [
+                            SNew(STextBlock)
+                            .Font(MakeCJKFont(13))
+                            .ColorAndOpacity(FLinearColor(0.86f, 0.90f, 0.89f, 1.f))
+                            .AutoWrapText(true)
+                            .Text(FText::FromString(E.Text))
+                        ]
+                    ]
+                ];
+            }
         }
     }
 }
@@ -2582,15 +2593,40 @@ void SAftertoneHUD::RebuildSignalPanel()
 void SAftertoneHUD::RebuildPipePanel()
 {
     if (!PipeBodyBox.IsValid() || !StoryPtr.IsValid()) return;
-    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
-    PipeBodyBox->ClearChildren();
     const FAftertonePipeState& P = StoryPtr->GetPipeState();
-    if (!P.bOpen) return;
+    if (!P.bOpen)
+    {
+        if (bPipeStage2Built || PipeBodyBox->GetChildren()->Num() > 0)
+        {
+            bPipeStage2Built = false;
+            LastPipeKnockSeq.Empty();
+            PipeMorseSlot.Reset();
+            PipeBodyBox->ClearChildren();
+        }
+        return;
+    }
 
     const FLinearColor Green(0.28f, 0.98f, 0.68f, 1.f);
     const FLinearColor Blue(0.46f, 0.80f, 1.0f, 1.f);
     const FLinearColor Amber(0.96f, 0.74f, 0.24f, 1.f);
     const FLinearColor Red(0.98f, 0.30f, 0.22f, 1.f);
+
+    if (P.bGasSafeLocked && bPipeStage2Built)
+    {
+        // Keep hold button widget alive so Slate mouse capture never drops mid-press!
+        if (PipeMorseSlot.IsValid() && LastPipeKnockSeq != P.KnockSequence)
+        {
+            PipeMorseSlot->SetContent(BuildMorseStrip(P.KnockSequence, Green));
+            LastPipeKnockSeq = P.KnockSequence;
+        }
+        return;
+    }
+
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
+    bPipeStage2Built = false;
+    LastPipeKnockSeq.Empty();
+    PipeMorseSlot.Reset();
+    PipeBodyBox->ClearChildren();
 
     const float Tot = StoryPtr->GetPipeTotalKPa();
     const float O2Pct = StoryPtr->GetPipeO2Pct();
@@ -2664,9 +2700,12 @@ void SAftertoneHUD::RebuildPipePanel()
     }
     else
     {
-        // Stage 2: Live Real-Time Hold-Duration Rhythm Door-Knock!
+        // Stage 2: Stable Live Real-Time Hold-Duration Rhythm Door-Knock!
+        bPipeStage2Built = true;
+        LastPipeKnockSeq = P.KnockSequence;
+
         PipeBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 10.f, 0.f, 8.f))
-        [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Amber).AutoWrapText(true).Text(FText::FromString(TEXT("阶段 2 / 2 · 实拍手敲门禁暗号：按住下方按钮按真实长短节拍敲出「三短一长」（短 <0.32s / 长 ≥0.32s）"))) ];
+        [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Amber).AutoWrapText(true).Text(FText::FromString(TEXT("阶段 2 / 2 · 实拍手敲门禁暗号：按住下方按钮或按住 [空格] 敲出「三短一长」（短 <0.32s / 长 ≥0.32s）"))) ];
 
         PipeBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 10.f))
         [
@@ -2674,7 +2713,7 @@ void SAftertoneHUD::RebuildPipePanel()
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
             [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Green).Text(FText::FromString(TEXT("已敲节拍："))) ]
             + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-            [ BuildMorseStrip(P.KnockSequence, Green) ]
+            [ SAssignNew(PipeMorseSlot, SBox) [ BuildMorseStrip(P.KnockSequence, Green) ] ]
         ];
 
         PipeBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 10.f))
@@ -2692,7 +2731,12 @@ void SAftertoneHUD::RebuildPipePanel()
             SNew(SHorizontalBox)
             + SHorizontalBox::Slot().FillWidth(2.f).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
             [
-                SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.44f, 0.36f, 1.f))
+                SNew(SButton)
+                .ButtonColorAndOpacity_Lambda([this]()
+                {
+                    const bool bHeld = StoryPtr.IsValid() && StoryPtr->GetPipeState().bKnockHolding;
+                    return bHeld ? FSlateColor(FLinearColor(0.22f, 0.58f, 0.44f, 1.f)) : FSlateColor(FLinearColor(0.14f, 0.44f, 0.36f, 1.f));
+                })
                 .OnPressed_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeKnockPress(2); })
                 .OnReleased_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->PipeKnockRelease(2); })
                 [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(TEXT("● 按住手敲钢门（松开落拍）"))) ]
@@ -2710,7 +2754,18 @@ void SAftertoneHUD::RebuildPipePanel()
     [
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-        [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(P.bWarn ? Red : FLinearColor(0.88f, 0.90f, 0.89f, 1.f)).AutoWrapText(true).Text(FText::FromString(P.StatusText)) ]
+        [
+            SNew(STextBlock).Font(MakeCJKFont(13)).AutoWrapText(true)
+            .ColorAndOpacity_Lambda([this, Red]()
+            {
+                return (StoryPtr.IsValid() && StoryPtr->GetPipeState().bWarn)
+                    ? FSlateColor(Red) : FSlateColor(FLinearColor(0.88f, 0.90f, 0.89f, 1.f));
+            })
+            .Text_Lambda([this]()
+            {
+                return StoryPtr.IsValid() ? FText::FromString(StoryPtr->GetPipeState().StatusText) : FText::GetEmpty();
+            })
+        ]
         + SHorizontalBox::Slot().AutoWidth().Padding(FMargin(12.f, 0.f, 0.f, 0.f))
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.16f, 0.22f, 0.24f, 1.f))
@@ -2723,9 +2778,21 @@ void SAftertoneHUD::RebuildPipePanel()
 void SAftertoneHUD::RebuildTapeEditPanel()
 {
     if (!TapeEditBodyBox.IsValid() || !StoryPtr.IsValid()) return;
-    TapeEditBodyBox->ClearChildren();
     const FAftertoneTapeEditState& T = StoryPtr->GetTapeEditState();
-    if (!T.bOpen) return;
+    if (!T.bOpen)
+    {
+        if (bTapePanelBuilt || TapeEditBodyBox->GetChildren()->Num() > 0)
+        {
+            bTapePanelBuilt = false;
+            TapeEditBodyBox->ClearChildren();
+        }
+        return;
+    }
+
+    // Build once while open so mouse-hold capture on 1kHz degauss button NEVER drops during playback!
+    if (bTapePanelBuilt) return;
+    bTapePanelBuilt = true;
+    TapeEditBodyBox->ClearChildren();
 
     const FLinearColor Amber(0.96f, 0.76f, 0.28f, 1.f);
     const FLinearColor Cyan(0.34f, 0.90f, 0.98f, 1.f);
@@ -2764,7 +2831,7 @@ void SAftertoneHUD::RebuildTapeEditPanel()
         SNew(STapeWaveformEditWidget).StorySubsystem(StoryPtr)
     ];
 
-    // Real-time Transport + Hold-to-Degauss Bar!
+    // Real-time Transport + Hold-to-Degauss Bar (live attributes; widget persists across state broadcasts)
     TapeEditBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 10.f))
     [
         SNew(SHorizontalBox)
@@ -2776,7 +2843,12 @@ void SAftertoneHUD::RebuildTapeEditPanel()
         ]
         + SHorizontalBox::Slot().FillWidth(1.5f).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
         [
-            SNew(SButton).ButtonColorAndOpacity(T.bDegaussHeld ? FLinearColor(0.16f, 0.56f, 0.68f, 1.f) : FLinearColor(0.46f, 0.18f, 0.16f, 1.f))
+            SNew(SButton)
+            .ButtonColorAndOpacity_Lambda([this]()
+            {
+                const bool bHeld = StoryPtr.IsValid() && StoryPtr->GetTapeEditState().bDegaussHeld;
+                return bHeld ? FSlateColor(FLinearColor(0.16f, 0.56f, 0.68f, 1.f)) : FSlateColor(FLinearColor(0.46f, 0.18f, 0.16f, 1.f));
+            })
             .OnPressed_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->TapeEditSetDegaussHeld(true, 2); })
             .OnReleased_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->TapeEditSetDegaussHeld(false, 2); })
             [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(TEXT("● 按住 1kHz 实时消磁覆写（松开恢复原声）"))) ]
@@ -2801,39 +2873,86 @@ void SAftertoneHUD::RebuildTapeEditPanel()
     TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
     for (int32 i = 0; i < 6; ++i)
     {
-        const bool bRed = (T.RedactMask & (1 << i)) != 0;
         const bool bCore = (i < 3);
         Row->AddSlot().FillWidth(1.f).Padding(FMargin(i == 0 ? 0.f : 5.f, 0.f, 0.f, 0.f))
         [
             SNew(SButton)
-            .ButtonColorAndOpacity((bCore && bRed) ? FLinearColor(0.55f, 0.12f, 0.10f, 1.f) : (bRed ? FLinearColor(0.12f, 0.34f, 0.42f, 1.f) : FLinearColor(0.08f, 0.13f, 0.16f, 1.f)))
+            .ButtonColorAndOpacity_Lambda([this, i, bCore]()
+            {
+                const bool bRed = StoryPtr.IsValid() && ((StoryPtr->GetTapeEditState().RedactMask & (1 << i)) != 0);
+                if (bCore && bRed) return FSlateColor(FLinearColor(0.55f, 0.12f, 0.10f, 1.f));
+                return bRed ? FSlateColor(FLinearColor(0.12f, 0.34f, 0.42f, 1.f)) : FSlateColor(FLinearColor(0.08f, 0.13f, 0.16f, 1.f));
+            })
             .OnClicked_Lambda([this, i]() { if (StoryPtr.IsValid()) StoryPtr->TapeEditToggleRedact(i); return FReply::Handled(); })
-            [ SNew(STextBlock).Font(MakeCJKFont(11)).ColorAndOpacity(bRed ? Cyan : (bCore ? Amber : Green)).Text(FText::FromString(FString::Printf(TEXT("%s\n%s"), Labels[i], bRed ? TEXT("✓ 1kHz消磁") : TEXT("原声")))) ]
+            [
+                SNew(STextBlock).Font(MakeCJKFont(11))
+                .ColorAndOpacity_Lambda([this, i, bCore, Cyan, Amber, Green]()
+                {
+                    const bool bRed = StoryPtr.IsValid() && ((StoryPtr->GetTapeEditState().RedactMask & (1 << i)) != 0);
+                    return FSlateColor(bRed ? Cyan : (bCore ? Amber : Green));
+                })
+                .Text_Lambda([this, i]()
+                {
+                    const bool bRed = StoryPtr.IsValid() && ((StoryPtr->GetTapeEditState().RedactMask & (1 << i)) != 0);
+                    return FText::FromString(FString::Printf(TEXT("%s\n%s"), Labels[i], bRed ? TEXT("✓ 1kHz消磁") : TEXT("原声")));
+                })
+            ]
         ];
     }
     TapeEditBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 10.f)) [ Row ];
 
-    const bool bCoreOk = (T.RedactMask & 0x07) == 0;
-    const int32 KidBits = (T.RedactMask >> 3) & 0x07;
-    const bool bReady = !T.bTransportPlaying && T.bTransportFinished && bCoreOk && (KidBits == 0 || KidBits == 0x07);
-    const FString CommitTxt = (KidBits == 0x07 && bCoreOk)
-        ? TEXT("▶ 校验 00:17 铁证并封装［脱敏护童广播复录带］")
-        : TEXT("▶ 校验 00:17 铁证并封装［完整实名广播复录带］");
-
     TapeEditBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f))
     [
         SNew(SButton)
-        .IsEnabled(bReady)
-        .ButtonColorAndOpacity(bReady ? FLinearColor(0.14f, 0.50f, 0.36f, 1.f) : FLinearColor(0.18f, 0.20f, 0.22f, 1.f))
+        .IsEnabled_Lambda([this]()
+        {
+            if (!StoryPtr.IsValid()) return false;
+            const auto& St = StoryPtr->GetTapeEditState();
+            const bool bCoreOk = (St.RedactMask & 0x07) == 0;
+            const int32 KidBits = (St.RedactMask >> 3) & 0x07;
+            return !St.bTransportPlaying && St.bTransportFinished && bCoreOk && (KidBits == 0 || KidBits == 0x07);
+        })
+        .ButtonColorAndOpacity_Lambda([this]()
+        {
+            if (!StoryPtr.IsValid()) return FSlateColor(FLinearColor(0.18f, 0.20f, 0.22f, 1.f));
+            const auto& St = StoryPtr->GetTapeEditState();
+            const bool bCoreOk = (St.RedactMask & 0x07) == 0;
+            const int32 KidBits = (St.RedactMask >> 3) & 0x07;
+            const bool bReady = !St.bTransportPlaying && St.bTransportFinished && bCoreOk && (KidBits == 0 || KidBits == 0x07);
+            return bReady ? FSlateColor(FLinearColor(0.14f, 0.50f, 0.36f, 1.f)) : FSlateColor(FLinearColor(0.18f, 0.20f, 0.22f, 1.f));
+        })
         .OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->TapeEditCommit(); return FReply::Handled(); })
-        [ SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(CommitTxt)) ]
+        [
+            SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(FLinearColor::White)
+            .Text_Lambda([this]()
+            {
+                if (!StoryPtr.IsValid()) return FText::GetEmpty();
+                const auto& St = StoryPtr->GetTapeEditState();
+                const bool bCoreOk = (St.RedactMask & 0x07) == 0;
+                const int32 KidBits = (St.RedactMask >> 3) & 0x07;
+                return FText::FromString((KidBits == 0x07 && bCoreOk)
+                    ? TEXT("▶ 校验 00:17 铁证并封装［脱敏护童广播复录带］")
+                    : TEXT("▶ 校验 00:17 铁证并封装［完整实名广播复录带］"));
+            })
+        ]
     ];
 
     TapeEditBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
     [
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-        [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(T.bWarn ? Red : FLinearColor(0.88f, 0.90f, 0.89f, 1.f)).AutoWrapText(true).Text(FText::FromString(T.StatusText)) ]
+        [
+            SNew(STextBlock).Font(MakeCJKFont(13)).AutoWrapText(true)
+            .ColorAndOpacity_Lambda([this, Red]()
+            {
+                return (StoryPtr.IsValid() && StoryPtr->GetTapeEditState().bWarn)
+                    ? FSlateColor(Red) : FSlateColor(FLinearColor(0.88f, 0.90f, 0.89f, 1.f));
+            })
+            .Text_Lambda([this]()
+            {
+                return StoryPtr.IsValid() ? FText::FromString(StoryPtr->GetTapeEditState().StatusText) : FText::GetEmpty();
+            })
+        ]
         + SHorizontalBox::Slot().AutoWidth().Padding(FMargin(12.f, 0.f, 0.f, 0.f))
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.16f, 0.22f, 0.24f, 1.f))
@@ -2870,7 +2989,11 @@ void SAftertoneHUD::RebuildOrbitDockPanel()
 
     OrbitDockBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f))
     [
-        SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(D.bOrbitSynced ? Green : Amber)
+        SNew(STextBlock).Font(MakeCJKFont(13))
+        .ColorAndOpacity_Lambda([this, Green, Amber]()
+        {
+            return (StoryPtr.IsValid() && StoryPtr->GetOrbitDockState().bOrbitSynced) ? FSlateColor(Green) : FSlateColor(Amber);
+        })
         .Text_Lambda([this]()
         {
             if (!StoryPtr.IsValid()) return FText::GetEmpty();
@@ -2909,7 +3032,12 @@ void SAftertoneHUD::RebuildOrbitDockPanel()
         ]
         + SHorizontalBox::Slot().FillWidth(0.95f)
         [
-            SNew(SButton).ButtonColorAndOpacity(D.bOrbitSynced ? FLinearColor(0.14f, 0.50f, 0.36f, 1.f) : FLinearColor(0.14f, 0.18f, 0.20f, 1.f))
+            SNew(SButton)
+            .ButtonColorAndOpacity_Lambda([this]()
+            {
+                const bool bSynced = StoryPtr.IsValid() && StoryPtr->GetOrbitDockState().bOrbitSynced;
+                return bSynced ? FSlateColor(FLinearColor(0.14f, 0.50f, 0.36f, 1.f)) : FSlateColor(FLinearColor(0.14f, 0.18f, 0.20f, 1.f));
+            })
             .OnClicked_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->OrbitDockConfirmLock(); return FReply::Handled(); })
             [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(TEXT("✓ 锁定靠泊轨道"))) ]
         ]
@@ -2919,7 +3047,18 @@ void SAftertoneHUD::RebuildOrbitDockPanel()
     [
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-        [ SNew(STextBlock).Font(MakeCJKFont(12)).ColorAndOpacity(D.bWarn ? Red : FLinearColor(0.88f, 0.90f, 0.89f, 1.f)).AutoWrapText(true).Text(FText::FromString(D.StatusText)) ]
+        [
+            SNew(STextBlock).Font(MakeCJKFont(12)).AutoWrapText(true)
+            .ColorAndOpacity_Lambda([this, Red]()
+            {
+                return (StoryPtr.IsValid() && StoryPtr->GetOrbitDockState().bWarn)
+                    ? FSlateColor(Red) : FSlateColor(FLinearColor(0.88f, 0.90f, 0.89f, 1.f));
+            })
+            .Text_Lambda([this]()
+            {
+                return StoryPtr.IsValid() ? FText::FromString(StoryPtr->GetOrbitDockState().StatusText) : FText::GetEmpty();
+            })
+        ]
         + SHorizontalBox::Slot().AutoWidth().Padding(FMargin(12.f, 0.f, 0.f, 0.f))
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.16f, 0.22f, 0.24f, 1.f))
@@ -2932,7 +3071,6 @@ void SAftertoneHUD::RebuildOrbitDockPanel()
 void SAftertoneHUD::RebuildDeductionPanel()
 {
     if (!DeductionBodyBox.IsValid() || !StoryPtr.IsValid()) return;
-    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
     DeductionBodyBox->ClearChildren();
     const FAftertoneDeductionState& D = StoryPtr->GetDeductionState();
     if (!D.bOpen) return;
@@ -3039,13 +3177,38 @@ void SAftertoneHUD::RebuildDeductionPanel()
 void SAftertoneHUD::RebuildMorseLampPanel()
 {
     if (!MorseLampBodyBox.IsValid() || !StoryPtr.IsValid()) return;
-    MorseLampBodyBox->ClearChildren();
     const FAftertoneMorseLampState& M = StoryPtr->GetMorseLampState();
-    if (!M.bOpen) return;
+    if (!M.bOpen)
+    {
+        if (bMorsePanelBuilt || MorseLampBodyBox->GetChildren()->Num() > 0)
+        {
+            bMorsePanelBuilt = false;
+            LastMorseInputCode.Empty();
+            MorseLampStripSlot.Reset();
+            MorseLampBodyBox->ClearChildren();
+        }
+        return;
+    }
 
     const FLinearColor Brass(0.96f, 0.78f, 0.34f, 1.f);
     const FLinearColor Green(0.30f, 0.98f, 0.68f, 1.f);
     const FLinearColor Red(0.96f, 0.30f, 0.22f, 1.f);
+
+    if (bMorsePanelBuilt)
+    {
+        // Keep hold-to-flash button widget alive so Slate mouse capture never drops mid-flash!
+        if (MorseLampStripSlot.IsValid() && LastMorseInputCode != M.InputCode)
+        {
+            MorseLampStripSlot->SetContent(BuildMorseStrip(M.InputCode, Brass));
+            LastMorseInputCode = M.InputCode;
+        }
+        return;
+    }
+
+    bMorsePanelBuilt = true;
+    LastMorseInputCode = M.InputCode;
+    MorseLampStripSlot.Reset();
+    MorseLampBodyBox->ClearChildren();
 
     MorseLampBodyBox->AddSlot().AutoHeight()
     [
@@ -3066,7 +3229,7 @@ void SAftertoneHUD::RebuildMorseLampPanel()
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
         [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Green).Text(FText::FromString(TEXT("已发灯码（3 拍）："))) ]
         + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-        [ BuildMorseStrip(M.InputCode, Brass) ]
+        [ SAssignNew(MorseLampStripSlot, SBox) [ BuildMorseStrip(M.InputCode, Brass) ] ]
     ];
 
     MorseLampBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 8.f))
@@ -3084,10 +3247,15 @@ void SAftertoneHUD::RebuildMorseLampPanel()
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(2.f).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
         [
-            SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.34f, 0.28f, 0.12f, 1.f))
+            SNew(SButton)
+            .ButtonColorAndOpacity_Lambda([this]()
+            {
+                const bool bHeld = StoryPtr.IsValid() && StoryPtr->GetMorseLampState().bHoldingShutter;
+                return bHeld ? FSlateColor(FLinearColor(0.54f, 0.42f, 0.16f, 1.f)) : FSlateColor(FLinearColor(0.34f, 0.28f, 0.12f, 1.f));
+            })
             .OnPressed_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->MorseLampPress(2); })
             .OnReleased_Lambda([this]() { if (StoryPtr.IsValid()) StoryPtr->MorseLampRelease(2); })
-            [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(Brass).Text(FText::FromString(TEXT("● 按住打灯（短闪 <0.35s / 长闪 ≥0.35s）"))) ]
+            [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(Brass).Text(FText::FromString(TEXT("● 按住打灯或按住 [空格]（短闪 <0.35s / 长闪 ≥0.35s）"))) ]
         ]
         + SHorizontalBox::Slot().AutoWidth()
         [
@@ -3101,7 +3269,18 @@ void SAftertoneHUD::RebuildMorseLampPanel()
     [
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-        [ SNew(STextBlock).Font(MakeCJKFont(12)).ColorAndOpacity(M.bWarn ? Red : FLinearColor(0.88f, 0.90f, 0.89f, 1.f)).AutoWrapText(true).Text(FText::FromString(M.StatusText)) ]
+        [
+            SNew(STextBlock).Font(MakeCJKFont(12)).AutoWrapText(true)
+            .ColorAndOpacity_Lambda([this, Red]()
+            {
+                return (StoryPtr.IsValid() && StoryPtr->GetMorseLampState().bWarn)
+                    ? FSlateColor(Red) : FSlateColor(FLinearColor(0.88f, 0.90f, 0.89f, 1.f));
+            })
+            .Text_Lambda([this]()
+            {
+                return StoryPtr.IsValid() ? FText::FromString(StoryPtr->GetMorseLampState().StatusText) : FText::GetEmpty();
+            })
+        ]
         + SHorizontalBox::Slot().AutoWidth().Padding(FMargin(12.f, 0.f, 0.f, 0.f))
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.16f, 0.22f, 0.24f, 1.f))
@@ -3373,7 +3552,6 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
     TitleBodyBox->ClearChildren();
     if (!CharacterPtr.IsValid() || !CharacterPtr->IsTitleScreenActive()) return;
 
-    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
     const FLinearColor Teal(0.36f, 0.88f, 0.80f, 1.f);
     const FLinearColor Amber(0.96f, 0.78f, 0.36f, 1.f);
     const FLinearColor TextPrimary(0.93f, 0.95f, 0.93f, 1.f);
@@ -3550,7 +3728,6 @@ void SAftertoneHUD::RebuildPauseMenuOverlay()
     PauseBodyBox->ClearChildren();
     if (!CharacterPtr.IsValid() || !CharacterPtr->IsPauseMenuOpen()) return;
 
-    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
     const FLinearColor Teal(0.36f, 0.88f, 0.80f, 1.f);
     const FLinearColor Amber(0.96f, 0.78f, 0.36f, 1.f);
     const FLinearColor TextPrimary(0.93f, 0.95f, 0.93f, 1.f);
