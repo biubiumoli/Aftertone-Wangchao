@@ -73,6 +73,7 @@ private:
 
     FSlateBrush EndingVideoBrush;
 
+    bool bPipeStage1Built = false;
     bool bPipeStage2Built = false;
     bool bTapePanelBuilt = false;
     bool bMorsePanelBuilt = false;

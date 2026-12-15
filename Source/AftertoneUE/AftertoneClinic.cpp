@@ -265,6 +265,8 @@ void AAftertoneClinicCharacter::BeginPlay()
             Story->OnVentTeleport.AddUObject(this, &AAftertoneClinicCharacter::HandleVentTeleport);
             Story->OnDockAimed.AddUObject(this, &AAftertoneClinicCharacter::HandleDockAimed);
             Story->OnMajorDecision.AddUObject(this, &AAftertoneClinicCharacter::HandleMajorDecision);
+            Story->OnAcousticEcho.AddUObject(this, &AAftertoneClinicCharacter::OnAcousticEchoTriggered);
+            Story->OnNurseryKnockBeat.AddUObject(this, &AAftertoneClinicCharacter::OnNurseryKnockBeat);
             bLastRouteWasEmpty = Story->GetRoute().IsNone();
             bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
         }
@@ -964,6 +966,14 @@ void AAftertoneClinicCharacter::BeginPlay()
             SetActorLocation(FVector(290.f, 85.f, 92.f));
             V23PreviewRot = FRotator(-7.f, -90.f, 0.f);
         }
+        else if (PreviewMode.Contains(TEXT("nursery_close")))
+        {
+            SetActorLocation(FVector(385.f, 70.f, 92.f));
+            V23PreviewRot = FRotator(-3.f, 122.f, 0.f);
+            ActiveHeroSpeakerTag = TEXT("Cast_LiangQiu_Garden");
+            HeroSpeechTimer = 10.f;
+            CurrentVoiceEnvelope = 0.25f;
+        }
         else if (PreviewMode.Contains(TEXT("nursery")))
         {
             SetActorLocation(FVector(430.f, -35.f, 92.f));
@@ -1253,6 +1263,8 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
     GetWorldTimerManager().ClearTimer(EndingFilmFallbackTimer);
     GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
     GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
+    GetWorldTimerManager().ClearTimer(NurseryKnockResponseTimer);
+    GetWorldTimerManager().ClearTimer(AcousticPingReplyTimer);
     for (FTimerHandle& H : CadenceTimers)
     {
         GetWorldTimerManager().ClearTimer(H);
@@ -1287,6 +1299,8 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
         Story->OnVentTeleport.RemoveAll(this);
         Story->OnDockAimed.RemoveAll(this);
         Story->OnMajorDecision.RemoveAll(this);
+        Story->OnAcousticEcho.RemoveAll(this);
+        Story->OnNurseryKnockBeat.RemoveAll(this);
     }
     if (GEngine && GEngine->GameViewport && HudViewportContainer.IsValid())
     {
@@ -1307,6 +1321,7 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
     Input->BindAction("Inspect", IE_Pressed, this, &AAftertoneClinicCharacter::InspectOn);
     Input->BindAction("Inspect", IE_Released, this, &AAftertoneClinicCharacter::InspectOff);
     Input->BindAction("CallCenYao", IE_Pressed, this, &AAftertoneClinicCharacter::HandlePrimaryInteract);
+    Input->BindAction("CallCenYao", IE_Released, this, &AAftertoneClinicCharacter::HandlePrimaryInteractReleased);
 
     Input->BindKey(EKeys::Q, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleEarpiece);
     Input->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleEarpiece);
@@ -1321,7 +1336,10 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
     Input->BindKey(EKeys::One, IE_Pressed, this, &AAftertoneClinicCharacter::HandleChoice1);
     Input->BindKey(EKeys::Two, IE_Pressed, this, &AAftertoneClinicCharacter::HandleChoice2);
     Input->BindKey(EKeys::Three, IE_Pressed, this, &AAftertoneClinicCharacter::HandleChoice3);
+    Input->BindKey(EKeys::Four, IE_Pressed, this, &AAftertoneClinicCharacter::HandleChoice4);
+    Input->BindKey(EKeys::Five, IE_Pressed, this, &AAftertoneClinicCharacter::HandleChoice5);
     Input->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &AAftertoneClinicCharacter::HandleInspectAction);
+    Input->BindKey(EKeys::LeftMouseButton, IE_Released, this, &AAftertoneClinicCharacter::HandleLeftMouseReleased);
     Input->BindKey(EKeys::F5, IE_Pressed, this, &AAftertoneClinicCharacter::HandleQuickSave);
     Input->BindKey(EKeys::F9, IE_Pressed, this, &AAftertoneClinicCharacter::HandleQuickLoad);
 }
@@ -1344,27 +1362,59 @@ bool AAftertoneClinicCharacter::CanUseWorldInteraction() const
         && !IsSystemOverlayActive()
         && !IsInspectingProp()
         && !bJournalOpen
-        && (!Story || (!Story->IsAnyConsoleOpen() && !Story->IsEndingActive()));
+        && (!Story || (!Story->IsPointerConsoleOpen() && !Story->IsEndingActive()));
 }
 
 void AAftertoneClinicCharacter::SubmitChoiceFromUI(FName ChoiceId)
 {
     if (!CanSubmitDialogueInput() || !Story) return;
     if (ChoiceId == TEXT("promise")) PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_rec_click"), 0.85f);
+
+    // Phase 1B S2: Route irreversible major ship decisions into physical 3D Hold-to-Commit (walkthrough calls Story->SelectChoice directly!)
+    if (!Story->IsWalkthroughActive())
+    {
+        if (ChoiceId == TEXT("medical") || ChoiceId == TEXT("relay"))
+        {
+            Story->DismissDialogue(true);
+            BeginArmedPhysicalHold(EAftertoneHoldKind::DistributorFuse, TEXT("distributor"), ChoiceId, FVector(128.f, 20.f, 148.f));
+            return;
+        }
+        if (ChoiceId == TEXT("well") || ChoiceId == TEXT("nursery"))
+        {
+            Story->DismissDialogue(true);
+            BeginArmedPhysicalHold(EAftertoneHoldKind::DiverterLever, TEXT("diverter"), ChoiceId, FVector(-300.f, 316.f, 152.f));
+            return;
+        }
+        if (ChoiceId == TEXT("nurseryAim") || ChoiceId == TEXT("wellAim"))
+        {
+            Story->DismissDialogue(true);
+            const FVector ShipAim(1740.f, (ChoiceId == TEXT("nurseryAim")) ? 190.f : -310.f, 185.f);
+            BeginArmedPhysicalHold(EAftertoneHoldKind::BeaconLever, TEXT("beacon"), ChoiceId, ShipAim);
+            return;
+        }
+        if (ChoiceId == TEXT("public") || ChoiceId == TEXT("redact"))
+        {
+            Story->DismissDialogue(true);
+            BeginArmedPhysicalHold(EAftertoneHoldKind::DishBroadcast, TEXT("dish"), ChoiceId, FVector(1850.f, 60.f, 175.f));
+            return;
+        }
+    }
+
     Story->SelectChoice(ChoiceId);
 }
 
 void AAftertoneClinicCharacter::Lower()
 {
     if (!CanUseWorldInteraction()) return;
-    if (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0) return;
+    if (Story && Story->IsBlockingDialogueActive()) return;
+    if (IsPhysicalHoldActive() || (Story && Story->IsDirect3DInteractiveConsoleOpen())) return;
     Crouch();
 }
 
 void AAftertoneClinicCharacter::InspectOn()
 {
     if (!CanUseWorldInteraction()) return;
-    if (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0) return;
+    if (Story && Story->IsBlockingDialogueActive()) return;
     bZoomInspect = true;
 }
 
@@ -1372,8 +1422,13 @@ void AAftertoneClinicCharacter::Forward(float Value)
 {
     if (Story && Story->IsWalkthroughActive()) return;
     const bool bChoiceLock = (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
-    if (CanUseWorldInteraction() && !bChoiceLock && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
+    const bool bHoldOrDirectLock = HoldHud.bHolding || (Story && Story->IsDirect3DInteractiveConsoleOpen());
+    if (CanUseWorldInteraction() && !bChoiceLock && !bHoldOrDirectLock && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
     {
+        if (HoldHud.bArmed && !HoldHud.bHolding)
+        {
+            CancelPhysicalHold(false);
+        }
         AddMovementInput(GetActorForwardVector(), Value);
     }
 }
@@ -1383,8 +1438,13 @@ void AAftertoneClinicCharacter::Strafe(float Value)
     StrafeInputAxis = 0.f;
     if (Story && Story->IsWalkthroughActive()) return;
     const bool bChoiceLock = (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
-    if (CanUseWorldInteraction() && !bChoiceLock && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
+    const bool bHoldOrDirectLock = HoldHud.bHolding || (Story && Story->IsDirect3DInteractiveConsoleOpen());
+    if (CanUseWorldInteraction() && !bChoiceLock && !bHoldOrDirectLock && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
     {
+        if (HoldHud.bArmed && !HoldHud.bHolding)
+        {
+            CancelPhysicalHold(false);
+        }
         StrafeInputAxis = FMath::Clamp(Value, -1.f, 1.f);
         AddMovementInput(GetActorRightVector(), Value);
     }
@@ -1394,12 +1454,16 @@ void AAftertoneClinicCharacter::TurnInput(float Value)
 {
     if (bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
     if (IsSystemOverlayActive() || IsTravelLocked()) return;
+    if (FMath::Abs(Value) > 0.12f)
+    {
+        bSoftCameraAimActive = false;
+    }
     if (IsInspectingProp())
     {
         InspectTargetRot.Yaw += Value * 4.5f;
         return;
     }
-    const bool bModal = bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()));
+    const bool bModal = bJournalOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive()));
     if (!bModal)
     {
         AddControllerYawInput(Value);
@@ -1411,12 +1475,16 @@ void AAftertoneClinicCharacter::LookInput(float Value)
 {
     if (bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
     if (IsSystemOverlayActive() || IsTravelLocked()) return;
+    if (FMath::Abs(Value) > 0.12f)
+    {
+        bSoftCameraAimActive = false;
+    }
     if (IsInspectingProp())
     {
         InspectTargetRot.Pitch = FMath::Clamp(InspectTargetRot.Pitch + Value * 3.8f, -68.f, 68.f);
         return;
     }
-    const bool bModal = bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()));
+    const bool bModal = bJournalOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive()));
     if (!bModal)
     {
         AddControllerPitchInput(Value);
@@ -1426,7 +1494,11 @@ void AAftertoneClinicCharacter::LookInput(float Value)
 
 void AAftertoneClinicCharacter::HandlePrimaryInteract()
 {
-    if (IsTravelLocked() || IsSystemOverlayActive() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive())))
+    if (IsTravelLocked() || IsSystemOverlayActive() || bJournalOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive())))
+    {
+        return;
+    }
+    if (Story && Story->IsDirect3DInteractiveConsoleOpen())
     {
         return;
     }
@@ -1435,24 +1507,103 @@ void AAftertoneClinicCharacter::HandlePrimaryInteract()
         ClosePropInspect();
         return;
     }
+    // Phase 1B S2: If an irreversible hold or armed breaker/winch is active, holding [E] engages it immediately!
+    if (HoldHud.bArmed && HoldHud.Kind != EAftertoneHoldKind::None)
+    {
+        HoldHud.bHolding = true;
+        HoldInputSource = 1;
+        if (HoldHud.Kind == EAftertoneHoldKind::DistributorFuse || HoldHud.Kind == EAftertoneHoldKind::LiftBreaker)
+        {
+            PlayFPAction(TEXT("press"), 1.6f);
+            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"), 0.70f);
+        }
+        else if (HoldHud.Kind == EAftertoneHoldKind::WinchHoist)
+        {
+            PlayFPAction(TEXT("valve"), 1.2f);
+            PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_winch_hoist"), 0.55f);
+        }
+        else if (HoldHud.Kind == EAftertoneHoldKind::PumpValve)
+        {
+            PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_valve"), 0.72f);
+        }
+        else if (HoldHud.Kind == EAftertoneHoldKind::DishBroadcast)
+        {
+            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_rf_sample"), 0.65f);
+        }
+        else
+        {
+            PlayFPAction(TEXT("press"), 1.6f);
+            PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_hand_rustle"), 0.55f);
+        }
+        return;
+    }
+
     if (Story && Story->HasActiveDialogue())
     {
         if (Story->GetActiveDialogue().Choices.Num() == 0)
         {
+            const bool bWasNonBlocking = Story->IsNonBlockingDialogueActive();
             Story->DismissDialogue();
-            // If aimed directly at a doorway, let a single [E] press both dismiss the toast card and enter the door!
-            if (FocusedActor.IsValid() && FocusedActor->bIsDoor)
+            // Firewatch fluidity: if aimed at an interactable during non-blocking commentary (or at a doorway), fire immediately!
+            if (FocusedActor.IsValid() && (bWasNonBlocking || FocusedActor->bIsDoor))
             {
-                Story->TriggerInteract(FocusedActor->InteractId);
+                // Fall through into normal interactable dispatch below
+            }
+            else
+            {
+                return;
             }
         }
-        return;
+        else
+        {
+            return;
+        }
     }
 
     if (FocusedActor.IsValid())
     {
         const FName Id = FocusedActor->InteractId;
         const bool bIsValve = Id.ToString().StartsWith(TEXT("valve_"));
+
+        // Phase 1B S2: Physical 3D Hold-to-Crank Pump Valves (faulty V-01/V-03 take 2.2s 3-stage torque crank!)
+        if (bIsValve && Story && !Story->IsWalkthroughActive())
+        {
+            const int32 VIdx = FCString::Atoi(*Id.ToString().Right(1));
+            if (!Story->IsPumpValveFixed(VIdx) && (VIdx == 0 || VIdx == 2))
+            {
+                BeginArmedPhysicalHold(EAftertoneHoldKind::PumpValve, Id, NAME_None, FocusedActor->GetActorLocation());
+                HoldValveIdx = VIdx;
+                ValveLastVisualDeg = 0.f;
+                HoldHud.bHolding = true;
+                HoldInputSource = 1;
+                PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_valve"), 0.72f);
+                return;
+            }
+        }
+
+        // Phase 1B S2: Physical 3D Tension-Controlled Winch Hoist for Liang Qiu (8.5s!)
+        if (Id == TEXT("winch") && Story && !Story->IsWalkthroughActive()
+            && Story->HasFlag(TEXT("well")) && Story->HasFlag(TEXT("line")) && !Story->HasFlag(TEXT("rescuedLiang")))
+        {
+            BeginArmedPhysicalHold(EAftertoneHoldKind::WinchHoist, Id, NAME_None, FVector(-480.f, -90.f, 118.f));
+            HoldHud.bHolding = true;
+            HoldInputSource = 1;
+            PlayFPAction(TEXT("valve"), 1.2f);
+            PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_winch_hoist"), 0.55f);
+            return;
+        }
+
+        // Phase 1B S2: Physical 3D 48V Main Breaker Throw once PWR/06 load shedding is armed!
+        if (Id == TEXT("bus") && Story && !Story->IsWalkthroughActive() && Story->IsCircuitBreakerArmed())
+        {
+            BeginArmedPhysicalHold(EAftertoneHoldKind::LiftBreaker, Id, NAME_None, FVector(-490.f, -35.f, 125.f));
+            HoldHud.bHolding = true;
+            HoldInputSource = 1;
+            PlayFPAction(TEXT("press"), 1.6f);
+            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"), 0.72f);
+            return;
+        }
+
         if (!bIsValve)
         {
             PlayFPAction(TEXT("press"), 0.78f);
@@ -1499,6 +1650,63 @@ void AAftertoneClinicCharacter::HandlePrimaryInteract()
     {
         if (!bWakeTriggered) StartCenYaoAwakening();
         else if (bInSeatedIdle && Story) Story->TriggerInteract(TEXT("cen"));
+    }
+}
+
+void AAftertoneClinicCharacter::HandlePrimaryInteractReleased()
+{
+    if (HoldHud.bHolding && HoldInputSource == 1)
+    {
+        HoldHud.bHolding = false;
+        HoldInputSource = 0;
+        if (HoldHud.Kind == EAftertoneHoldKind::PumpValve && HoldHud.Progress < 0.98f && HoldHud.Progress > 0.06f)
+        {
+            // Back-pressure kicks wheel back half a turn with steam hiss!
+            HoldHud.Progress = FMath::Max(0.f, HoldHud.Progress - 0.30f);
+            PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss"), 0.72f);
+            AddCameraShake(0.18f);
+            HoldHud.StatusHint = TEXT("高压蒸汽将手轮顶回半圈！请稳住长按 [E] 一次拧死");
+            if (HoldHud.Progress <= 0.02f)
+            {
+                CancelPhysicalHold(false);
+            }
+        }
+        else if (HoldHud.Kind == EAftertoneHoldKind::DistributorFuse
+            || HoldHud.Kind == EAftertoneHoldKind::DiverterLever
+            || HoldHud.Kind == EAftertoneHoldKind::BeaconLever
+            || HoldHud.Kind == EAftertoneHoldKind::DishBroadcast
+            || HoldHud.Kind == EAftertoneHoldKind::LiftBreaker)
+        {
+            if (HoldHud.Progress < 0.98f)
+            {
+                HoldHud.StatusHint = TEXT("已松手泄压——可继续按住 [E / 空格] 提交，或按 [Esc] 取消");
+            }
+        }
+    }
+}
+
+void AAftertoneClinicCharacter::HandleLeftMouseReleased()
+{
+    if (!Story) return;
+    if (Story->IsResonanceOpen() && Story->GetResonanceState().bManualKnockStage && Story->GetResonanceState().bKnockHolding)
+    {
+        PlayFPAction(TEXT("press"), 0.48f);
+        AddCameraShake(Story->GetResonanceState().KnockHoldSec >= 0.32f ? 0.14f : 0.08f);
+        Story->ResonanceKnockRelease(2);
+    }
+    if (Story->IsPipeOpen() && Story->GetPipeState().bGasSafeLocked && Story->GetPipeState().bKnockHolding)
+    {
+        PlayFPAction(TEXT("press"), 0.48f);
+        AddCameraShake(Story->GetPipeState().KnockHoldSec >= 0.32f ? 0.14f : 0.08f);
+        Story->PipeKnockRelease(2);
+    }
+    if (Story->IsMorseLampOpen() && Story->GetMorseLampState().bHoldingShutter)
+    {
+        Story->MorseLampRelease(2);
+    }
+    if (Story->IsLampOpen() && Story->GetLampState().bHoldingShutter)
+    {
+        Story->LampShutterRelease(2);
     }
 }
 
@@ -1913,6 +2121,7 @@ void AAftertoneClinicCharacter::HandleToggleJournal()
 {
     if (IsTravelLocked() || IsSystemOverlayActive() || (Story && Story->IsEndingActive())) return;
     if (Story) Story->CancelActiveHoldInputs();
+    if (IsPhysicalHoldActive()) CancelPhysicalHold(false);
     if (Story && Story->IsAnyConsoleOpen()) Story->CloseAllConsoles();
     if (IsInspectingProp()) ClosePropInspect();
     bJournalOpen = !bJournalOpen;
@@ -1948,6 +2157,32 @@ void AAftertoneClinicCharacter::HandleSpacePressed()
         }
         return;
     }
+    // Phase 1B S2: Space mirrors [E] for armed physical holds (Winch, 48V Breaker, Irreversible Switches)!
+    if (HoldHud.bArmed && HoldHud.Kind != EAftertoneHoldKind::None && HoldHud.Kind != EAftertoneHoldKind::PumpValve)
+    {
+        HoldHud.bHolding = true;
+        HoldInputSource = 2;
+        if (HoldHud.Kind == EAftertoneHoldKind::DishBroadcast)
+        {
+            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_rf_sample"), 0.65f);
+        }
+        else if (HoldHud.Kind == EAftertoneHoldKind::WinchHoist)
+        {
+            PlayFPAction(TEXT("valve"), 1.2f);
+            PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_winch_hoist"), 0.55f);
+        }
+        else
+        {
+            PlayFPAction(TEXT("press"), 1.6f);
+            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"), 0.65f);
+        }
+        return;
+    }
+    if (Story && Story->IsResonanceOpen() && Story->GetResonanceState().bManualKnockStage)
+    {
+        Story->ResonanceKnockPress(1);
+        return;
+    }
     if (Story && Story->IsPipeOpen() && Story->GetPipeState().bGasSafeLocked)
     {
         Story->PipeKnockPress(1);
@@ -1956,6 +2191,11 @@ void AAftertoneClinicCharacter::HandleSpacePressed()
     if (Story && Story->IsMorseLampOpen())
     {
         Story->MorseLampPress(1);
+        return;
+    }
+    if (Story && Story->IsLampOpen())
+    {
+        Story->LampShutterPress(1);
         return;
     }
     if (Story && Story->IsTapeEditOpen() && Story->GetTapeEditState().bTransportPlaying)
@@ -1971,14 +2211,35 @@ void AAftertoneClinicCharacter::HandleSpacePressed()
 
 void AAftertoneClinicCharacter::HandleSpaceReleased()
 {
-    if (!Story) return;
-    if (Story->IsPipeOpen() && Story->GetPipeState().bKnockHolding)
+    if (HoldHud.bHolding && HoldInputSource == 2)
     {
+        HoldHud.bHolding = false;
+        HoldInputSource = 0;
+        if (HoldHud.Kind != EAftertoneHoldKind::WinchHoist && HoldHud.Progress < 0.98f)
+        {
+            HoldHud.StatusHint = TEXT("已松手泄压——可继续按住 [E / 空格] 提交，或按 [Esc] 取消");
+        }
+    }
+    if (!Story) return;
+    if (Story->IsResonanceOpen() && Story->GetResonanceState().bManualKnockStage && Story->GetResonanceState().bKnockHolding)
+    {
+        PlayFPAction(TEXT("press"), 0.48f);
+        AddCameraShake(Story->GetResonanceState().KnockHoldSec >= 0.32f ? 0.14f : 0.08f);
+        Story->ResonanceKnockRelease(1);
+    }
+    if (Story->IsPipeOpen() && Story->GetPipeState().bGasSafeLocked && Story->GetPipeState().bKnockHolding)
+    {
+        PlayFPAction(TEXT("press"), 0.48f);
+        AddCameraShake(Story->GetPipeState().KnockHoldSec >= 0.32f ? 0.14f : 0.08f);
         Story->PipeKnockRelease(1);
     }
     if (Story->IsMorseLampOpen() && Story->GetMorseLampState().bHoldingShutter)
     {
         Story->MorseLampRelease(1);
+    }
+    if (Story->IsLampOpen() && Story->GetLampState().bHoldingShutter)
+    {
+        Story->LampShutterRelease(1);
     }
     if (Story->IsTapeEditOpen() && Story->GetTapeEditState().bDegaussHeld)
     {
@@ -1995,6 +2256,11 @@ void AAftertoneClinicCharacter::HandleEscapePressed()
         return;
     }
     if (Story) Story->CancelActiveHoldInputs();
+    if (IsPhysicalHoldActive())
+    {
+        CancelPhysicalHold(true);
+        return;
+    }
     if (bPauseMenuOpen)
     {
         ResumeFromPauseMenu();
@@ -2162,14 +2428,45 @@ void AAftertoneClinicCharacter::HandleInspectAction()
 {
     if (!IsInspectingProp())
     {
+        // Phase 1A S3: Pure 3D Direct Door-Knock & Direct Brass Morse Lamp via stationary LMB!
+        if (Story && !Story->IsWalkthroughActive() && !IsSystemOverlayActive() && !IsTravelLocked())
+        {
+            if (Story->IsResonanceOpen() && Story->GetResonanceState().bManualKnockStage)
+            {
+                Story->ResonanceKnockPress(2);
+                return;
+            }
+            if (Story->IsPipeOpen() && Story->GetPipeState().bGasSafeLocked)
+            {
+                Story->PipeKnockPress(2);
+                return;
+            }
+            if (Story->IsMorseLampOpen())
+            {
+                Story->MorseLampPress(2);
+                return;
+            }
+            if (Story->IsLampOpen())
+            {
+                Story->LampShutterPress(2);
+                return;
+            }
+        }
+
         const bool bNeedPointer = IsSystemOverlayActive()
             || bJournalOpen
-            || (Story && Story->IsAnyConsoleOpen())
+            || (Story && Story->IsPointerConsoleOpen())
             || (Story && Story->IsEndingActive())
             || (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
         if (!bNeedPointer && !(Story && Story->IsWalkthroughActive()))
         {
             ReassertGameViewportCapture();
+            // Phase 1C S1: Active [Q] Contact Mic Wall Ping (tap LMB while in ContactMic free exploration!)
+            if (Story && Story->GetEarpieceMode() == EAftertoneEarpieceMode::ContactMic
+                && !IsPhysicalHoldActive() && CanUseWorldInteraction())
+            {
+                TriggerContactMicWallPing();
+            }
         }
         return;
     }
@@ -2382,6 +2679,581 @@ bool AAftertoneClinicCharacter::ResolveRoomSpawn(FName RoomId, FName& OutMapPath
     return false;
 }
 
+void AAftertoneClinicCharacter::BeginSoftCameraAim(const FVector& WorldTarget, float DurationSec)
+{
+    if (!Eyes || bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
+    const FVector EyePos = Eyes->GetComponentLocation();
+    const FVector Dir = WorldTarget - EyePos;
+    if (Dir.SizeSquared() < 100.f) return;
+    FRotator Goal = Dir.Rotation();
+    Goal.Pitch = FMath::Clamp(Goal.Pitch, -48.f, 48.f);
+    Goal.Roll = 0.f;
+    SoftCameraGoalRot = Goal;
+    SoftCameraAimTimer = FMath::Max(0.15f, DurationSec);
+    bSoftCameraAimActive = true;
+}
+
+void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, FName TargetId, FName DecisionId, const FVector& AimTarget)
+{
+    HoldHud = FAftertoneHoldHudState();
+    HoldHud.Kind = Kind;
+    HoldHud.bArmed = true;
+    HoldHud.bHolding = false;
+    HoldTargetInteractId = TargetId;
+    HoldPendingDecisionId = DecisionId;
+    HoldValveIdx = -1;
+    HoldInputSource = 0;
+    HoldOverTensionSec = 0.f;
+    HoldSfxPulseTimer = 0.f;
+    WinchSnagStage = 0;
+    bWinchInSnag = false;
+    WinchCooldownSec = 0.f;
+
+    if (Kind == EAftertoneHoldKind::PumpValve)
+    {
+        HoldHud.StageTotal = 3;
+        HoldHud.ActionTitle = TEXT("拧紧高压漏汽手轮阀");
+        HoldHud.StatusHint = TEXT("持续按住 [E] 分三段拧死手轮（提前松手会被高压顶回）");
+    }
+    else if (Kind == EAftertoneHoldKind::WinchHoist)
+    {
+        HoldHud.StageTotal = 3;
+        HoldHud.ActionTitle = TEXT("井口绞盘 · 拉起保育员梁秋");
+        HoldHud.StatusHint = TEXT("按住 [E / 空格] 控载提拉（张力冲红时短暂松手 0.4s 泄力）");
+    }
+    else if (Kind == EAftertoneHoldKind::LiftBreaker)
+    {
+        HoldHud.StageTotal = 1;
+        HoldHud.ActionTitle = TEXT("PWR/06 · 拉合 48V 实体主闸");
+        HoldHud.StatusHint = TEXT("按住 [E / 空格] 1.5s 合闸起升深井封存货台（松手取消）");
+    }
+    else if (Kind == EAftertoneHoldKind::DistributorFuse)
+    {
+        HoldHud.StageTotal = 1;
+        HoldHud.ActionTitle = (DecisionId == TEXT("medical"))
+            ? TEXT("主配电台 · 接入 A 路复温岑遥（不可逆）")
+            : TEXT("主配电台 · 接入 B 路启动升降井（不可逆）");
+        HoldHud.StatusHint = TEXT("长按 [E / 空格] 1.5s 推入电芯烧结保险片（松手中止，[Esc] 撤回）");
+    }
+    else if (Kind == EAftertoneHoldKind::DiverterLever)
+    {
+        HoldHud.StageTotal = 1;
+        HoldHud.ActionTitle = (DecisionId == TEXT("well"))
+            ? TEXT("储气分流阀 · 扳向左路保住检修井（不可逆）")
+            : TEXT("储气分流阀 · 扳向右路保住第七苗圃（不可逆）");
+        HoldHud.StatusHint = TEXT("长按 [E / 空格] 1.5s 扳落重型铅封拉杆（松手中止，[Esc] 撤回）");
+    }
+    else if (Kind == EAftertoneHoldKind::BeaconLever)
+    {
+        HoldHud.StageTotal = 1;
+        HoldHud.ActionTitle = (DecisionId == TEXT("nurseryAim"))
+            ? TEXT("外环引航信标 · 点亮左舷接应苗圃六童（不可逆）")
+            : TEXT("外环引航信标 · 点亮右舷接应梁秋与老严（不可逆）");
+        HoldHud.StatusHint = TEXT("长按 [E / 空格] 1.5s 锁定潮汛号最终靠泊舷口（松手中止，[Esc] 撤回）");
+    }
+    else if (Kind == EAftertoneHoldKind::DishBroadcast)
+    {
+        HoldHud.StageTotal = 12;
+        HoldHud.ActionTitle = (DecisionId == TEXT("redact"))
+            ? TEXT("高增益发报碟 · 推发脱敏护童复录带（死人开关）")
+            : TEXT("高增益发报碟 · 推发完整事故母盘（不可撤回）");
+        HoldHud.StatusHint = TEXT("长按 [E / 空格] 2.5s 死人开关向十二座港口发射（松手即中止）");
+    }
+
+    BeginSoftCameraAim(AimTarget, 0.42f);
+    UpdateCursorMode();
+}
+
+void AAftertoneClinicCharacter::CancelPhysicalHold(bool bShowCancelToast)
+{
+    const EAftertoneHoldKind PrevKind = HoldHud.Kind;
+    if (PrevKind == EAftertoneHoldKind::None) return;
+
+    if (PrevKind == EAftertoneHoldKind::WinchHoist && bLiangPumpsLocCached)
+    {
+        if (const int32* IdxPtr = M3CastTagToIndex.Find(TEXT("Cast_LiangQiu_Pumps")))
+        {
+            if (M3CastEntries.IsValidIndex(*IdxPtr) && M3CastEntries[*IdxPtr].Actor.IsValid())
+            {
+                M3CastEntries[*IdxPtr].Actor->SetActorLocation(LiangPumpsSavedLoc);
+                if (Story && !Story->HasFlag(TEXT("rescuedLiang")))
+                {
+                    M3CastEntries[*IdxPtr].Actor->SetActorHiddenInGame(true);
+                }
+            }
+        }
+    }
+    if (PrevKind == EAftertoneHoldKind::PumpValve && HoldValveIdx >= 0)
+    {
+        for (int32 k = 0; k < 2; ++k)
+        {
+            if (AActor* SA = SteamValveActors[k].Get())
+            {
+                SA->SetActorScale3D(FVector(1.f, 1.15f, 1.f));
+            }
+        }
+    }
+
+    HoldHud = FAftertoneHoldHudState();
+    HoldTargetInteractId = NAME_None;
+    HoldPendingDecisionId = NAME_None;
+    HoldValveIdx = -1;
+    HoldInputSource = 0;
+    HoldOverTensionSec = 0.f;
+    WinchSnagStage = 0;
+    bWinchInSnag = false;
+    WinchCooldownSec = 0.f;
+    if (FPArmsHands)
+    {
+        FPArmsHands->SetPlayRate(1.f);
+    }
+
+    if (bShowCancelToast && HudWidget.IsValid())
+    {
+        if (PrevKind == EAftertoneHoldKind::DishBroadcast)
+        {
+            HudWidget->PushToast(TEXT("已松手撤回发射——母盘尚未离站"));
+        }
+        else if (PrevKind == EAftertoneHoldKind::DistributorFuse || PrevKind == EAftertoneHoldKind::DiverterLever || PrevKind == EAftertoneHoldKind::BeaconLever)
+        {
+            HudWidget->PushToast(TEXT("已撤回操作——尚未落锁，你仍可再查一查"));
+        }
+        else if (PrevKind == EAftertoneHoldKind::LiftBreaker)
+        {
+            HudWidget->PushToast(TEXT("48V 主闸保持待命——走近配电柜可随时长按 [E] 合闸"));
+        }
+    }
+}
+
+void AAftertoneClinicCharacter::CommitCompletedPhysicalHold()
+{
+    const EAftertoneHoldKind Kind = HoldHud.Kind;
+    const FName Decision = HoldPendingDecisionId;
+    const int32 VIdx = HoldValveIdx;
+
+    // Clear hold state FIRST so re-entrant OnStoryStateChanged / HUD rebuild sees clean state!
+    HoldHud = FAftertoneHoldHudState();
+    HoldTargetInteractId = NAME_None;
+    HoldPendingDecisionId = NAME_None;
+    HoldValveIdx = -1;
+    HoldInputSource = 0;
+    HoldOverTensionSec = 0.f;
+    WinchSnagStage = 0;
+    bWinchInSnag = false;
+    if (FPArmsHands)
+    {
+        FPArmsHands->SetPlayRate(1.f);
+    }
+
+    if (!Story) return;
+
+    if (Kind == EAftertoneHoldKind::PumpValve && VIdx >= 0)
+    {
+        Story->InteractPumpValve(VIdx);
+    }
+    else if (Kind == EAftertoneHoldKind::WinchHoist)
+    {
+        if (bLiangPumpsLocCached)
+        {
+            if (const int32* IdxPtr = M3CastTagToIndex.Find(TEXT("Cast_LiangQiu_Pumps")))
+            {
+                if (M3CastEntries.IsValidIndex(*IdxPtr) && M3CastEntries[*IdxPtr].Actor.IsValid())
+                {
+                    M3CastEntries[*IdxPtr].Actor->SetActorLocation(LiangPumpsSavedLoc);
+                }
+            }
+        }
+        AddCameraShake(0.28f);
+        Story->TriggerInteract(TEXT("winch"));
+    }
+    else if (Kind == EAftertoneHoldKind::LiftBreaker)
+    {
+        AddCameraShake(0.32f);
+        Story->CircuitEnergizePhysical();
+    }
+    else if (Kind == EAftertoneHoldKind::DistributorFuse
+        || Kind == EAftertoneHoldKind::DiverterLever
+        || Kind == EAftertoneHoldKind::BeaconLever
+        || Kind == EAftertoneHoldKind::DishBroadcast)
+    {
+        AddCameraShake(Kind == EAftertoneHoldKind::DishBroadcast ? 0.36f : 0.28f);
+        Story->CommitArmedDecision(Decision);
+    }
+}
+
+void AAftertoneClinicCharacter::UpdatePhysicalHoldSystem(float DeltaSeconds)
+{
+    if (HoldHud.Kind == EAftertoneHoldKind::None || !HoldHud.bArmed) return;
+    const float Dt = FMath::Clamp(DeltaSeconds, 0.f, 0.05f);
+
+    if (HoldHud.Kind == EAftertoneHoldKind::PumpValve)
+    {
+        if (HoldHud.bHolding)
+        {
+            // 3-stage increasing torque resistance across 2.2s (120 / 240 / 360 deg!)
+            const int32 Stage = (HoldHud.Progress < 0.33f) ? 1 : ((HoldHud.Progress < 0.66f) ? 2 : 3);
+            const float StageRate = (Stage == 1) ? 0.56f : ((Stage == 2) ? 0.44f : 0.34f);
+            HoldHud.Progress = FMath::Min(1.f, HoldHud.Progress + StageRate * Dt);
+            HoldHud.Tension = FMath::Clamp(0.28f + HoldHud.Progress * 0.62f, 0.f, 1.f);
+            HoldHud.StageIndex = Stage;
+            HoldHud.StatusHint = FString::Printf(TEXT("阶段 %d / 3 · 高压蒸汽收窄中（%.0f° / 360°）"), Stage, HoldHud.Progress * 360.f);
+
+            const float TargetDeg = HoldHud.Progress * 360.f;
+            const float DeltaDeg = TargetDeg - ValveLastVisualDeg;
+            if (FMath::Abs(DeltaDeg) > 0.05f && PumpValveActors.IsValidIndex(HoldValveIdx) && PumpValveActors[HoldValveIdx].IsValid())
+            {
+                if (AAftertoneInteractableActor* IA = Cast<AAftertoneInteractableActor>(PumpValveActors[HoldValveIdx].Get()))
+                {
+                    if (IA->PrimaryMesh)
+                    {
+                        IA->PrimaryMesh->AddLocalRotation(FQuat(FVector::RightVector, FMath::DegreesToRadians(DeltaDeg)));
+                    }
+                }
+                ValveLastVisualDeg = TargetDeg;
+            }
+            AddCameraShake(0.05f * Stage * Dt * 12.f);
+            HoldSfxPulseTimer -= Dt;
+            if (HoldSfxPulseTimer <= 0.f)
+            {
+                HoldSfxPulseTimer = 0.55f;
+                PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_valve"), 0.50f + 0.12f * Stage);
+            }
+            if (HoldHud.Progress >= 1.f)
+            {
+                CommitCompletedPhysicalHold();
+            }
+        }
+        else
+        {
+            // Smooth visual rebound if released partway
+            const float TargetDeg = HoldHud.Progress * 360.f;
+            const float DeltaDeg = TargetDeg - ValveLastVisualDeg;
+            if (FMath::Abs(DeltaDeg) > 0.1f && PumpValveActors.IsValidIndex(HoldValveIdx) && PumpValveActors[HoldValveIdx].IsValid())
+            {
+                if (AAftertoneInteractableActor* IA = Cast<AAftertoneInteractableActor>(PumpValveActors[HoldValveIdx].Get()))
+                {
+                    if (IA->PrimaryMesh)
+                    {
+                        IA->PrimaryMesh->AddLocalRotation(FQuat(FVector::RightVector, FMath::DegreesToRadians(DeltaDeg)));
+                    }
+                }
+                ValveLastVisualDeg = TargetDeg;
+            }
+        }
+        return;
+    }
+
+    if (HoldHud.Kind == EAftertoneHoldKind::WinchHoist)
+    {
+        // Cache Liang Qiu's Pumps deck position once so we can physically hoist her up out of the well!
+        if (!bLiangPumpsLocCached)
+        {
+            if (const int32* IdxPtr = M3CastTagToIndex.Find(TEXT("Cast_LiangQiu_Pumps")))
+            {
+                if (M3CastEntries.IsValidIndex(*IdxPtr) && M3CastEntries[*IdxPtr].Actor.IsValid())
+                {
+                    LiangPumpsSavedLoc = M3CastEntries[*IdxPtr].Actor->GetActorLocation();
+                    bLiangPumpsLocCached = true;
+                }
+            }
+        }
+
+        // Scripted snag zones around 34% and 70% progress -> narrative breathing pauses!
+        if (!bWinchInSnag && WinchSnagStage == 0 && HoldHud.Progress >= 0.33f)
+        {
+            bWinchInSnag = true;
+            WinchSnagStage = 1;
+            WinchCooldownSec = 0.f;
+            PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_valve"), 0.78f);
+            AddCameraShake(0.22f);
+        }
+        else if (!bWinchInSnag && WinchSnagStage == 1 && HoldHud.Progress >= 0.69f)
+        {
+            bWinchInSnag = true;
+            WinchSnagStage = 2;
+            WinchCooldownSec = 0.f;
+            PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_valve"), 0.82f);
+            AddCameraShake(0.24f);
+        }
+
+        if (HoldHud.bHolding)
+        {
+            if (bWinchInSnag)
+            {
+                HoldHud.Tension = FMath::Min(1.0f, HoldHud.Tension + 1.35f * Dt);
+                HoldHud.Progress = FMath::Min(1.f, HoldHud.Progress + 0.025f * Dt);
+                HoldHud.bOverTension = (HoldHud.Tension >= 0.78f);
+                HoldHud.StatusHint = TEXT("⚠ 钢缆挂蹭管口张力冲红！短暂松手 0.4 秒泄力！");
+                AddCameraShake(0.18f * Dt * 10.f);
+                if (HoldHud.Tension >= 0.99f)
+                {
+                    HoldOverTensionSec += Dt;
+                    if (HoldOverTensionSec >= 0.80f)
+                    {
+                        // Clutch overload slip: NEVER snaps rope, ONLY slips back 12% and teaches the beat!
+                        HoldOverTensionSec = 0.f;
+                        HoldHud.Progress = FMath::Max(0.f, HoldHud.Progress - 0.12f);
+                        HoldHud.Tension = 0.36f;
+                        HoldHud.bOverTension = false;
+                        bWinchInSnag = false;
+                        PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_breaker_trip"), 0.85f);
+                        AddCameraShake(0.42f);
+                        if (HudWidget.IsValid())
+                        {
+                            HudWidget->PushToast(TEXT("梁秋：“绳子卡管口了，松一松再拉！”（离合过载打滑，拉升进度略微回退）"));
+                        }
+                    }
+                }
+            }
+            else
+            {
+                HoldOverTensionSec = 0.f;
+                HoldHud.Progress = FMath::Min(1.f, HoldHud.Progress + 0.125f * Dt); // ~8.0s active pulling + 2x 0.4s pauses!
+                HoldHud.Tension = FMath::FInterpTo(HoldHud.Tension, 0.42f + 0.16f * FMath::Sin(HoldHud.Progress * 18.f), Dt, 5.f);
+                HoldHud.bOverTension = false;
+                HoldHud.StageIndex = FMath::Clamp(1 + FMath::FloorToInt(HoldHud.Progress * 3.f), 1, 3);
+                HoldHud.StatusHint = (HoldHud.Progress < 0.50f)
+                    ? TEXT("双锁牵引绳绷紧起升……井底传来水滴与梁秋沉重的喘息声")
+                    : TEXT("快拉到井口了！井下微光映出梁秋的身影，稳住拉上来！");
+                AddCameraShake(0.06f * Dt * 10.f);
+                HoldSfxPulseTimer -= Dt;
+                if (HoldSfxPulseTimer <= 0.f)
+                {
+                    HoldSfxPulseTimer = 1.15f;
+                    PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_winch_hoist"), 0.48f);
+                }
+            }
+        }
+        else
+        {
+            HoldOverTensionSec = 0.f;
+            HoldHud.Tension = FMath::Max(0.10f, HoldHud.Tension - 1.45f * Dt);
+            HoldHud.bOverTension = false;
+            if (bWinchInSnag)
+            {
+                WinchCooldownSec += Dt;
+                HoldHud.StatusHint = TEXT("正在泄力松扣……听见井下梁秋呼喊");
+                if (WinchCooldownSec >= 0.40f)
+                {
+                    bWinchInSnag = false;
+                    WinchCooldownSec = 0.f;
+                    PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_pipe_cough_wrench"), 0.72f);
+                    if (HudWidget.IsValid())
+                    {
+                        HudWidget->PushToast(WinchSnagStage == 1
+                            ? TEXT("井下传来梁秋喘息：“绳扣咬住了，左手借到力了——继续拉！”")
+                            : TEXT("井口水声越来越近：“看见你的灯了，最后一段，稳住拉上来！”"));
+                    }
+                    HoldHud.StatusHint = TEXT("挂蹭已解开！按住 [E / 空格] 继续把梁秋拉出井口");
+                }
+            }
+            else
+            {
+                HoldHud.StatusHint = TEXT("制动锁已咬住当前高度——按住 [E / 空格] 继续拉升梁秋");
+            }
+        }
+
+        // Visually raise Liang Qiu out of the maintenance well as progress climbs above 55%!
+        if (bLiangPumpsLocCached && HoldHud.Progress >= 0.55f)
+        {
+            if (const int32* IdxPtr = M3CastTagToIndex.Find(TEXT("Cast_LiangQiu_Pumps")))
+            {
+                if (M3CastEntries.IsValidIndex(*IdxPtr) && M3CastEntries[*IdxPtr].Actor.IsValid())
+                {
+                    AActor* LiangAct = M3CastEntries[*IdxPtr].Actor.Get();
+                    LiangAct->SetActorHiddenInGame(false);
+                    const float RiseT = FMath::Clamp((HoldHud.Progress - 0.55f) / 0.45f, 0.f, 1.f);
+                    LiangAct->SetActorLocation(LiangPumpsSavedLoc - FVector(0.f, 0.f, FMath::Lerp(145.f, 0.f, RiseT)));
+                }
+            }
+        }
+
+        if (HoldHud.Progress >= 1.f)
+        {
+            CommitCompletedPhysicalHold();
+        }
+        return;
+    }
+
+    // Heavy 3D Switch / Irreversible Decision Holds (LiftBreaker 1.5s, Fuse/Diverter/Beacon 1.5s, DishBroadcast 2.5s!)
+    const float RequiredSec = (HoldHud.Kind == EAftertoneHoldKind::DishBroadcast) ? 2.50f : 1.50f;
+    if (HoldHud.bHolding)
+    {
+        HoldHud.Progress = FMath::Min(1.f, HoldHud.Progress + Dt / RequiredSec);
+        HoldHud.Tension = HoldHud.Progress;
+        AddCameraShake((0.05f + 0.16f * HoldHud.Progress) * Dt * 12.f);
+
+        if (HoldHud.Kind == EAftertoneHoldKind::DishBroadcast)
+        {
+            const int32 Ports = FMath::Clamp(FMath::FloorToInt(HoldHud.Progress * 12.f), 0, 12);
+            if (Ports != HoldHud.StageIndex)
+            {
+                HoldHud.StageIndex = Ports;
+                PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_rf_sample"), 0.45f + 0.03f * Ports);
+            }
+            HoldHud.StatusHint = FString::Printf(TEXT("不可撤回死人开关蓄能推发中……已连通东海近岸回收港 %d / 12（松手中止）"), Ports);
+        }
+        else if (HoldHud.Kind == EAftertoneHoldKind::LiftBreaker)
+        {
+            HoldHud.StatusHint = FString::Printf(TEXT("48V 直流主闸蓄力咬合中 %.0f%%……准备起升深井货台"), HoldHud.Progress * 100.f);
+        }
+        else
+        {
+            HoldHud.StatusHint = FString::Printf(TEXT("重型联锁蓄力提交中 %.0f%%（不可逆，松手立即中止）"), HoldHud.Progress * 100.f);
+        }
+
+        if (HoldHud.Progress >= 1.f)
+        {
+            CommitCompletedPhysicalHold();
+        }
+    }
+    else if (HoldHud.Progress > 0.f)
+    {
+        HoldHud.Progress = FMath::Max(0.f, HoldHud.Progress - Dt * 1.8f);
+        HoldHud.Tension = HoldHud.Progress;
+    }
+}
+
+void AAftertoneClinicCharacter::TriggerContactMicWallPing()
+{
+    if (!Eyes || !GetWorld() || !Story) return;
+    if (AcousticPingTimer > 0.45f) return; // gentle anti-spam cooldown
+
+    const FVector Start = Eyes->GetComponentLocation();
+    const FVector End = Start + Eyes->GetForwardVector() * 280.f;
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(AftertoneWallPing), false, this);
+    FHitResult Hit;
+    const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
+
+    PlayFPAction(TEXT("press"), 0.46f);
+    PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_knock_short"), 0.72f);
+    AddCameraShake(0.06f);
+    AcousticPingTimer = 1.05f;
+
+    GetWorldTimerManager().ClearTimer(AcousticPingReplyTimer);
+
+    if (!bHit)
+    {
+        AcousticPingFeedback = TEXT("空挥——靠近舱壁、管道或阀门 2.5 米内敲击可监听回声");
+        return;
+    }
+
+    const FVector P = Hit.ImpactPoint;
+    if (bIsMedicalLowerLevel)
+    {
+        // Check leaking vs benign pump valves
+        for (int32 vi = 0; vi < 4; ++vi)
+        {
+            if (PumpValveActors.IsValidIndex(vi) && PumpValveActors[vi].IsValid()
+                && FVector::Dist(P, PumpValveActors[vi]->GetActorLocation()) < 140.f)
+            {
+                const bool bFaulty = (vi == 0 || vi == 2) && !Story->IsPumpValveFixed(vi);
+                if (bFaulty)
+                {
+                    AcousticPingFeedback = FString::Printf(TEXT("V-0%d 管壁回声尖锐啸叫——高压蒸汽正在剧烈泄漏！长按 [E] 拧死！"), vi + 1);
+                    PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss"), 0.72f);
+                }
+                else
+                {
+                    AcousticPingFeedback = FString::Printf(TEXT("V-0%d 管壁回声沉闷平稳——主密封完好，无需关断"), vi + 1);
+                }
+                return;
+            }
+        }
+        // Nursery door response knock!
+        if (!Story->HasFlag(TEXT("resonance")) && FVector::Dist(P, FVector(65.f, 0.f, 130.f)) < 240.f)
+        {
+            AcousticPingFeedback = TEXT("敲击苗圃钢门……门后传来一下极轻的回敲，孩子们听见你了！");
+            FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this)]()
+            {
+                if (WeakThis.IsValid())
+                {
+                    WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_pipe_child_taps"), 0.72f);
+                }
+            });
+            GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.52f, false);
+            return;
+        }
+        // Liang Qiu shaft / pipes / vent grate response!
+        if (!Story->HasFlag(TEXT("rescuedLiang")) && !Story->HasFlag(TEXT("nursery"))
+            && (FVector::Dist(P, FVector(-295.f, -305.f, 135.f)) < 260.f || Story->IsInsideVentTunnel()))
+        {
+            AcousticPingFeedback = TEXT("管壁传回两下扳手轻响——井底的梁秋回应了你！");
+            FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this)]()
+            {
+                if (WeakThis.IsValid())
+                {
+                    WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_pipe_cough_wrench"), 0.76f);
+                }
+            });
+            GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.58f, false);
+            return;
+        }
+    }
+    else if (bIsRelayUpperLevel && !Story->HasFlag(TEXT("circuit")) && FVector::Dist(P, FVector(-520.f, 295.f, 145.f)) < 280.f)
+    {
+        AcousticPingFeedback = TEXT("墙内线槽回响刺耳 50Hz 漏电嗡鸣——锁定为 C 支路检修灯带 0.2 MΩ 故障！");
+        PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"), 0.75f);
+        return;
+    }
+    else if (bIsAct1Level && FVector::Dist(P, FVector(-440.f, 0.f, 125.f)) < 240.f)
+    {
+        AcousticPingFeedback = TEXT("气闸钢壁深处回荡着极远的三短一长余响……站内有人活着");
+        PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_hull_knock_sssl"), 0.52f);
+        return;
+    }
+
+    AcousticPingFeedback = TEXT("舱壁金属回声空旷平稳（420 km 近地轨道外壳，无异常空腔）");
+}
+
+void AAftertoneClinicCharacter::OnAcousticEchoTriggered(const FString& Title, const FString& Quote, const FString& SfxPath)
+{
+    if (Story && Story->IsWalkthroughActive()) return;
+    EchoMemoryTitle = Title;
+    EchoMemoryQuote = Quote;
+    EchoMemoryTimer = 5.8f;
+    EmotionalBreathTimer = FMath::Max(EmotionalBreathTimer, 2.8f);
+    if (!SfxPath.IsEmpty())
+    {
+        if (USoundBase* Sfx = GetCachedSound(SfxPath, !SfxPath.Contains(TEXT("/Voices/"))))
+        {
+            // Play at haunted slightly lowered pitch for authentic spatial memory resonance!
+            UGameplayStatics::PlaySound2D(this, Sfx, 0.72f, 0.90f);
+        }
+    }
+}
+
+void AAftertoneClinicCharacter::OnNurseryKnockBeat(int32 BeatCount)
+{
+    if (Story && Story->IsWalkthroughActive()) return;
+    GetWorldTimerManager().ClearTimer(NurseryKnockResponseTimer);
+    if (BeatCount == 3)
+    {
+        // 3-beat emotional progression: soft hurried children footsteps & bated breath behind steel bulkhead!
+        FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this)]()
+        {
+            if (WeakThis.IsValid())
+            {
+                WeakThis->PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_step_wood_01"), 0.36f);
+                WeakThis->PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_hand_rustle"), 0.42f);
+            }
+        });
+        GetWorldTimerManager().SetTimer(NurseryKnockResponseTimer, Del, 0.18f, false);
+    }
+    else if (BeatCount == 4)
+    {
+        // Beat 4: Xiao Sui replies with one gentle knock from inside before latch slides!
+        FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this)]()
+        {
+            if (WeakThis.IsValid())
+            {
+                WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_knock_short"), 0.65f);
+            }
+        });
+        GetWorldTimerManager().SetTimer(NurseryKnockResponseTimer, Del, 0.22f, false);
+    }
+}
+
 void AAftertoneClinicCharacter::ResetTransientPresentation()
 {
     GetWorldTimerManager().ClearTimer(OpeningKnockTimer);
@@ -2389,6 +3261,8 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     GetWorldTimerManager().ClearTimer(EndingFilmFallbackTimer);
     GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
     GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
+    GetWorldTimerManager().ClearTimer(NurseryKnockResponseTimer);
+    GetWorldTimerManager().ClearTimer(AcousticPingReplyTimer);
     for (FTimerHandle& H : CadenceTimers)
     {
         GetWorldTimerManager().ClearTimer(H);
@@ -2474,6 +3348,52 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     for (float& Spin : PumpValveSpinRemaining)
     {
         Spin = 0.f;
+    }
+
+    // Phase 1A/1B/1C: Strictly reset all transient hold, framing, acoustic ping & echo states on F9!
+    HoldHud = FAftertoneHoldHudState();
+    HoldTargetInteractId = NAME_None;
+    HoldPendingDecisionId = NAME_None;
+    HoldValveIdx = -1;
+    HoldInputSource = 0;
+    HoldOverTensionSec = 0.f;
+    HoldSfxPulseTimer = 0.f;
+    ValveLastVisualDeg = 0.f;
+    WinchSnagStage = 0;
+    bWinchInSnag = false;
+    WinchCooldownSec = 0.f;
+    bLastCircuitArmed = false;
+    bLastDirectKnock = false;
+    bLastDirectMorse = false;
+    bLastTapeOpen = false;
+    bLastSignalOrOrbitOpen = false;
+    bSoftCameraAimActive = false;
+    SoftCameraAimTimer = 0.f;
+    AcousticPingTimer = 0.f;
+    AcousticPingFeedback.Empty();
+    EchoMemoryTimer = 0.f;
+    EchoMemoryTitle.Empty();
+    EchoMemoryQuote.Empty();
+    if (FPArmsHands)
+    {
+        FPArmsHands->SetPlayRate(1.f);
+    }
+    if (bLiangPumpsLocCached)
+    {
+        if (const int32* IdxPtr = M3CastTagToIndex.Find(TEXT("Cast_LiangQiu_Pumps")))
+        {
+            if (M3CastEntries.IsValidIndex(*IdxPtr) && M3CastEntries[*IdxPtr].Actor.IsValid())
+            {
+                M3CastEntries[*IdxPtr].Actor->SetActorLocation(LiangPumpsSavedLoc);
+            }
+        }
+    }
+    for (int32 k = 0; k < 2; ++k)
+    {
+        if (AActor* SA = SteamValveActors[k].Get())
+        {
+            SA->SetActorScale3D(FVector(1.f, 1.15f, 1.f));
+        }
     }
 
     if (HudWidget.IsValid())
@@ -2943,7 +3863,9 @@ void AAftertoneClinicCharacter::UpdateChaoXunHover(float DeltaSeconds)
         }
     }
 
-    const bool bManualShutterHeld = (Story && Story->IsMorseLampOpen() && Story->GetMorseLampState().bHoldingShutter);
+    const bool bManualShutterHeld = (Story && (
+        (Story->IsMorseLampOpen() && Story->GetMorseLampState().bHoldingShutter)
+        || (Story->IsLampOpen() && Story->GetLampState().bHoldingShutter)));
     if (LampBeamTimer > 0.f)
     {
         LampBeamTimer = FMath::Max(0.f, LampBeamTimer - DeltaSeconds);
@@ -3032,21 +3954,34 @@ void AAftertoneClinicCharacter::UpdateV20WorldEffects(float DeltaSeconds)
                 SteamActor->SetActorHiddenInGame(false);
                 if (bLeaking && !NC->IsActive()) NC->Activate(true);
                 else if (!bLeaking && NC->IsActive()) NC->Deactivate();
+                if (bLeaking && HoldHud.Kind == EAftertoneHoldKind::PumpValve && HoldValveIdx == LeakValveIdx[k])
+                {
+                    const float Narrow = FMath::Lerp(1.0f, 0.18f, FMath::Clamp(HoldHud.Progress, 0.f, 1.f));
+                    SteamActor->SetActorScale3D(FVector(Narrow, 1.15f * Narrow, Narrow));
+                }
+                else
+                {
+                    SteamActor->SetActorScale3D(FVector(1.0f, 1.15f, 1.0f));
+                }
             }
             else
             {
                 SteamActor->SetActorHiddenInGame(!bLeaking);
                 if (bLeaking)
                 {
-                    const float Billow = 1.0f + 0.14f * FMath::Sin(T * 11.5f + k * 1.9f);
+                    const float Narrow = (HoldHud.Kind == EAftertoneHoldKind::PumpValve && HoldValveIdx == LeakValveIdx[k])
+                        ? FMath::Lerp(1.0f, 0.18f, FMath::Clamp(HoldHud.Progress, 0.f, 1.f))
+                        : 1.0f;
+                    const float Billow = (1.0f + 0.14f * FMath::Sin(T * 11.5f + k * 1.9f)) * Narrow;
                     SteamActor->SetActorScale3D(FVector(Billow, 1.15f * Billow, Billow));
                 }
             }
         }
         if (ValveAlertLights[k].IsValid())
         {
-            const float Pulse = 0.55f + 0.45f * FMath::Sin(T * 6.4f + k * 2.1f);
-            ValveAlertLights[k]->SetIntensity(bLeaking ? (320.f * Pulse) : 0.f);
+            // Phase 1C S1: Tone down spoiler red alert beacon so [Q] true stethoscope hunt distinguishes leaking vs benign valves!
+            const float Pulse = 0.65f + 0.35f * FMath::Sin(T * 4.2f + k * 2.1f);
+            ValveAlertLights[k]->SetIntensity(bLeaking ? (38.f * Pulse) : 0.f);
         }
     }
 
@@ -3112,6 +4047,12 @@ void AAftertoneClinicCharacter::RefreshM3CastVisibility()
             if (M3CastEntries.IsValidIndex(*FoundIdx) && M3CastEntries[*FoundIdx].Actor.IsValid())
             {
                 M3CastEntries[*FoundIdx].Actor->SetActorHiddenInGame(!bVisible);
+                TArray<AActor*> Attached;
+                M3CastEntries[*FoundIdx].Actor->GetAttachedActors(Attached);
+                for (AActor* Child : Attached)
+                {
+                    if (Child) Child->SetActorHiddenInGame(!bVisible);
+                }
             }
         }
     };
@@ -3231,7 +4172,8 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
         const float FunnelAmt = bSpeaking ? (FMath::Max(0.f, FMath::Sin(T * 7.8f)) * EnvGain * 0.42f) : 0.f;
         const float SpreadAmt = bSpeaking ? (FMath::Max(0.f, FMath::Cos(T * 9.1f)) * EnvGain * 0.36f) : 0.f;
 
-        if (bIsLiang)
+        const bool bIsMetaHumanFace = bIsLiang || Sk->GetName().Contains(TEXT("Face"), ESearchCase::IgnoreCase);
+        if (bIsMetaHumanFace)
         {
             // Authentic UE 5.8 MetaHuman FaceMesh morph targets!
             Sk->SetMorphTarget(TEXT("head_lod0_mesh__eye_blink_L"), Blink);
@@ -3390,19 +4332,40 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
 {
     if (!FPArmsRoot || !FPArmsHands) return;
 
-    // Hide hands cleanly during menus, consoles, 3D prop inspection, endings, or arrival epilogue screen
+    // Hide hands cleanly during menus, pointer-consoles, 3D prop inspection, endings, or arrival epilogue screen
+    // Keep FP hands VISIBLE during Pure 3D Direct Knocking, Direct Morse Lamp & 3D Physical Hold actions!
     const bool bShouldHide = IsSystemOverlayActive() || IsInspectingProp() || bJournalOpen || WtEndingArrivalMode
-        || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()));
+        || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive()));
     const float TargetHide = bShouldHide ? 1.f : 0.f;
     FPArmsHideAlpha = FMath::FInterpTo(FPArmsHideAlpha, TargetHide, DeltaSeconds, 10.f);
 
+    // Phase 1B S2: Deterministic FPAnimValveTurn scrubbing during 3D Valve Crank & Winch Hoist!
+    const bool bScrubValveAnim = !bV23PreviewMode && HoldHud.bHolding
+        && (HoldHud.Kind == EAftertoneHoldKind::PumpValve || HoldHud.Kind == EAftertoneHoldKind::WinchHoist)
+        && FPAnimValveTurn != nullptr;
+    if (bScrubValveAnim)
+    {
+        if (CurrentPlayingFPAnim != TEXT("valve_scrub"))
+        {
+            FPArmsHands->PlayAnimation(FPAnimValveTurn, true);
+            FPArmsHands->SetPlayRate(0.f);
+            CurrentPlayingFPAnim = TEXT("valve_scrub");
+        }
+        const float AnimLen = FMath::Max(0.1f, FPAnimValveTurn->GetPlayLength());
+        const float CyclePos = FMath::Fmod(HoldHud.Progress * (HoldHud.Kind == EAftertoneHoldKind::WinchHoist ? 3.5f : 1.0f), 1.0f) * AnimLen;
+        FPArmsHands->SetPosition(CyclePos, false);
+        ActiveFPAction = TEXT("valve_scrub");
+        FPActionTimer = 0.08f;
+    }
+
     // Advance one-shot interaction action timers BEFORE updating flashlight mesh visibility (eliminates 1-frame pop-in!)
-    if (FPActionTimer > 0.f && !bV23PreviewMode)
+    if (FPActionTimer > 0.f && !bV23PreviewMode && !bScrubValveAnim)
     {
         FPActionTimer = FMath::Max(0.f, FPActionTimer - DeltaSeconds);
         if (FPActionTimer <= 0.f)
         {
             ActiveFPAction = NAME_None;
+            FPArmsHands->SetPlayRate(1.f);
         }
     }
 
@@ -3660,7 +4623,7 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
     FocusedActor.Reset();
     FocusedPrompt.Empty();
     FocusedCategory = EAftertoneFocusCategory::None;
-    if (!CanUseWorldInteraction()) return;
+    if (!CanUseWorldInteraction() || IsPhysicalHoldActive() || (Story && Story->IsDirect3DInteractiveConsoleOpen())) return;
 
     const FVector Start = Eyes->GetComponentLocation();
     const FVector Dir = Eyes->GetForwardVector();
@@ -3791,6 +4754,9 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
                 CurRoute == TEXT("medical") ? (Hum * 0.62f) : Hum, 6.2f, true,
                 CurRoute == TEXT("medical") ? TEXT("B 路琥珀线 · 断电静默（升降制动锁死）") : TEXT("B 路琥珀线 · 升降井配重与漏电嗡鸣"));
             SampleSource(TEXT("commons_window"), FVector(0.f, -345.f, 125.f), 280.f, 0.62f, 2.8f, false, TEXT("舷窗短波 · 潮汛号守听载波"));
+            // Phase 1C S1: Spatial memory #9 (Quarters bedside rehearsal tape echo)
+            const float BedTape = 0.48f + 0.36f * FMath::Sin(T * 4.1f);
+            SampleSource(TEXT("quarters_bed"), FVector(-140.f, 620.f, 105.f), 320.f, BedTape, 4.1f, true, TEXT("宿舍床头 · 三年前数到五笑场的磁带残响"));
         }
         else if (bIsMedicalLowerLevel)
         {
@@ -3811,14 +4777,21 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
                 const FVector V0Loc = (PumpValveActors.IsValidIndex(0) && PumpValveActors[0].IsValid())
                     ? PumpValveActors[0]->GetActorLocation()
                     : FVector(-775.f, 312.f, 134.f);
-                SampleSource(TEXT("valve_0"), V0Loc, 420.f, 0.84f + 0.14f * FMath::Sin(T * 12.f), 11.5f, false, TEXT("北西手轮阀 V-01 · 高压蒸汽强烈泄漏！快拧紧！"));
+                SampleSource(TEXT("valve_0"), V0Loc, 440.f, 0.86f + 0.14f * FMath::Sin(T * 12.f), 11.5f, false, TEXT("北西手轮阀 V-01 · 高频临界尖啸（高压主漏口！长按 [E] 拧紧）"));
+            }
+            if (Story && !Story->AreAllPumpLeaksFixed())
+            {
+                const FVector V1Loc = (PumpValveActors.IsValidIndex(1) && PumpValveActors[1].IsValid())
+                    ? PumpValveActors[1]->GetActorLocation()
+                    : FVector(-775.f, -312.f, 134.f);
+                SampleSource(TEXT("valve_1_benign"), V1Loc, 340.f, 0.34f + 0.12f * FMath::Sin(T * 3.8f), 3.8f, false, TEXT("南西手轮阀 V-02 · 普通低频冷凝排汽（密封完好，无需关断）"));
             }
             if (Story && !Story->IsPumpValveFixed(2))
             {
                 const FVector V2Loc = (PumpValveActors.IsValidIndex(2) && PumpValveActors[2].IsValid())
                     ? PumpValveActors[2]->GetActorLocation()
                     : FVector(-150.f, -312.f, 134.f);
-                SampleSource(TEXT("valve_2"), V2Loc, 420.f, 0.84f + 0.14f * FMath::Cos(T * 11.f), 10.8f, false, TEXT("南东手轮阀 V-03 · 高压蒸汽强烈泄漏！快拧紧！"));
+                SampleSource(TEXT("valve_2"), V2Loc, 440.f, 0.86f + 0.14f * FMath::Cos(T * 11.f), 10.8f, false, TEXT("南东手轮阀 V-03 · 高频临界尖啸（高压主漏口！长按 [E] 拧紧）"));
             }
             if (Story && Story->IsInsideVentTunnel())
             {
@@ -3834,6 +4807,11 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
                 const float GateTap = 0.40f + 0.60f * FMath::Pow(FMath::Max(0.f, FMath::Sin(T * 3.8f)), 6.f);
                 SampleSource(TEXT("garden_knock"), FVector(65.f, 0.f, 130.f), 320.f, GateTap, 3.8f, true, TEXT("苗圃隔门 · 门后三短一长轻敲回音"));
             }
+            else
+            {
+                SampleSource(TEXT("garden_wall"), FVector(185.f, 315.f, 130.f), 320.f, 0.52f + 0.28f * FMath::Sin(T * 3.2f), 3.2f, true, TEXT("苗圃北墙 · 蜡笔白鲸与三年身高刻度残响"));
+            }
+            SampleSource(TEXT("cradle_porthole"), FVector(1180.f, -230.f, 135.f), 360.f, 0.50f + 0.30f * FMath::Sin(T * 2.4f), 2.4f, true, TEXT("艇坞南舷窗 · 潮汛号低频守听船体共振"));
         }
         else if (bIsRelayUpperLevel)
         {
@@ -3841,9 +4819,11 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
             if (!bCircuitDone)
             {
                 const float Arc = 0.55f + 0.45f * FMath::Abs(FMath::Sin(T * 7.8f));
-                SampleSource(TEXT("lift_circuit"), FVector(-620.f, 305.f, 145.f), 340.f, Arc, 7.8f, false, TEXT("PWR/06 配电柜 · 0.2 MΩ 漏电跳闸嗡鸣"));
+                SampleSource(TEXT("lift_circuit"), FVector(-620.f, 305.f, 145.f), 340.f, Arc, 7.8f, false, TEXT("PWR/06 配电柜 · 48V 过载跳闸警报嗡鸣"));
+                const float FaultHum = 0.78f + 0.22f * FMath::Abs(FMath::Sin(T * 9.2f));
+                SampleSource(TEXT("lift_c_fault"), FVector(-480.f, 295.f, 145.f), 380.f, FaultHum, 9.2f, false, TEXT("北墙 C 支路检修灯带 · 0.2 MΩ 漏电弧光嗡鸣（建议在 PWR/06 隔离 C 支路）"));
             }
-            SampleSource(TEXT("lift_cable"), FVector(-480.f, -90.f, 110.f), 360.f, 0.48f + 0.32f * FMath::Sin(T * 2.2f), 2.2f, false, TEXT("深井配重链 · 封存货台牵引钢索"));
+            SampleSource(TEXT("lift_platform"), FVector(-480.f, -60.f, 110.f), 360.f, 0.52f + 0.32f * FMath::Sin(T * 2.8f), 2.8f, true, TEXT("升降井货台 · 00:17 铅铜盘齿轮咬合残响"));
             SampleSource(TEXT("archive_tape"), FVector(120.f, -245.f, 120.f), 300.f, 0.56f, 5.0f, true, TEXT("事故母盘机 · 模拟磁头与底噪震动"));
             SampleSource(TEXT("antenna_k07"), FVector(1040.f, 0.f, 125.f), 380.f, 0.66f + 0.24f * FMath::Sin(T * 4.4f), 4.4f, true, TEXT("外环阵列 · K07 远距载波锁相脉冲"));
         }
@@ -4206,7 +5186,7 @@ void AAftertoneClinicCharacter::UpdateCursorMode()
 
     const bool bNeedPointer = IsSystemOverlayActive()
         || bJournalOpen
-        || (Story && Story->IsAnyConsoleOpen())
+        || (Story && Story->IsPointerConsoleOpen())
         || (Story && Story->IsEndingActive())
         || (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
     if (bNeedPointer && !IsInspectingProp())
@@ -4245,7 +5225,7 @@ void AAftertoneClinicCharacter::ReassertGameViewportCapture()
 
     const bool bNeedPointer = IsSystemOverlayActive()
         || bJournalOpen
-        || (Story && Story->IsAnyConsoleOpen())
+        || (Story && Story->IsPointerConsoleOpen())
         || (Story && Story->IsEndingActive())
         || (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
     if (bNeedPointer && !IsInspectingProp()) return;
@@ -4280,6 +5260,45 @@ void AAftertoneClinicCharacter::OnStoryStateChanged()
         {
             bLastDuplexWasFalse = false;
             PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_duplex_lock"), 0.85f);
+        }
+        // Phase 1A/1B: Auto-arm 3D 48V Breaker Throw & trigger soft camera framing for 3D / bottom consoles (disabled in walkthrough!)
+        if (!Story->IsWalkthroughActive() && !bV23PreviewMode)
+        {
+            const bool bCurBreakerArmed = Story->IsCircuitBreakerArmed();
+            if (bCurBreakerArmed && !bLastCircuitArmed)
+            {
+                BeginArmedPhysicalHold(EAftertoneHoldKind::LiftBreaker, TEXT("bus"), NAME_None, FVector(-490.f, -35.f, 125.f));
+            }
+            bLastCircuitArmed = bCurBreakerArmed;
+
+            const bool bCurKnock = Story->IsDirect3DKnockActive();
+            if (bCurKnock && !bLastDirectKnock)
+            {
+                BeginSoftCameraAim(FVector(65.f, 0.f, 132.f), 0.45f);
+            }
+            bLastDirectKnock = bCurKnock;
+
+            const bool bCurMorse = Story->IsDirect3DMorseActive();
+            if (bCurMorse && !bLastDirectMorse)
+            {
+                if (bIsRelayUpperLevel) BeginSoftCameraAim(FVector(2240.f, -720.f, 195.f), 0.45f);
+                else if (bIsMedicalLowerLevel) BeginSoftCameraAim(FVector(1420.f, -380.f, 150.f), 0.45f);
+            }
+            bLastDirectMorse = bCurMorse;
+
+            const bool bCurTape = Story->IsTapeEditOpen();
+            if (bCurTape && !bLastTapeOpen)
+            {
+                BeginSoftCameraAim(FVector(120.f, -245.f, 125.f), 0.40f);
+            }
+            bLastTapeOpen = bCurTape;
+
+            const bool bCurSigOrOrb = Story->IsSignalOpen() || Story->IsOrbitDockOpen();
+            if (bCurSigOrOrb && !bLastSignalOrOrbitOpen)
+            {
+                BeginSoftCameraAim(FVector(1950.f, -220.f, 185.f), 0.42f);
+            }
+            bLastSignalOrOrbitOpen = bCurSigOrOrb;
         }
     }
     RefreshM3CastVisibility();
@@ -4492,7 +5511,7 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
                 }
                 else
                 {
-                    const bool bModal = bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()));
+                    const bool bModal = bJournalOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive()));
                     if (!bModal)
                     {
                         AddControllerYawInput(KeyYaw * 38.f * DeltaSeconds);
@@ -4509,11 +5528,38 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
     const float TargetBaseEyeZ = bInVent ? 32.f : (bIsCrouched ? 46.f : 72.f);
     CurrentEyeHeight = FMath::FInterpTo(CurrentEyeHeight, TargetBaseEyeZ, DeltaSeconds, 9.5f);
 
-    const bool bConsoleOpen = Story && Story->IsAnyConsoleOpen();
-    const bool bWindowConsole = Story && (Story->IsOrbitDockOpen() || Story->IsMorseLampOpen());
+    const bool bConsoleOpen = Story && Story->IsPointerConsoleOpen();
+    const bool bWindowConsole = Story && (Story->IsOrbitDockOpen() || Story->IsMorseLampOpen() || Story->IsLampOpen()
+        || Story->IsSignalOpen() || Story->IsTapeEditOpen() || Story->IsPipeOpen() || Story->IsDirect3DKnockActive());
     const bool bWtActive = (Story && Story->IsWalkthroughActive());
     const bool bFreeWalk = !IsSystemOverlayActive() && !IsInspectingProp() && !bJournalOpen && !WtEndingArrivalMode
-        && !bConsoleOpen && !(Story && (Story->IsEndingActive() || Story->HasActiveDialogue()));
+        && !bConsoleOpen && !HoldHud.bHolding && !(Story && (Story->IsEndingActive() || Story->IsBlockingDialogueActive() || Story->IsDirect3DInteractiveConsoleOpen()));
+
+    // Phase 1A/1B/1C: Tick unified 3D physical hold machine, soft camera framing & spatial echo timers
+    if (!bWtActive && !bV23PreviewMode)
+    {
+        if (AcousticPingTimer > 0.f) AcousticPingTimer = FMath::Max(0.f, AcousticPingTimer - DeltaSeconds);
+        if (EchoMemoryTimer > 0.f) EchoMemoryTimer = FMath::Max(0.f, EchoMemoryTimer - DeltaSeconds);
+        if (bSoftCameraAimActive)
+        {
+            SoftCameraAimTimer = FMath::Max(0.f, SoftCameraAimTimer - DeltaSeconds);
+            if (AController* Ctrl = GetController())
+            {
+                const FRotator Cur = Ctrl->GetControlRotation();
+                const FRotator Next = FMath::RInterpTo(Cur, SoftCameraGoalRot, DeltaSeconds, 7.5f);
+                Ctrl->SetControlRotation(FRotator(FMath::Clamp(Next.Pitch, -55.f, 55.f), Next.Yaw, 0.f));
+                if (SoftCameraAimTimer <= 0.f || Cur.Equals(SoftCameraGoalRot, 0.6f))
+                {
+                    bSoftCameraAimActive = false;
+                }
+            }
+            else
+            {
+                bSoftCameraAimActive = false;
+            }
+        }
+        UpdatePhysicalHoldSystem(DeltaSeconds);
+    }
 
     BreathPhase += DeltaSeconds;
     const float Speed2D = bWtActive ? WtMoveSpeed2D : GetVelocity().Size2D();

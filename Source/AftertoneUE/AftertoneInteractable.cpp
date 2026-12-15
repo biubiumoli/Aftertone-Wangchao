@@ -262,7 +262,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     {
         const int32 Idx = FCString::Atoi(*InteractId.ToString().Right(1));
         if (Story->IsPumpValveFixed(Idx)) return FString::Printf(TEXT("手轮阀 V-0%d（已拧紧封死）"), Idx + 1);
-        return FString::Printf(TEXT("检查并拧动手轮阀 V-0%d（可先切 [Q] 听诊是否喷汽漏气）"), Idx + 1);
+        return FString::Printf(TEXT("手轮阀 V-0%d · 长按 [E] 分段拧紧（建议先切 [Q] 听诊辨别真假漏汽）"), Idx + 1);
     }
     if (InteractId == TEXT("vent_entry"))
     {
@@ -279,7 +279,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
         if (!Story->HasFlag(TEXT("ferry"))) return TEXT("270° 舷窗黄铜信号灯（未分配给潮汛号引航）");
         return Story->HasFlag(TEXT("morse_ok"))
             ? TEXT("270° 舷窗黄铜信号灯（潮汛号已闪白灯确认应答）")
-            : TEXT("操作 270° 舷窗黄铜信号灯 · 向窗外潮汛号手打摩斯应答");
+            : TEXT("握住 270° 舷窗黄铜信号灯 · 纯 3D 实景打摩斯 R 码（· — ·）");
     }
     if (InteractId == TEXT("hydraulics"))
     {
@@ -307,7 +307,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
         if (!Story->HasFlag(TEXT("well"))) return TEXT("查看检修井口与绞盘（井底未保压）");
         if (Story->HasFlag(TEXT("rescuedLiang"))) return TEXT("查看井口安全带与绞盘");
         return Story->HasFlag(TEXT("line"))
-            ? TEXT("挂上双锁牵引绳 · 启动绞盘接出梁秋")
+            ? TEXT("挂上双锁牵引绳 · 长按 [E / 空格] 张力控载提拉梁秋出井")
             : TEXT("检查井口绞盘（需回诊疗室救生柜取双锁牵引绳）");
     }
     if (InteractId == TEXT("liang_pumps"))
@@ -382,9 +382,15 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     }
     if (InteractId == TEXT("bus"))
     {
-        return Story->HasFlag(TEXT("circuit"))
-            ? TEXT("查看 PWR/06 升降机配电柜（48V 直流母线已稳定合闸）")
-            : TEXT("操作 PWR/06 货运升降机 48V 直流配电柜（隔离漏电并减载分配）");
+        if (Story->HasFlag(TEXT("circuit")))
+        {
+            return TEXT("查看 PWR/06 升降机配电柜（48V 直流母线已稳定合闸）");
+        }
+        if (Story->IsCircuitBreakerArmed())
+        {
+            return TEXT("48V 实体主断路器已就绪 · 长按 [E / 空格] 1.5s 拉合起升封存货台");
+        }
+        return TEXT("操作 PWR/06 货运升降机 48V 直流配电柜（可先用 [Q] 沿北墙听漏电嗡鸣）");
     }
     if (InteractId == TEXT("manifest"))
     {
@@ -493,7 +499,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
         if (Story->GetChannel() != TEXT("quiet")) return TEXT("检查舷侧黄铜信号灯（未接通潮汛号私线）");
         if (Story->HasFlag(TEXT("lampReply"))) return TEXT("查看舷侧信号灯（潮汛号已回闪两短）");
         return Story->HasFlag(TEXT("deliveryCode"))
-            ? TEXT("操作 SIG/10 舷侧信号灯 · 向潮汛号发送 · — ·")
+            ? TEXT("握住 SIG/10 舷侧黄铜信号灯 · 纯 3D 实景打出收货灯号（· — ·）")
             : ((Story->GetRoute() == TEXT("medical") && Story->HasFlag(TEXT("nursery")))
                 ? TEXT("检查舷侧信号灯（泵房主门已焊死无法回取收货灯号）")
                 : ((Story->GetRoute() == TEXT("relay"))

@@ -90,6 +90,16 @@ public:
     float GetAirlockFadeAlpha() const { return AirlockFadeAlpha; }
     FString GetAirlockStatusText() const { return AirlockStatusText; }
 
+    // Phase 1A/1B/1C Direct 3D Modes, Physical Hold & Spatial Acoustic Memory HUD API
+    const FAftertoneHoldHudState& GetHoldHudState() const { return HoldHud; }
+    bool IsPhysicalHoldActive() const { return HoldHud.Kind != EAftertoneHoldKind::None && (HoldHud.bArmed || HoldHud.bHolding); }
+    float GetAcousticPingAlpha() const { return FMath::Clamp(AcousticPingTimer / 1.05f, 0.f, 1.f); }
+    FString GetAcousticPingFeedback() const { return (AcousticPingTimer > 0.f) ? AcousticPingFeedback : FString(); }
+    float GetEchoMemoryAlpha() const { return (EchoMemoryTimer > 0.f) ? FMath::Clamp(FMath::Min(EchoMemoryTimer, 5.5f - EchoMemoryTimer + 0.85f) / 0.65f, 0.f, 1.f) : 0.f; }
+    bool HasActiveEchoMemory() const { return EchoMemoryTimer > 0.f && !EchoMemoryQuote.IsEmpty(); }
+    FString GetEchoMemoryTitle() const { return EchoMemoryTitle; }
+    FString GetEchoMemoryQuote() const { return EchoMemoryQuote; }
+
 protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -109,6 +119,8 @@ private:
 
     // Interaction & tactile systems
     void HandlePrimaryInteract();
+    void HandlePrimaryInteractReleased();
+    void HandleLeftMouseReleased();
     void HandleToggleEarpiece();
     void HandleToggleFlashlight();
     void HandleToggleRecLamp();
@@ -125,9 +137,21 @@ private:
     void HandleChoice1() { HandleChoiceIndex(0); }
     void HandleChoice2() { HandleChoiceIndex(1); }
     void HandleChoice3() { HandleChoiceIndex(2); }
+    void HandleChoice4() { HandleChoiceIndex(3); }
+    void HandleChoice5() { HandleChoiceIndex(4); }
     void HandleInspectAction();
     void HandleQuickSave();
     void HandleQuickLoad();
+
+    // Phase 1A/1B/1C Unified 3D Hold State Machine, Soft Camera Framing & Active Acoustic Ping
+    void BeginArmedPhysicalHold(EAftertoneHoldKind Kind, FName TargetId, FName DecisionId, const FVector& AimTarget);
+    void CancelPhysicalHold(bool bShowCancelToast);
+    void UpdatePhysicalHoldSystem(float DeltaSeconds);
+    void CommitCompletedPhysicalHold();
+    void BeginSoftCameraAim(const FVector& WorldTarget, float DurationSec = 0.42f);
+    void TriggerContactMicWallPing();
+    void OnAcousticEchoTriggered(const FString& Title, const FString& Quote, const FString& SfxPath);
+    void OnNurseryKnockBeat(int32 BeatCount);
 
     // 3D prop inspection stage
     void OpenPropInspect(EAftertoneInspectProp Prop);
@@ -438,7 +462,39 @@ private:
     FTimerHandle EndingFilmFallbackTimer;
     FTimerHandle ClinicAutoWakeTimer;
     FTimerHandle ClinicWakeFallbackTimer;
+    FTimerHandle NurseryKnockResponseTimer;
+    FTimerHandle AcousticPingReplyTimer;
     TArray<FTimerHandle> CadenceTimers;
+
+    // Phase 1A/1B/1C Unified 3D Physical Hold, Soft Camera Framing & Spatial Acoustic Memory State (strictly transient!)
+    FAftertoneHoldHudState HoldHud;
+    FName HoldTargetInteractId = NAME_None;
+    FName HoldPendingDecisionId = NAME_None;
+    int32 HoldValveIdx = -1;
+    int32 HoldInputSource = 0; // 1=E, 2=Space
+    float HoldOverTensionSec = 0.f;
+    float HoldSfxPulseTimer = 0.f;
+    float ValveLastVisualDeg = 0.f;
+    int32 WinchSnagStage = 0;
+    bool bWinchInSnag = false;
+    float WinchCooldownSec = 0.f;
+    FVector LiangPumpsSavedLoc = FVector::ZeroVector;
+    bool bLiangPumpsLocCached = false;
+    bool bLastCircuitArmed = false;
+    bool bLastDirectKnock = false;
+    bool bLastDirectMorse = false;
+    bool bLastTapeOpen = false;
+    bool bLastSignalOrOrbitOpen = false;
+
+    bool bSoftCameraAimActive = false;
+    FRotator SoftCameraGoalRot = FRotator::ZeroRotator;
+    float SoftCameraAimTimer = 0.f;
+
+    float AcousticPingTimer = 0.f;
+    FString AcousticPingFeedback;
+    float EchoMemoryTimer = 0.f;
+    FString EchoMemoryTitle;
+    FString EchoMemoryQuote;
 
     float DoorThresholdCooldown = 0.f;
 

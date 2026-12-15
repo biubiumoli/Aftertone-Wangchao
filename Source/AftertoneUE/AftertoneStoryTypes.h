@@ -65,6 +65,13 @@ struct FAftertoneDialogueCard
     UPROPERTY(BlueprintReadOnly)
     bool bWaitingForRecLampToggle = false;
 
+    // Phase 1C S4: Firewatch-style non-blocking floating commentary (keeps WASD + camera + [Q]/[F] free!)
+    UPROPERTY(BlueprintReadOnly)
+    bool bNonBlocking = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    float AutoDismissSec = 0.f;
+
     UPROPERTY(BlueprintReadOnly)
     TArray<FAftertoneDialogueChoice> Choices;
 };
@@ -173,9 +180,18 @@ struct FAftertoneResonanceState
     UPROPERTY(BlueprintReadOnly)
     int32 Phase = 0;
 
-    // Stage 2: Manual three-short one-long knock reply ("SSSL")
+    // Stage 2: Pure 3D Direct Door-Knock reply ("SSSL") with live hold timing & 3-beat progression
     UPROPERTY(BlueprintReadOnly)
     bool bManualKnockStage = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bKnockHolding = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    float KnockHoldSec = 0.0f;
+
+    UPROPERTY(BlueprintReadOnly)
+    int32 KnockStageHint = 0;
 
     UPROPERTY(BlueprintReadOnly)
     FString KnockInput;
@@ -198,6 +214,12 @@ struct FAftertoneLampState
 
     UPROPERTY(BlueprintReadOnly)
     bool bSolved = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bHoldingShutter = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    float HoldSec = 0.0f;
 
     UPROPERTY(BlueprintReadOnly)
     FString CodeInput;
@@ -223,6 +245,10 @@ struct FAftertoneCircuitState
 
     UPROPERTY(BlueprintReadOnly)
     bool bFaultCut = false;
+
+    // Phase 1B S2: Load balanced in UI -> closed console & armed physical 1.5s 3D 48V main breaker throw!
+    UPROPERTY(BlueprintReadOnly)
+    bool bBreakerArmed = false;
 
     UPROPERTY(BlueprintReadOnly)
     int32 SelectedFeed = -1;
@@ -323,12 +349,19 @@ struct FAftertonePipeState
     UPROPERTY(BlueprintReadOnly)
     bool bGasSafeLocked = false;
 
-    // Stage 2: Live real-time rhythm door-knock ("SSSL" measured by actual hold duration <0.32s vs >=0.32s!)
+    // Phase 1A S3: Continuous press-and-hold gas valve state (0=None, 1=O2-, 2=O2+, 3=N2+, 4=N2-)
+    UPROPERTY(BlueprintReadOnly)
+    int32 ActiveGasHoldValve = 0;
+
+    // Stage 2: Pure 3D Direct Rhythm Door-Knock ("SSSL" measured by actual hold duration <0.32s vs >=0.32s!)
     UPROPERTY(BlueprintReadOnly)
     bool bKnockHolding = false;
 
     UPROPERTY(BlueprintReadOnly)
     float KnockHoldSec = 0.0f;
+
+    UPROPERTY(BlueprintReadOnly)
+    int32 KnockStageHint = 0;
 
     UPROPERTY(BlueprintReadOnly)
     FString KnockSequence;
@@ -370,10 +403,19 @@ struct FAftertoneTapeEditState
     bool bDegaussHeld = false;
 
     UPROPERTY(BlueprintReadOnly)
+    bool bFastForward = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bRedactFocusRun = false;
+
+    UPROPERTY(BlueprintReadOnly)
     float PlayheadSec = 0.0f; // 0.0 .. 16.0 seconds
 
     UPROPERTY(BlueprintReadOnly)
-    float LockdownTimerSec = 60.0f;
+    float LockdownTimerSec = 60.0f; // Legacy save/field compatibility only (no arcade countdown)
+
+    UPROPERTY(BlueprintReadOnly)
+    FString LiveTranscript;
 
     UPROPERTY(BlueprintReadOnly)
     FString StatusText;
@@ -588,7 +630,7 @@ struct FAftertoneAcousticReading
     bool bLocked = false;
 };
 
-// Phase D2b/D2c: Static catalog metadata for the 8 station acoustic signatures
+// Phase 1C S1: Static catalog metadata for the 12 station acoustic spatial memories
 USTRUCT(BlueprintType)
 struct FAftertoneAcousticSignatureDef
 {
@@ -608,4 +650,60 @@ struct FAftertoneAcousticSignatureDef
 
     UPROPERTY(BlueprintReadOnly)
     FString Description;
+
+    UPROPERTY(BlueprintReadOnly)
+    FString EchoQuote;
+
+    UPROPERTY(BlueprintReadOnly)
+    FString EchoSfxPath;
+};
+
+// Phase 1B S2: Unified 3D physical hold-to-act & tension HUD state (zero OnStateChanged spam)
+UENUM(BlueprintType)
+enum class EAftertoneHoldKind : uint8
+{
+    None UMETA(DisplayName = "None"),
+    PumpValve UMETA(DisplayName = "PumpValve"),
+    WinchHoist UMETA(DisplayName = "WinchHoist"),
+    LiftBreaker UMETA(DisplayName = "LiftBreaker"),
+    DistributorFuse UMETA(DisplayName = "DistributorFuse"),
+    DiverterLever UMETA(DisplayName = "DiverterLever"),
+    BeaconLever UMETA(DisplayName = "BeaconLever"),
+    DishBroadcast UMETA(DisplayName = "DishBroadcast")
+};
+
+USTRUCT(BlueprintType)
+struct FAftertoneHoldHudState
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly)
+    EAftertoneHoldKind Kind = EAftertoneHoldKind::None;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bArmed = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bHolding = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    float Progress = 0.f;
+
+    UPROPERTY(BlueprintReadOnly)
+    float Tension = 0.f;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bOverTension = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    int32 StageIndex = 0;
+
+    UPROPERTY(BlueprintReadOnly)
+    int32 StageTotal = 0;
+
+    UPROPERTY(BlueprintReadOnly)
+    FString ActionTitle;
+
+    UPROPERTY(BlueprintReadOnly)
+    FString StatusHint;
 };

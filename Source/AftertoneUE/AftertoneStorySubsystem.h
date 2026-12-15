@@ -20,6 +20,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneValveTurned, int32 /*ValveIdx*/)
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneVentTeleport, bool /*bEnteringVent*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneDockAimed, FName /*DockTarget*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneMajorDecision, FName /*DecisionId*/);
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnAftertoneAcousticEcho, const FString& /*Title*/, const FString& /*Quote*/, const FString& /*SfxPath*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneNurseryKnockBeat, int32 /*BeatCount*/);
 
 UCLASS()
 class UAftertoneStorySubsystem : public UGameInstanceSubsystem
@@ -84,6 +86,8 @@ public:
     const TArray<FAftertoneJournalEntry>& GetJournal() const { return Journal; }
     const FAftertoneDialogueCard& GetActiveDialogue() const { return ActiveDialogue; }
     bool HasActiveDialogue() const { return ActiveDialogue.bActive; }
+    bool IsBlockingDialogueActive() const { return ActiveDialogue.bActive && (!ActiveDialogue.bNonBlocking || ActiveDialogue.Choices.Num() > 0); }
+    bool IsNonBlockingDialogueActive() const { return ActiveDialogue.bActive && ActiveDialogue.bNonBlocking && ActiveDialogue.Choices.Num() == 0; }
 
     // All 9 Industrial Puzzle Consoles & Ending State
     const FAftertoneDuplexState& GetDuplexState() const { return Duplex; }
@@ -104,6 +108,7 @@ public:
     bool HasAcousticInCurrentVoyage(FName SignatureId) const;
     bool HasAcousticInArchive(FName SignatureId) const { return UnlockedAcoustics.Contains(SignatureId); }
     bool DiscoverAcousticSignature(FName SignatureId);
+    void ReplayAcousticEcho(FName SignatureId);
     int32 GetVoyageAcousticCount() const;
     bool HasAnnouncedRoomBanner(FName RoomId) const { return AnnouncedBannerRooms.Contains(RoomId); }
     void MarkRoomBannerAnnounced(FName RoomId) { if (!RoomId.IsNone()) AnnouncedBannerRooms.Add(RoomId); }
@@ -119,7 +124,12 @@ public:
     bool IsOrbitDockOpen() const { return OrbitDock.bOpen; }
     bool IsDeductionOpen() const { return Deduction.bOpen; }
     bool IsMorseLampOpen() const { return MorseLamp.bOpen; }
+    bool IsDirect3DKnockActive() const { return (Resonance.bOpen && Resonance.bManualKnockStage && !Resonance.bSolved) || (Pipe.bOpen && Pipe.bGasSafeLocked && !Pipe.bSolved); }
+    bool IsDirect3DMorseActive() const { return (MorseLamp.bOpen && !MorseLamp.bSolved) || (Lamp.bOpen && !Lamp.bSolved); }
+    bool IsDirect3DInteractiveConsoleOpen() const { return IsDirect3DKnockActive() || IsDirect3DMorseActive(); }
     bool IsAnyConsoleOpen() const { return Duplex.bOpen || Pressure.bOpen || Resonance.bOpen || Lamp.bOpen || Circuit.bOpen || Signal.bOpen || Pipe.bOpen || TapeEdit.bOpen || OrbitDock.bOpen || Deduction.bOpen || MorseLamp.bOpen; }
+    bool IsPointerConsoleOpen() const { return IsAnyConsoleOpen() && !IsDirect3DInteractiveConsoleOpen(); }
+    bool IsCircuitBreakerArmed() const { return Circuit.bBreakerArmed && !HasFlag(TEXT("circuit")); }
     bool IsEndingActive() const { return Ending.bActive; }
     void CloseAllConsoles();
 
@@ -142,7 +152,8 @@ public:
     void MarkCenYaoAwakened();
     void TriggerInteract(FName InteractId);
     void SelectChoice(FName ChoiceId);
-    void DismissDialogue();
+    void CommitArmedDecision(FName ChoiceId);
+    void DismissDialogue(bool bForceCloseChoices = false);
 
     // 1. COM/02 Buoy Duplex Console
     void OpenDuplexConsole();
@@ -173,25 +184,31 @@ public:
     void ResonanceStepPhase(int32 Delta);
     void ResonanceAudition(bool bReference);
     void ResonanceLockChannel();
+    void ResonanceKnockPress(int32 InputSource = 0);
+    void ResonanceKnockRelease(int32 InputSource = 0);
     void ResonanceTapKnock(bool bLong);
     void ResonanceClearKnock();
     void ResonanceHint();
     void GetResonanceTarget(int32 ChannelIdx, int32& OutCycles, int32& OutPhase) const;
 
-    // 4. SIG/10 Brass Manual Signal Lamp Console (Escape Pod Bay)
+    // 4. SIG/10 Brass Manual Signal Lamp Console (Escape Pod Bay - Pure 3D Direct Morse + Legacy API)
     void OpenLampConsole();
     void CloseLampConsole();
+    void LampShutterPress(int32 InputSource = 0);
+    void LampShutterRelease(int32 InputSource = 0);
     void LampAddBeat(bool bLong);
     void LampUndoBeat();
     void LampTransmit();
     void LampHint();
 
-    // 5. PWR/06 48V / 30A Ohm's Law & Megohmmeter Load-Shedding Console (M4 Lift - V2.0)
+    // 5. PWR/06 48V / 30A Ohm's Law & Megohmmeter Load-Shedding Console (M4 Lift - V2.0 + Phase 1B 3D Breaker Throw)
     void OpenCircuitConsole();
     void CloseCircuitConsole();
     void CircuitProbeFeed(int32 FeedIndex);
     void CircuitIsolateSelected();
     void CircuitToggleLoad(int32 LoadIndex);
+    void CircuitArmPhysicalBreaker();
+    void CircuitEnergizePhysical();
     void CircuitEnergize();
     void CircuitHint();
     int32 GetCircuitBusLoad(int32 BusIndex) const;
@@ -212,11 +229,12 @@ public:
     int32 GetMatchedContact(int32 StationIndex, int32 AngleDeg) const;
     float GetActiveDishYawDeg() const;
 
-    // 7. ECLSS-07 A2 Space Life-Support Gas Mixing (O2/N2/CO2) + Live Real-Time Rhythm Door-Knock (V2.0)
+    // 7. ECLSS-07 A2 Space Life-Support Gas Mixing (Continuous Hold Valves + Legacy API) + Pure 3D Rhythm Door-Knock
     void OpenPipeConsole();
     void ClosePipeConsole();
     void PipeAdjustO2(float DeltaKPa);
     void PipeAdjustN2(float DeltaKPa);
+    void PipeSetGasValveHold(int32 ValveType); // 0=None, 1=O2-, 2=O2+, 3=N2+, 4=N2-
     void PipeToggleScrubber();
     void PipeCommitPressurize();
     void PipeKnockPress(int32 InputSource = 0);
@@ -228,10 +246,14 @@ public:
     float GetPipeO2Pct() const { const float T = FMath::Max(1.f, GetPipeTotalKPa()); return (Pipe.O2kPa / T) * 100.f; }
     float GetPipeCO2Pct() const { const float T = FMath::Max(1.f, GetPipeTotalKPa()); return (Pipe.CO2kPa / T) * 100.f; }
 
-    // 8. MAG/09 B1 Real-Time 16-Second Scrolling Tape Redaction & Hold-to-Degauss (V2.0)
+    // 8. MAG/09 B1 Real-Time 16-Second Scrolling Tape Redaction & Hold-to-Degauss (Zero-Wait Phase 1A)
     void OpenTapeEditConsole();
     void CloseTapeEditConsole();
     void TapeEditStartTransport();
+    void TapeEditStartRedactRun();
+    void TapeEditRetryChildren();
+    void TapeEditToggleFastForward();
+    void TapeEditCommitIntactFast();
     void TapeEditRewind();
     void TapeEditSetDegaussHeld(bool bHeld, int32 InputSource = 0);
     void TapeEditSelectTrack(int32 TrackIdx);
@@ -322,8 +344,11 @@ public:
     FOnAftertoneVentTeleport OnVentTeleport;
     FOnAftertoneDockAimed OnDockAimed;
     FOnAftertoneMajorDecision OnMajorDecision;
+    FOnAftertoneAcousticEcho OnAcousticEcho;
+    FOnAftertoneNurseryKnockBeat OnNurseryKnockBeat;
 
 private:
+    void ExecuteChoiceLogic(FName ChoiceId);
     void ShowCard(const FAftertoneDialogueCard& Card);
     void NotifyToast(const FString& Message);
     void CheckPressureSolved();
@@ -377,8 +402,12 @@ private:
     FName StagedOriginMap = NAME_None;
     FName StagedOriginRoom = NAME_None;
     int32 PipeHoldSource = 0;      // 0=None, 1=Keyboard, 2=Mouse
+    int32 ResonanceHoldSource = 0; // 0=None, 1=Keyboard, 2=Mouse
+    int32 LampHoldSource = 0;      // 0=None, 1=Keyboard, 2=Mouse
     int32 MorseHoldSource = 0;     // 0=None, 1=Keyboard, 2=Mouse
     int32 TapeDegaussSource = 0;   // 0=None, 1=Keyboard, 2=Mouse
+    float PipeGasSfxCooldown = 0.f;
+    float NonBlockingDialogueTimer = 0.f;
     TSet<FName> Flags;
     TSet<FName> VisitedRooms;
     TSet<FName> AnnouncedBannerRooms;
