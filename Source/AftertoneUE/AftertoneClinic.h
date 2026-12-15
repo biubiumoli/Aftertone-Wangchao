@@ -205,7 +205,10 @@ private:
     bool QATeleportFacing(const FVector& Target, float StandDist, float FloorZ = 92.f);
     void QAInjectTurn(float Value);
     int32 QAFindToy(int32 Kind) const;
+    int32 QAFindToyByTag(FName Tag) const;
     int32 QAFindUvSpot(FName ClueId) const;
+    void QARecordEvent(const TCHAR* EventName);
+    void QASetCameraRot(const FRotator& Rot);
 
     // 3D prop inspection stage
     void OpenPropInspect(EAftertoneInspectProp Prop);
@@ -628,6 +631,9 @@ private:
     bool bQAInjectingInput = false;
     FString QAScenarioName;
     FString QAShotPath;
+    FString QARecordDir;
+    int32 QARecordFrame = 0;
+    FRotator QABaseRot = FRotator::ZeroRotator;
     int32 QAStage = 0;
     float QAStageTimer = 0.f;
     float QATotalTimer = 0.f;

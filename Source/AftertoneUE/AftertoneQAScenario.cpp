@@ -7,7 +7,9 @@
 #include "Engine/Engine.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "UnrealClient.h"
 
@@ -22,6 +24,14 @@ void AAftertoneClinicCharacter::InitQAScenarioIfRequested()
     bQAScenarioMode = true;
     QAScenarioName = Scenario;
     FParse::Value(FCommandLine::Get(), TEXT("QAShot="), QAShotPath);
+    FParse::Value(FCommandLine::Get(), TEXT("QARecordDir="), QARecordDir);
+    QARecordFrame = 0;
+    QABaseRot = FRotator::ZeroRotator;
+    if (!QARecordDir.IsEmpty())
+    {
+        IFileManager::Get().MakeDirectory(*QARecordDir, true);
+        IFileManager::Get().Delete(*(QARecordDir / TEXT("events.jsonl")), false, true, true);
+    }
     QAStage = 0;
     QAStageTimer = 0.f;
     QATotalTimer = 0.f;
@@ -43,7 +53,7 @@ void AAftertoneClinicCharacter::InitQAScenarioIfRequested()
         HudWidget->RebuildDynamicSections();
     }
     UpdateCursorMode();
-    UE_LOG(LogTemp, Display, TEXT("[QA_START] scenario=%s shot=%s"), *QAScenarioName, *QAShotPath);
+    UE_LOG(LogTemp, Display, TEXT("[QA_START] scenario=%s shot=%s recordDir=%s"), *QAScenarioName, *QAShotPath, *QARecordDir);
 }
 
 void AAftertoneClinicCharacter::QAPass(const FString& Detail)
@@ -131,6 +141,37 @@ int32 AAftertoneClinicCharacter::QAFindToy(int32 Kind) const
     return -1;
 }
 
+int32 AAftertoneClinicCharacter::QAFindToyByTag(FName Tag) const
+{
+    for (int32 i = 0; i < V31Toys.Num(); ++i)
+    {
+        if (V31Toys[i].Tag == Tag && V31Toys[i].Actor.IsValid()) return i;
+    }
+    return -1;
+}
+
+void AAftertoneClinicCharacter::QARecordEvent(const TCHAR* EventName)
+{
+    if (QARecordDir.IsEmpty() || !EventName) return;
+    const FString Line = FString::Printf(TEXT("{\"frame\": %d, \"event\": \"%s\"}\n"), QARecordFrame, EventName);
+    FFileHelper::SaveStringToFile(Line, *(QARecordDir / TEXT("events.jsonl")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+}
+
+void AAftertoneClinicCharacter::QASetCameraRot(const FRotator& Rot)
+{
+    FRotator CleanRot = Rot;
+    CleanRot.Roll = 0.f;
+    if (AController* Ctrl = GetController())
+    {
+        Ctrl->SetControlRotation(CleanRot);
+    }
+    if (Eyes)
+    {
+        Eyes->SetWorldRotation(CleanRot);
+        Eyes->UpdateComponentToWorld();
+    }
+}
+
 int32 AAftertoneClinicCharacter::QAFindUvSpot(FName ClueId) const
 {
     for (int32 i = 0; i < UvSpots.Num(); ++i)
@@ -156,9 +197,595 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         return;
     }
-    if (QATotalTimer > 22.f)
+    const float MaxTimeoutSec = QAScenarioName.StartsWith(TEXT("demo_"), ESearchCase::IgnoreCase) ? 28.f : 22.f;
+    if (QATotalTimer > MaxTimeoutSec)
     {
-        QAFail(TEXT("timeout_22s"));
+        QAFail(FString::Printf(TEXT("timeout_%.0fs"), MaxTimeoutSec));
+        return;
+    }
+
+    auto CaptureDemoFrameIfRecording = [&]()
+    {
+        if (!QARecordDir.IsEmpty() && QAExitTimer < 0.f && !bQAFailed)
+        {
+            const FString FramePath = QARecordDir / FString::Printf(TEXT("frame_%06d.png"), QARecordFrame);
+            FScreenshotRequest::RequestScreenshot(FramePath, true, false);
+            ++QARecordFrame;
+        }
+    };
+
+    // =========================================================================
+    // v3.1 CONTINUOUS CINEMATIC SHOWCASE DEMOS (demo_*) for 1080p/24fps video
+    // =========================================================================
+
+    // D1. demo_uv (L_Act1_Wangchao, ~8.0s): [F] white light (no text 1.4s) -> [V] 365nm UV sweep -18deg -> 0deg reveal & scan -> hold 1.8s
+    if (QAScenarioName.Equals(TEXT("demo_uv"), ESearchCase::IgnoreCase))
+    {
+        const int32 Idx = QAFindUvSpot(TEXT("uv_board"));
+        if (Idx < 0) { QAFail(TEXT("V31_UV_BoardStamp_not_found")); return; }
+        if (QAStage == 0)
+        {
+            QATeleportFacing(UvSpots[Idx].Loc, 148.f, 92.f);
+            QABaseRot = Eyes ? Eyes->GetComponentRotation() : GetControlRotation();
+            if (!bFlashlightOn) HandleToggleFlashlight();
+            QARecordEvent(TEXT("white_light_on"));
+            TickV31Systems(0.f);
+            QAStage = 1;
+            QAStageTimer = 0.f;
+            QAAux = 0;
+        }
+        else if (QAStage == 1)
+        {
+            // Hold straight under white light (0..0.95s), smoothly glance -18deg left (0.95..1.45s), then flip to [V] 365nm UV
+            if (QAStageTimer > 0.95f)
+            {
+                const float Alpha = FMath::SmoothStep(0.95f, 1.45f, QAStageTimer);
+                QASetCameraRot(FRotator(QABaseRot.Pitch, QABaseRot.Yaw - 18.f * Alpha, 0.f));
+            }
+            if (QAStageTimer >= 1.45f)
+            {
+                HandleToggleUvLamp();
+                QARecordEvent(TEXT("uv_on"));
+                TickV31Systems(0.f);
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 2)
+        {
+            const float Alpha = FMath::SmoothStep(0.f, 2.6f, QAStageTimer);
+            QASetCameraRot(FRotator(QABaseRot.Pitch, QABaseRot.Yaw - 18.f * (1.f - Alpha), 0.f));
+            TickV31Systems(0.f);
+            if (QAAux == 0 && Story->HasFlag(TEXT("uv_board")))
+            {
+                QAAux = 1;
+                QARecordEvent(TEXT("uv_clue_found"));
+            }
+            if (QAStageTimer >= 2.8f && (Story->HasFlag(TEXT("uv_board")) || QAStageTimer >= 4.4f))
+            {
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 3)
+        {
+            const float Drift = FMath::Sin(QAStageTimer * 1.4f) * 0.65f;
+            QASetCameraRot(FRotator(QABaseRot.Pitch + Drift * 0.25f, QABaseRot.Yaw + Drift, 0.f));
+            if (QAStageTimer >= 1.9f)
+            {
+                QAPass(FString::Printf(TEXT("frames=%d HasFlag(uv_board)=%d"), QARecordFrame, Story->HasFlag(TEXT("uv_board")) ? 1 : 0));
+                QAStage = 4;
+                QAFinish();
+            }
+        }
+        CaptureDemoFrameIfRecording();
+        return;
+    }
+
+    // D2. demo_steam_valve (L_Medical_Lower, ~10.0s): Burst plume -> pushback + lens mist -> wait safe window -> 3-stage crank seal -> hold 1.4s
+    if (QAScenarioName.Equals(TEXT("demo_steam_valve"), ESearchCase::IgnoreCase))
+    {
+        if (!PumpValveActors.IsValidIndex(0) || !PumpValveActors[0].IsValid()) { QAFail(TEXT("valve_0_not_found")); return; }
+        const FVector VLoc = PumpValveActors[0]->GetActorLocation();
+        const float NowSec = GetWorld()->GetTimeSeconds();
+        const float Phase = FMath::Fmod(NowSec, 7.7f);
+        bool bBurst = false, bWarn = false;
+        GetPumpValveHazardPhase(0, NowSec, bBurst, bWarn);
+
+        auto SnapValveAisle = [&]()
+        {
+            if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+            {
+                MoveComp->StopMovementImmediately();
+            }
+            const FVector StandLoc(-735.f, 190.f, 92.f);
+            SetActorLocation(StandLoc, false, nullptr, ETeleportType::TeleportPhysics);
+            if (Eyes) Eyes->UpdateComponentToWorld();
+            const FVector EyePos = Eyes ? Eyes->GetComponentLocation() : (StandLoc + FVector(0.f, 0.f, 72.f));
+            QASetCameraRot((VLoc - EyePos).Rotation());
+        };
+
+        if (QAStage == 0)
+        {
+            SnapValveAisle();
+            QARecordEvent(TEXT("steam_burst_loop"));
+            QAStage = 1;
+            QAStageTimer = 0.f;
+            QAAux = 0;
+        }
+        else if (QAStage == 1)
+        {
+            if (QAStageTimer >= 1.15f && bBurst)
+            {
+                SnapValveAisle();
+                UpdateFocusRaycast();
+                HandlePrimaryInteract();
+                if (SteamMistAlpha > 0.5f)
+                {
+                    QARecordEvent(TEXT("steam_blast_pushback"));
+                    QAStage = 2;
+                    QAStageTimer = 0.f;
+                }
+            }
+        }
+        else if (QAStage == 2)
+        {
+            // Keep eyes trained on V-01 while riding physical knockback & lens mist until safe window opens
+            if (Eyes)
+            {
+                QASetCameraRot((VLoc - Eyes->GetComponentLocation()).Rotation());
+            }
+            if (!bBurst && !bWarn && Phase >= 3.55f && Phase <= 4.55f && QAStageTimer >= 1.0f)
+            {
+                SnapValveAisle();
+                UpdateFocusRaycast();
+                HandlePrimaryInteract();
+                if (HoldHud.Kind == EAftertoneHoldKind::PumpValve && HoldHud.bHolding)
+                {
+                    QARecordEvent(TEXT("valve_crank_start"));
+                    QAAux = 0;
+                    QAStage = 3;
+                    QAStageTimer = 0.f;
+                }
+            }
+        }
+        else if (QAStage == 3)
+        {
+            if (QAAux == 0 && HoldHud.Progress >= 0.34f)
+            {
+                QAAux = 1;
+                QARecordEvent(TEXT("valve_crank_tick"));
+            }
+            else if (QAAux == 1 && HoldHud.Progress >= 0.68f)
+            {
+                QAAux = 2;
+                QARecordEvent(TEXT("valve_crank_tick"));
+            }
+            if (Story->IsPumpValveFixed(0))
+            {
+                QARecordEvent(TEXT("valve_sealed"));
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (HoldHud.Kind != EAftertoneHoldKind::PumpValve)
+            {
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 4)
+        {
+            if (QAStageTimer >= 1.4f)
+            {
+                QAPass(FString::Printf(TEXT("frames=%d IsPumpValveFixed(0)=1"), QARecordFrame));
+                QAStage = 5;
+                QAFinish();
+            }
+        }
+        CaptureDemoFrameIfRecording();
+        return;
+    }
+
+    // D3. demo_breaker_blackout (L_Relay_Upper, ~8.2s): Face PWR/06 1.1s -> 42.0A overload trip -> arc flash + 1.5s blackout + 2.5s red emergency + 1.3s restore
+    if (QAScenarioName.Equals(TEXT("demo_breaker_blackout"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0)
+        {
+            QATeleportFacing(FVector(-620.f, 295.f, 145.f), 195.f, 92.f);
+            QABaseRot = Eyes ? Eyes->GetComponentRotation() : GetControlRotation();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+            QAAux = 0;
+        }
+        else if (QAStage == 1)
+        {
+            if (QAStageTimer >= 1.15f)
+            {
+                Story->OpenCircuitConsole();
+                Story->CircuitProbeFeed(2);
+                Story->CircuitIsolateSelected();
+                Story->CircuitArmPhysicalBreaker(); // 42.0A overload -> arc flash + blackout + emergency red!
+                QARecordEvent(TEXT("breaker_overload_trip"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 2)
+        {
+            if (QAAux == 0 && LiftArcFlashTimer <= 0.f && LiftBlackoutTimer > 0.f)
+            {
+                QAAux = 1;
+                QARecordEvent(TEXT("lift_blackout"));
+            }
+            if (QAAux <= 1 && LiftBlackoutTimer <= 0.f && LiftEmergencyTimer > 0.f)
+            {
+                QAAux = 2;
+                QARecordEvent(TEXT("emergency_red_on"));
+            }
+            if (QAAux == 2 && LiftEmergencyTimer > 0.f)
+            {
+                // Subtle dramatic pan across crimson-lit PWR/06 cabinet & rule plaque
+                const float Pan = FMath::Sin(QAStageTimer * 1.4f) * 6.5f;
+                QASetCameraRot(FRotator(QABaseRot.Pitch, QABaseRot.Yaw + Pan, 0.f));
+            }
+            if (QAAux == 2 && LiftEmergencyTimer <= 0.f && !bLiftLightsCut)
+            {
+                QARecordEvent(TEXT("lift_lights_restored"));
+                QASetCameraRot(QABaseRot);
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 3)
+        {
+            if (QAStageTimer >= 1.25f)
+            {
+                QAPass(FString::Printf(TEXT("frames=%d blackout_cycle_complete=1"), QARecordFrame));
+                QAStage = 4;
+                QAFinish();
+            }
+        }
+        CaptureDemoFrameIfRecording();
+        return;
+    }
+
+    // D4. demo_copper_rub (L_Relay_Upper, ~8.0s): CopperSeal 3D inspect 0.9s -> smooth sinusoidal graphite rubbing 0%->100% -> hold 1.5s
+    if (QAScenarioName.Equals(TEXT("demo_copper_rub"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0)
+        {
+            Story->SetFlag(TEXT("circuit"));
+            QATeleportFacing(FVector(-480.f, -50.f, 118.f), 160.f, 92.f);
+            Story->TriggerInteract(TEXT("seal"));
+            if (ActiveInspectProp != EAftertoneInspectProp::CopperSeal)
+            {
+                QAFail(TEXT("did_not_enter_CopperSeal_inspect"));
+                return;
+            }
+            QARecordEvent(TEXT("copper_inspect_open"));
+            QAStage = 1;
+            QAStageTimer = 0.f;
+            QAAux = 0;
+            QAAuxF = 0.f;
+        }
+        else if (QAStage == 1)
+        {
+            if (QAStageTimer >= 0.95f)
+            {
+                QAStage = 2;
+                QAStageTimer = 0.f;
+                QAAuxF = 0.f;
+            }
+        }
+        else if (QAStage == 2)
+        {
+            // Smooth sinusoidal left-right single-finger rubbing motion (~4.8s 0% -> 100%)
+            const float Stroke = FMath::Sin(QAStageTimer * 6.8f) * 2.55f;
+            QAInjectTurn(Stroke);
+            QAAuxF += Dt;
+            if (QAAuxF >= 0.44f)
+            {
+                QAAuxF = 0.f;
+                QARecordEvent(TEXT("copper_rub_stroke"));
+            }
+            if (CopperRubProgress >= 0.995f && Story->HasFlag(TEXT("seal")))
+            {
+                QARecordEvent(TEXT("copper_seal_complete"));
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 3)
+        {
+            if (QAStageTimer >= 1.5f)
+            {
+                QAPass(FString::Printf(TEXT("frames=%d CopperRubProgress=%.2f"), QARecordFrame, CopperRubProgress));
+                QAStage = 4;
+                QAFinish();
+            }
+        }
+        CaptureDemoFrameIfRecording();
+        return;
+    }
+
+    // D5. demo_mag09_overheat (L_Relay_Upper, ~10.6s): Hold [Space] to 100% overheat cutout -> cool down & rewind 07.0s -> 2x controlled 0.72s bursts
+    if (QAScenarioName.Equals(TEXT("demo_mag09_overheat"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0)
+        {
+            bAirlockTransitionIn = false;
+            AirlockFadeAlpha = 0.f;
+            Story->SetFlag(TEXT("circuit"));
+            Story->SetFlag(TEXT("broadcast"));
+            Story->SetFlag(TEXT("seal"));
+            QATeleportFacing(FVector(120.f, -245.f, 125.f), 140.f, 92.f);
+            Story->OpenTapeEditConsole();
+            Story->TapeEditStartRedactRun();
+            QARecordEvent(TEXT("mag09_start"));
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1)
+        {
+            if (QAStageTimer >= 0.65f && !IsTravelLocked())
+            {
+                HandleSpacePressed();
+                if (Story->GetTapeEditState().bDegaussHeld)
+                {
+                    QARecordEvent(TEXT("degauss_hold_start"));
+                    QAStage = 2;
+                    QAStageTimer = 0.f;
+                }
+            }
+        }
+        else if (QAStage == 2)
+        {
+            const auto& T = Story->GetTapeEditState();
+            if (T.OverheatLockSec > 0.1f)
+            {
+                HandleSpaceReleased();
+                QARecordEvent(TEXT("degauss_overheat_cutout"));
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 3)
+        {
+            const auto& T = Story->GetTapeEditState();
+            if (T.OverheatLockSec <= 0.f && T.DegaussHeat <= 0.45f && QAStageTimer >= 1.55f)
+            {
+                // Rewind cleanly to 07.0s child window so both controlled short bursts redact cleanly on live tape!
+                Story->TapeEditRetryChildren();
+                HandleSpacePressed();
+                QARecordEvent(TEXT("degauss_pulse_1_on"));
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 4)
+        {
+            if (QAStageTimer >= 0.72f)
+            {
+                HandleSpaceReleased();
+                QARecordEvent(TEXT("degauss_pulse_1_off"));
+                QAStage = 5;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 5)
+        {
+            if (QAStageTimer >= 0.55f)
+            {
+                HandleSpacePressed();
+                QARecordEvent(TEXT("degauss_pulse_2_on"));
+                QAStage = 6;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 6)
+        {
+            if (QAStageTimer >= 0.72f)
+            {
+                HandleSpaceReleased();
+                QARecordEvent(TEXT("degauss_pulse_2_off"));
+                QAStage = 7;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 7)
+        {
+            if (QAStageTimer >= 1.05f)
+            {
+                QAPass(FString::Printf(TEXT("frames=%d mag09_demo_complete=1"), QARecordFrame));
+                QAStage = 8;
+                QAFinish();
+            }
+        }
+        CaptureDemoFrameIfRecording();
+        return;
+    }
+
+    // D6. demo_tab_deduce (L_Act1_Wangchao, ~7.4s): In-cabin 0.6s -> open Tab 3 -> c_duplex -> c_tape (cyan link) -> c_board -> c_0017 (gold link)
+    if (QAScenarioName.Equals(TEXT("demo_tab_deduce"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0)
+        {
+            QATeleportFacing(FVector(0.f, -210.f, 130.f), 170.f, 92.f);
+            Story->SetFlag(TEXT("duplex"));
+            Story->SetFlag(TEXT("tape"));
+            Story->SetFlag(TEXT("uv_board"));
+            Story->SetFlag(TEXT("correctionCopy"));
+            Story->SetFlag(TEXT("chart"));
+            Story->SetFlag(TEXT("roster"));
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.65f)
+        {
+            HandleToggleJournal();
+            if (HudWidget.IsValid()) HudWidget->OpenJournalOnTab(3);
+            QARecordEvent(TEXT("journal_open"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 1.0f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClickDeduceCardFromQA(TEXT("c_duplex"));
+            QARecordEvent(TEXT("card_select"));
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.75f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClickDeduceCardFromQA(TEXT("c_tape"));
+            QARecordEvent(TEXT("deduce_link_1"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 1.35f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClickDeduceCardFromQA(TEXT("c_board"));
+            QARecordEvent(TEXT("card_select"));
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.75f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClickDeduceCardFromQA(TEXT("c_0017"));
+            QARecordEvent(TEXT("deduce_link_2"));
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6 && QAStageTimer >= 1.9f)
+        {
+            QAPass(FString::Printf(TEXT("frames=%d SolvedDeduce=%d"), QARecordFrame, Story->GetSolvedDeduceCount()));
+            QAStage = 7;
+            QAFinish();
+        }
+        CaptureDemoFrameIfRecording();
+        return;
+    }
+
+    // D7. demo_toys_act1 (L_Act1_Wangchao, ~10.8s): Dock lamp off/on -> 78deg hinged locker door -> FM radio sweep 89.6 -> 91.4 MHz lock
+    if (QAScenarioName.Equals(TEXT("demo_toys_act1"), ESearchCase::IgnoreCase))
+    {
+        int32 LampIdx = QAFindToyByTag(TEXT("V31_Toy_Lamp_Dock"));
+        if (LampIdx < 0) LampIdx = QAFindToy(0);
+        int32 DoorIdx = QAFindToyByTag(TEXT("V31_Toy_Door_DockLocker"));
+        if (DoorIdx < 0) DoorIdx = QAFindToy(1);
+        int32 RadioIdx = QAFindToyByTag(TEXT("V31_Toy_Radio_Commons"));
+        if (RadioIdx < 0) RadioIdx = QAFindToy(2);
+
+        if (QAStage == 0)
+        {
+            if (LampIdx < 0 || DoorIdx < 0 || RadioIdx < 0) { QAFail(TEXT("act1_toys_missing")); return; }
+            QATeleportFacing(V31Toys[LampIdx].Actor->GetActorLocation(), 165.f, 92.f);
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.65f)
+        {
+            InteractV31Toy(LampIdx); // Real Lumen cabin lights OFF
+            QARecordEvent(TEXT("lamp_off"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 1.25f)
+        {
+            InteractV31Toy(LampIdx); // Real Lumen cabin lights ON
+            QARecordEvent(TEXT("lamp_on"));
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 1.0f)
+        {
+            QATeleportFacing(V31Toys[DoorIdx].Actor->GetActorLocation(), 148.f, 92.f);
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.45f)
+        {
+            InteractV31Toy(DoorIdx); // 78deg hinged door swings open + inner note!
+            QARecordEvent(TEXT("door_open"));
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 2.25f)
+        {
+            QATeleportFacing(V31Toys[RadioIdx].Actor->GetActorLocation(), 138.f, 92.f);
+            InteractV31Toy(RadioIdx);
+            RadioFreqMHz = 89.6f;
+            TuneRadio(0.f);
+            QARecordEvent(TEXT("radio_open"));
+            QAAux = 0;
+            QAAuxF = 0.f;
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6)
+        {
+            QAAuxF += Dt;
+            if (QAAuxF >= 0.22f)
+            {
+                QAAuxF = 0.f;
+                TuneRadio(0.2f);
+                ++QAAux;
+                if (RadioFreqMHz >= 91.35f)
+                {
+                    QARecordEvent(TEXT("radio_lock_914"));
+                    QAStage = 7;
+                    QAStageTimer = 0.f;
+                }
+                else
+                {
+                    QARecordEvent(TEXT("radio_step"));
+                }
+            }
+        }
+        else if (QAStage == 7 && QAStageTimer >= 2.45f)
+        {
+            QAPass(FString::Printf(TEXT("frames=%d RadioFreq=%.1f DoorAlpha=%.2f"), QARecordFrame, RadioFreqMHz, V31Toys[DoorIdx].DoorAlpha));
+            QAStage = 8;
+            QAFinish();
+        }
+        CaptureDemoFrameIfRecording();
+        return;
+    }
+
+    // D8. demo_toys_nursery (L_Medical_Lower, ~5.8s): Face Nursery greenery & mist button 1.2s -> spray mist + Xiao Sui caption -> gentle pan 3.4s
+    if (QAScenarioName.Equals(TEXT("demo_toys_nursery"), ESearchCase::IgnoreCase))
+    {
+        int32 MistIdx = QAFindToyByTag(TEXT("V31_Toy_Mist_Nursery"));
+        if (MistIdx < 0) MistIdx = QAFindToy(3);
+        if (MistIdx < 0) { QAFail(TEXT("nursery_mist_not_found")); return; }
+
+        if (QAStage == 0)
+        {
+            QATeleportFacing(V31Toys[MistIdx].Actor->GetActorLocation(), 155.f, 92.f);
+            QABaseRot = Eyes ? Eyes->GetComponentRotation() : GetControlRotation();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 1.25f)
+        {
+            InteractV31Toy(MistIdx);
+            QARecordEvent(TEXT("nursery_mist_spray"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2)
+        {
+            const float Pan = 9.0f * FMath::SmoothStep(0.f, 3.0f, QAStageTimer);
+            const float PitchOff = 2.0f * FMath::Sin(QAStageTimer * 0.9f);
+            QASetCameraRot(FRotator(QABaseRot.Pitch + PitchOff, QABaseRot.Yaw + Pan, 0.f));
+            if (QAStageTimer >= 3.4f)
+            {
+                QAPass(FString::Printf(TEXT("frames=%d nursery_mist_done=1"), QARecordFrame));
+                QAStage = 3;
+                QAFinish();
+            }
+        }
+        CaptureDemoFrameIfRecording();
         return;
     }
 
