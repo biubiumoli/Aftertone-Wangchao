@@ -1,4 +1,5 @@
 #include "AftertoneInteractable.h"
+#include "AftertoneClinic.h"
 #include "AftertoneStorySubsystem.h"
 #include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"
@@ -72,30 +73,73 @@ void AAftertoneInteractableActor::BeginPlay()
 void AAftertoneInteractableActor::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if (!bSlideOpenWhenUnlocked || !PrimaryMesh)
+
+    bool bStillActive = false;
+
+    if (StatusLightPulseTimer > 0.f)
     {
-        SetActorTickEnabled(false);
-        return;
+        StatusLightPulseTimer = FMath::Max(0.f, StatusLightPulseTimer - DeltaSeconds);
+        if (StatusLight)
+        {
+            const float PulseEnv = FMath::Clamp(StatusLightPulseTimer / 0.85f, 0.f, 1.f);
+            const float Flick = 0.5f + 0.5f * FMath::Sin(StatusLightPulseTimer * 28.f);
+            StatusLight->SetIntensity(BaseStatusLightIntensity + 260.f * PulseEnv * (0.65f + 0.35f * Flick));
+        }
+        if (StatusLightPulseTimer > 0.f)
+        {
+            bStillActive = true;
+        }
+        else if (StatusLight)
+        {
+            StatusLight->SetIntensity(BaseStatusLightIntensity);
+        }
     }
 
-    const FVector TargetLoc = bDoorSlideTargetOpen ? (PrimaryClosedRelLoc + SlideOpenLocalOffset) : PrimaryClosedRelLoc;
-    const FVector Cur = PrimaryMesh->GetRelativeLocation();
-    if (!Cur.Equals(TargetLoc, 0.2f))
+    if (bSlideOpenWhenUnlocked && PrimaryMesh)
     {
-        const FVector Next = FMath::VInterpTo(Cur, TargetLoc, DeltaSeconds, 3.8f);
-        if (Next.Equals(TargetLoc, 0.2f))
+        if (DoorUnlockDelaySec > 0.f)
         {
-            PrimaryMesh->SetRelativeLocation(TargetLoc);
-            SetActorTickEnabled(false);
+            DoorUnlockDelaySec = FMath::Max(0.f, DoorUnlockDelaySec - DeltaSeconds);
+            bStillActive = true;
+            if (DoorUnlockDelaySec <= 0.f && bDoorSlideTargetOpen && !bPlayedSlideHiss)
+            {
+                bPlayedSlideHiss = true;
+                if (!CachedSlideHissSfx)
+                {
+                    CachedSlideHissSfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/V23/Audio/sfx_airlock_seal"));
+                }
+                if (CachedSlideHissSfx)
+                {
+                    UGameplayStatics::PlaySoundAtLocation(this, CachedSlideHissSfx, GetActorLocation(), 0.38f, 1.06f);
+                }
+            }
         }
         else
         {
-            PrimaryMesh->SetRelativeLocation(Next);
+            const FVector TargetLoc = bDoorSlideTargetOpen ? (PrimaryClosedRelLoc + SlideOpenLocalOffset) : PrimaryClosedRelLoc;
+            const FVector Cur = PrimaryMesh->GetRelativeLocation();
+            if (!Cur.Equals(TargetLoc, 0.2f))
+            {
+                const FVector Next = FMath::VInterpTo(Cur, TargetLoc, DeltaSeconds, 4.2f);
+                if (Next.Equals(TargetLoc, 0.2f))
+                {
+                    PrimaryMesh->SetRelativeLocation(TargetLoc);
+                }
+                else
+                {
+                    PrimaryMesh->SetRelativeLocation(Next);
+                    bStillActive = true;
+                }
+            }
+            else
+            {
+                PrimaryMesh->SetRelativeLocation(TargetLoc);
+            }
         }
     }
-    else
+
+    if (!bStillActive)
     {
-        PrimaryMesh->SetRelativeLocation(TargetLoc);
         SetActorTickEnabled(false);
     }
 }
@@ -522,20 +566,32 @@ void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsys
         ? FLinearColor(0.14f, 0.88f, 0.62f, 1.f)
         : FLinearColor(0.95f, 0.30f, 0.12f, 1.f);
 
+    BaseStatusLightIntensity = bUnlocked ? 260.f : 175.f;
+    const bool bJustUnlockedLive = (!bSnapInstant && bPlayUnlockSfx && bUnlocked && !bWasUnlocked);
+
     if (StatusLight)
     {
         StatusLight->SetLightColor(Color);
-        StatusLight->SetIntensity(bUnlocked ? 250.f : 180.f);
+        StatusLight->SetIntensity(BaseStatusLightIntensity);
     }
     if (DynamicLedMat)
     {
         DynamicLedMat->SetVectorParameterValue(TEXT("LedColor"), Color);
     }
 
+    bool bNeedTick = false;
+    if (bSnapInstant)
+    {
+        DoorUnlockDelaySec = 0.f;
+        StatusLightPulseTimer = 0.f;
+        bPlayedSlideHiss = true;
+    }
+
     if (bSlideOpenWhenUnlocked)
     {
         // Separate "interactable/unlocked" from "physically slid open": Relay's door_cradle stays closed & solid as a return portal!
         const bool bPhysicalOpen = bUnlocked && !bRelayCradleReturn;
+        const bool bTargetChanged = (bPhysicalOpen != bDoorSlideTargetOpen);
         bDoorSlideTargetOpen = bPhysicalOpen;
         const FVector TargetLoc = bPhysicalOpen ? (PrimaryClosedRelLoc + SlideOpenLocalOffset) : PrimaryClosedRelLoc;
         if (PrimaryMesh)
@@ -544,16 +600,25 @@ void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsys
             if (bSnapInstant)
             {
                 PrimaryMesh->SetRelativeLocation(TargetLoc);
-                SetActorTickEnabled(false);
             }
-            else
+            else if (!PrimaryMesh->GetRelativeLocation().Equals(TargetLoc, 0.2f))
             {
-                SetActorTickEnabled(!PrimaryMesh->GetRelativeLocation().Equals(TargetLoc, 0.2f));
+                if (bJustUnlockedLive && bPhysicalOpen)
+                {
+                    // Stage 1 mechanical bolt-release beat before armored door slides open!
+                    DoorUnlockDelaySec = 0.22f;
+                    bPlayedSlideHiss = false;
+                }
+                else if (bTargetChanged || !bPhysicalOpen)
+                {
+                    DoorUnlockDelaySec = 0.f;
+                }
+                bNeedTick = true;
             }
-        }
-        else
-        {
-            SetActorTickEnabled(false);
+            else if (!bPhysicalOpen)
+            {
+                DoorUnlockDelaySec = 0.f;
+            }
         }
         if (FocusVolume)
         {
@@ -561,16 +626,37 @@ void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsys
         }
     }
 
-    if (bPlayUnlockSfx && bUnlocked && !bWasUnlocked)
+    if (bJustUnlockedLive)
     {
+        StatusLightPulseTimer = 0.85f;
+        bNeedTick = true;
         if (!CachedUnlockSfx)
         {
             CachedUnlockSfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/sfx_door_unlock"));
         }
         if (CachedUnlockSfx)
         {
-            UGameplayStatics::PlaySoundAtLocation(this, CachedUnlockSfx, GetActorLocation(), 0.85f);
+            UGameplayStatics::PlaySoundAtLocation(this, CachedUnlockSfx, GetActorLocation(), 0.88f);
+        }
+        if (APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0))
+        {
+            if (AAftertoneClinicCharacter* PlayerChar = Cast<AAftertoneClinicCharacter>(PlayerPawn))
+            {
+                const float Dist = FVector::Dist(PlayerChar->GetActorLocation(), GetActorLocation());
+                if (Dist <= 1400.f)
+                {
+                    const float Scale = FMath::Lerp(0.18f, 0.08f, FMath::Clamp(Dist / 1400.f, 0.f, 1.f));
+                    PlayerChar->AddCameraShake(Scale);
+                }
+            }
         }
     }
+
+    if (StatusLightPulseTimer > 0.f || DoorUnlockDelaySec > 0.f)
+    {
+        bNeedTick = true;
+    }
+
+    SetActorTickEnabled(bNeedTick);
     bWasUnlocked = bUnlocked;
 }

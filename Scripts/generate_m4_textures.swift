@@ -55,7 +55,7 @@ savePNG("T_Lift_BreakerPanel.png", makeCanvas(1440, 960) { cg, w, h in
     cg.fill(CGRect(x: 0, y: 0, width: w, height: h))
     NSColor(red: 0.78, green: 0.44, blue: 0.10, alpha: 1).setFill()
     cg.fill(CGRect(x: 0, y: 0, width: w, height: 140))
-    drawText("望潮号货运升降井 // PWR-06 // 高压母线配电柜", x: 56, y: 40, w: w - 112, h: 72,
+    drawText("望潮号货运升降井 // PWR/06 // 48V 直流母线配电柜", x: 56, y: 40, w: w - 112, h: 72,
              size: 46, color: NSColor(red: 0.06, green: 0.07, blue: 0.08, alpha: 1), bold: true)
 
     NSColor(red: 0.30, green: 0.38, blue: 0.40, alpha: 1).setStroke()
@@ -64,7 +64,7 @@ savePNG("T_Lift_BreakerPanel.png", makeCanvas(1440, 960) { cg, w, h in
 
     drawText("跳闸诊断与复电规程", x: 76, y: 208, w: w - 152, h: 56, size: 38,
              color: NSColor(red: 0.96, green: 0.78, blue: 0.32, alpha: 1), bold: true)
-    drawText("第一阶段 · 绝缘电阻排查（安全阈值 ≥ 6.0 MΩ）\n  逐一测量四条支路绝缘阻值，拉闸隔离漏电故障支路，解除保护跳闸。\n\n第二阶段 · 双母线负载均衡（总健康负载 16 A）\n  将 制动线圈 (6 A)、升降伺服 (4 A)、导轨磁锁 (3 A)、冷却循环 (3 A)\n  合理分摊至 母线 A（上限 9 A）与 母线 B（上限 7 A）后合闸起升。\n\n※ 复电后，井下封存着事故黑匣母盘的档案货台将自动升至甲板平层。",
+    drawText("第一阶段 · 绝缘电阻排查（安全阈值 ≥ 5.0 MΩ）\n  用兆欧表逐一测量四条支路对地绝缘，拉闸隔离漏电故障支路，解除保护跳闸。\n\n第二阶段 · 48V 直流母线功率减载（I = P / 48V，上限 30.0 A = 1440 W）\n  按右侧墙面铭牌核算各支路功率，断开非必要大功率负载，将总电流减载至\n  30.0 A 以内（健康工作负载 25.0 A / 1200 W）后合闸起升。\n\n※ 复电后，井下封存着事故黑匣母盘的档案货台将自动升至甲板平层。",
              x: 76, y: 294, w: w - 152, h: 520, size: 32, color: NSColor(white: 0.91, alpha: 1), lineSpacing: 14)
 })
 

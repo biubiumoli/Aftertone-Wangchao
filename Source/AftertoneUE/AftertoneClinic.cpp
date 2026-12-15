@@ -137,13 +137,14 @@ AAftertoneClinicCharacter::AAftertoneClinicCharacter()
     // Keep spotlight safely inside the 34cm collision capsule (never clips walls) and strictly on Channel 0
     // while FP hands/sleeves live on Channel 1 (lit by real-time Lumen GI + FPRimFillLight) -> ZERO self-blowout!
     TacticalFlashlight->SetRelativeLocation(FVector(16.f, -8.5f, -5.0f));
-    TacticalFlashlight->SetLightColor(FLinearColor(1.0f, 0.94f, 0.84f));
+    TacticalFlashlight->SetLightColor(FLinearColor(1.0f, 0.93f, 0.82f));
     TacticalFlashlight->SetIntensityUnits(ELightUnits::Lumens);
     TacticalFlashlight->SetIntensity(0.f);
-    TacticalFlashlight->SetInnerConeAngle(15.0f);
-    TacticalFlashlight->SetOuterConeAngle(34.0f);
-    TacticalFlashlight->SetAttenuationRadius(1650.f);
-    TacticalFlashlight->SetVolumetricScatteringIntensity(1.65f);
+    TacticalFlashlight->SetInnerConeAngle(14.0f);
+    TacticalFlashlight->SetOuterConeAngle(36.0f);
+    TacticalFlashlight->SetAttenuationRadius(1500.f);
+    TacticalFlashlight->SetVolumetricScatteringIntensity(1.85f);
+    TacticalFlashlight->SetSpecularScale(0.45f);
     TacticalFlashlight->LightingChannels.bChannel0 = true;
     TacticalFlashlight->LightingChannels.bChannel1 = false;
     TacticalFlashlight->SetCastShadows(true);
@@ -440,6 +441,21 @@ void AAftertoneClinicCharacter::BeginPlay()
         {
             RelayCopperSealActor = A;
             CopperSealRaisedLoc = A->GetActorLocation();
+        }
+        if (bIsRelayUpperLevel && (A->Tags.Contains(FName(TEXT("LiftOverhead"))) || A->GetName().Contains(TEXT("LiftOverhead"), ESearchCase::IgnoreCase)))
+        {
+            LiftOverheadLight = A->FindComponentByClass<URectLightComponent>();
+        }
+        else if (bIsRelayUpperLevel && !LiftOverheadLight.IsValid())
+        {
+            if (URectLightComponent* FallbackLiftRect = A->FindComponentByClass<URectLightComponent>())
+            {
+                const FVector RL = A->GetActorLocation();
+                if (RL.X < -100.f && RL.Z > 220.f)
+                {
+                    LiftOverheadLight = FallbackLiftRect;
+                }
+            }
         }
         if (A->Tags.Contains(FName(TEXT("OuterDishRotator"))))
         {
@@ -801,8 +817,35 @@ void AAftertoneClinicCharacter::BeginPlay()
             }
         }
 
+        // Snapshot LiftOverheadLight baseline strictly AFTER selecting the final light actor in the loop!
+        if (LiftOverheadLight.IsValid() && !bSavedLiftLightInit)
+        {
+            bSavedLiftLightInit = true;
+            LiftLightInitColor = LiftOverheadLight->GetLightColor();
+            bLiftLightInitUseTemp = LiftOverheadLight->bUseTemperature;
+            LiftLightInitTemp = LiftOverheadLight->Temperature;
+            LiftLightInitIntensity = LiftOverheadLight->Intensity;
+        }
         // Start Cargo Lift Platform lowered 220 cm down in shaft if circuit is not yet solved!
         const bool bRaised = Story && Story->HasFlag(TEXT("circuit"));
+        bLastLiftPowered = bRaised;
+        LiftPowerSurgeTimer = 0.f;
+        if (LiftOverheadLight.IsValid() && bSavedLiftLightInit && LiftLightInitIntensity > 1.f)
+        {
+            if (bRaised)
+            {
+                LiftOverheadLight->SetUseTemperature(bLiftLightInitUseTemp);
+                LiftOverheadLight->SetTemperature(LiftLightInitTemp);
+                LiftOverheadLight->SetLightColor(LiftLightInitColor);
+                LiftOverheadLight->SetIntensity(LiftLightInitIntensity * 1.12f);
+            }
+            else
+            {
+                LiftOverheadLight->SetUseTemperature(false);
+                LiftOverheadLight->SetLightColor(FLinearColor(1.0f, 0.56f, 0.22f, 1.0f));
+                LiftOverheadLight->SetIntensity(LiftLightInitIntensity * 0.38f);
+            }
+        }
         if (RelayLiftPlatformActor.IsValid() && !bRaised)
         {
             RelayLiftPlatformActor->SetActorLocation(LiftPlatformRaisedLoc - FVector(0.f, 0.f, 220.f));
@@ -843,21 +886,68 @@ void AAftertoneClinicCharacter::BeginPlay()
             Story->MarkOpeningPlayed();
             if (bIsMedicalLowerLevel)
             {
-                Story->SetFlag(TEXT("rescuedLiang"));
-                Story->SetFlag(TEXT("resonance"));
-                Story->SetFlag(TEXT("nursery"));
+                if (!PreviewMode.Contains(TEXT("pumps_door")))
+                {
+                    Story->SetFlag(TEXT("rescuedLiang"));
+                    Story->SetFlag(TEXT("resonance"));
+                    if (PreviewMode.Contains(TEXT("cradle_bay")))
+                    {
+                        Story->SetFlag(TEXT("boarded"));
+                    }
+                    else
+                    {
+                        Story->SetFlag(TEXT("nursery"));
+                    }
+                }
                 RefreshM3CastVisibility();
+                RefreshAllInteractables(false, true);
             }
             if (PreviewMode.Contains(TEXT("rec")))
             {
                 Story->SetRecLampOn(true);
             }
         }
-        // Position camera deterministically for each v2.3 live Metal GPU preview angle (mouse drift locked!)
-        if (PreviewMode.Contains(TEXT("dock")))
+        // Position camera deterministically for each v2.3/v2.3.4 live Metal GPU preview angle (mouse drift locked!)
+        if (PreviewMode.Contains(TEXT("dock_locker")))
+        {
+            SetActorLocation(FVector(-770.f, 55.f, 92.f));
+            V23PreviewRot = FRotator(-4.f, 108.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("dock")))
         {
             SetActorLocation(FVector(-660.f, 40.f, 92.f));
             V23PreviewRot = FRotator(-6.f, -38.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("pumps_door_close")))
+        {
+            // Hero close-up on the rebuilt 5,146-poly aerospace bulkhead door!
+            SetActorLocation(FVector(-255.f, -12.f, 96.f));
+            V23PreviewRot = FRotator(-3.f, 4.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("pumps_door")))
+        {
+            // Exact angle matching user screenshot: standing west of the maintenance well looking across tubular handrails at bulkhead door & wall!
+            SetActorLocation(FVector(-665.f, -80.f, 94.f));
+            V23PreviewRot = FRotator(-5.f, 8.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("cradle_bay")))
+        {
+            SetActorLocation(FVector(910.f, 0.f, 92.f));
+            V23PreviewRot = FRotator(-5.f, 0.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("clinic_cenyao")))
+        {
+            if (Story) Story->SetFlag(TEXT("awakened"));
+            bWakeTriggered = true;
+            bInSeatedIdle = true;
+            if (ActiveCenYaoPlayer) JumpMasterToRange(504, 624, true, false);
+            SetActorLocation(FVector(-120.f, 95.f, 92.f));
+            V23PreviewRot = FRotator(-9.f, -38.f, 0.f);
+        }
+        else if (PreviewMode.Contains(TEXT("lift_pwr06")))
+        {
+            SetActorLocation(FVector(-580.f, 130.f, 92.f));
+            V23PreviewRot = FRotator(-4.f, 98.f, 0.f);
         }
         else if (PreviewMode.Contains(TEXT("winch")))
         {
@@ -886,7 +976,7 @@ void AAftertoneClinicCharacter::BeginPlay()
         if (PreviewMode.Contains(TEXT("flash")))
         {
             bFlashlightOn = true;
-            if (TacticalFlashlight) TacticalFlashlight->SetIntensity(4200.f);
+            if (TacticalFlashlight) TacticalFlashlight->SetIntensity(1950.f);
             if (FPFlashlightMesh) FPFlashlightMesh->SetVisibility(true);
             if (FPArmsHands && FPAnimFlashlight)
             {
@@ -2352,8 +2442,21 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     AcousticReading = FAftertoneAcousticReading();
     EmotionalBreathTimer = 0.f;
     CinemaLetterboxAlpha = 0.f;
+    InspectDofAlpha = 0.f;
     ZoomDofAlpha = 0.f;
     ContactFocusAlpha = 0.f;
+    ConsoleFocusAlpha = 0.f;
+    LiftPowerSurgeTimer = 0.f;
+    if (Eyes)
+    {
+        Eyes->PostProcessBlendWeight = 0.f;
+        FPostProcessSettings& PP = Eyes->PostProcessSettings;
+        PP.bOverride_DepthOfFieldFocalDistance = false;
+        PP.bOverride_DepthOfFieldFstop = false;
+        PP.bOverride_DepthOfFieldSensorWidth = false;
+        PP.bOverride_VignetteIntensity = false;
+        PP.bOverride_ColorSaturation = false;
+    }
     MoveAccelPitchDeg = 0.f;
     CrouchSettlePitchDeg = 0.f;
     DoorThresholdCooldown = 2.0f;
@@ -2417,6 +2520,24 @@ void AAftertoneClinicCharacter::ApplyRestoredWorldState(FName RestoredRoom)
     else if (bIsRelayUpperLevel)
     {
         const bool bRaised = Story->HasFlag(TEXT("circuit"));
+        bLastLiftPowered = bRaised;
+        LiftPowerSurgeTimer = 0.f;
+        if (LiftOverheadLight.IsValid() && bSavedLiftLightInit && LiftLightInitIntensity > 1.f)
+        {
+            if (bRaised)
+            {
+                LiftOverheadLight->SetUseTemperature(bLiftLightInitUseTemp);
+                LiftOverheadLight->SetTemperature(LiftLightInitTemp);
+                LiftOverheadLight->SetLightColor(LiftLightInitColor);
+                LiftOverheadLight->SetIntensity(LiftLightInitIntensity * 1.12f);
+            }
+            else
+            {
+                LiftOverheadLight->SetUseTemperature(false);
+                LiftOverheadLight->SetLightColor(FLinearColor(1.0f, 0.56f, 0.22f, 1.0f));
+                LiftOverheadLight->SetIntensity(LiftLightInitIntensity * 0.38f);
+            }
+        }
         if (RelayLiftPlatformActor.IsValid())
         {
             RelayLiftPlatformActor->SetActorLocation(bRaised ? LiftPlatformRaisedLoc : (LiftPlatformRaisedLoc - FVector(0.f, 0.f, 220.f)));
@@ -2569,6 +2690,7 @@ void AAftertoneClinicCharacter::HandleQuickLoad()
         bPauseMenuOpen = false;
         bJournalOpen = false;
         ResetTransientPresentation();
+        RefreshAllInteractables(false, true);
         OnRequestTravel(DestMap);
         return;
     }
@@ -2665,6 +2787,51 @@ void AAftertoneClinicCharacter::UpdateM4RelayMachinery(float DeltaSeconds)
 
     // 1. Cargo Lift Platform & Copper Seal smoothly rise 220 cm from dark shaft pit upon circuit energize!
     const bool bRaised = Story->HasFlag(TEXT("circuit"));
+    if (LiftOverheadLight.IsValid() && bSavedLiftLightInit && LiftLightInitIntensity > 1.f)
+    {
+        if (bRaised && !bLastLiftPowered)
+        {
+            bLastLiftPowered = true;
+            LiftPowerSurgeTimer = 1.35f;
+            AddCameraShake(0.24f);
+        }
+        else if (!bRaised && bLastLiftPowered)
+        {
+            bLastLiftPowered = false;
+            LiftPowerSurgeTimer = 0.f;
+        }
+
+        const float T = GetWorld()->GetTimeSeconds();
+        if (bRaised)
+        {
+            if (LiftPowerSurgeTimer > 0.f)
+            {
+                LiftPowerSurgeTimer = FMath::Max(0.f, LiftPowerSurgeTimer - DeltaSeconds);
+                const float Prog = 1.0f - (LiftPowerSurgeTimer / 1.35f);
+                const float SurgeFlick = (Prog < 0.55f)
+                    ? (0.45f + 0.85f * FMath::Abs(FMath::Sin(Prog * 19.0f)))
+                    : FMath::Lerp(1.38f, 1.12f, (Prog - 0.55f) / 0.45f);
+                LiftOverheadLight->SetUseTemperature(bLiftLightInitUseTemp);
+                LiftOverheadLight->SetTemperature(LiftLightInitTemp);
+                LiftOverheadLight->SetLightColor(LiftLightInitColor);
+                LiftOverheadLight->SetIntensity(LiftLightInitIntensity * SurgeFlick);
+            }
+            else
+            {
+                LiftOverheadLight->SetUseTemperature(bLiftLightInitUseTemp);
+                LiftOverheadLight->SetTemperature(LiftLightInitTemp);
+                LiftOverheadLight->SetLightColor(LiftLightInitColor);
+                LiftOverheadLight->SetIntensity(LiftLightInitIntensity * 1.12f);
+            }
+        }
+        else
+        {
+            const float StandbyFlick = 0.96f + 0.04f * FMath::Sin(T * 11.5f);
+            LiftOverheadLight->SetUseTemperature(false);
+            LiftOverheadLight->SetLightColor(FLinearColor(1.0f, 0.56f, 0.22f, 1.0f));
+            LiftOverheadLight->SetIntensity(LiftLightInitIntensity * 0.38f * StandbyFlick);
+        }
+    }
     if (RelayLiftPlatformActor.IsValid())
     {
         const FVector TargetLoc = bRaised ? LiftPlatformRaisedLoc : (LiftPlatformRaisedLoc - FVector(0.f, 0.f, 220.f));
@@ -3272,7 +3439,7 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
             FlashlightWarmupAlpha = 0.f;
         }
         const float WarmCurve = FMath::SmoothStep(0.f, 1.f, FlashlightWarmupAlpha);
-        const float TargetLumens = (bFlashlightOn && bVisible) ? (3800.f * WarmCurve) : 0.f;
+        const float TargetLumens = (bFlashlightOn && bVisible) ? (1950.f * WarmCurve) : 0.f;
         const float CurLumens = TacticalFlashlight->Intensity;
         TacticalFlashlight->SetIntensity(FMath::FInterpTo(CurLumens, TargetLumens, DeltaSeconds, 24.f));
         FlashlightLagRot = FMath::RInterpTo(FlashlightLagRot, Eyes->GetComponentRotation(), DeltaSeconds, 14.5f);
@@ -4005,6 +4172,7 @@ void AAftertoneClinicCharacter::OnStoryStateChanged()
         {
             bLastRouteWasEmpty = false;
             PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_fuse_weld"), 0.92f);
+            AddCameraShake(0.22f);
         }
         if (bLastDuplexWasFalse && Story->HasFlag(TEXT("duplex")))
         {
@@ -4014,7 +4182,7 @@ void AAftertoneClinicCharacter::OnStoryStateChanged()
     }
     RefreshM3CastVisibility();
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
-    RefreshAllInteractables(true);
+    RefreshAllInteractables(!bV23PreviewMode, bV23PreviewMode);
     UpdateCursorMode();
 }
 
@@ -4117,8 +4285,8 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
     if (!Eyes) return;
 
     const float TargetFov = IsInspectingProp() ? 50.f
-        : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 61.f : 67.f));
-    Eyes->SetFieldOfView(FMath::FInterpTo(Eyes->FieldOfView, TargetFov, DeltaSeconds, 8.5f));
+        : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 59.f : 67.f));
+    Eyes->SetFieldOfView(FMath::FInterpTo(Eyes->FieldOfView, TargetFov, DeltaSeconds, 7.5f));
 
     // Aspect-safe 2.39:1 cinematic letterbox ONLY during staged Clinic Cen Yao awakening (never on normal dialogue or MP4 cinema)
     const bool bStagedAwakening = bIsClinicLevel && bWakeTriggered && !bInSeatedIdle
@@ -4147,8 +4315,9 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
 
     const bool bContactMode = (Story && Story->GetEarpieceMode() == EAftertoneEarpieceMode::ContactMic && bFreeWalk);
     ContactFocusAlpha = FMath::FInterpTo(ContactFocusAlpha, bContactMode ? 1.0f : 0.0f, DeltaSeconds, 5.5f);
+    ConsoleFocusAlpha = FMath::FInterpTo(ConsoleFocusAlpha, (bConsoleOpen && !bWindowConsole) ? 1.0f : 0.0f, DeltaSeconds, 6.5f);
 
-    const float CombinedWeight = FMath::Max3(InspectDofAlpha, ZoomDofAlpha, ContactFocusAlpha);
+    const float CombinedWeight = FMath::Max(FMath::Max3(InspectDofAlpha, ZoomDofAlpha, ContactFocusAlpha), ConsoleFocusAlpha);
     FPostProcessSettings& PP = Eyes->PostProcessSettings;
     if (CombinedWeight <= 0.005f)
     {
@@ -4161,7 +4330,7 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
         return;
     }
 
-    Eyes->PostProcessBlendWeight = 1.0f;
+    Eyes->PostProcessBlendWeight = FMath::Clamp(CombinedWeight, 0.f, 1.f);
     const bool bNeedDof = (InspectDofAlpha > 0.01f || ZoomDofAlpha > 0.01f);
     PP.bOverride_DepthOfFieldFocalDistance = bNeedDof;
     PP.bOverride_DepthOfFieldFstop = bNeedDof;
@@ -4183,7 +4352,7 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
     }
 
     PP.bOverride_VignetteIntensity = true;
-    PP.VignetteIntensity = 0.30f + 0.18f * InspectDofAlpha + 0.10f * ZoomDofAlpha + 0.08f * ContactFocusAlpha;
+    PP.VignetteIntensity = 0.30f + 0.18f * InspectDofAlpha + 0.10f * ZoomDofAlpha + 0.08f * ContactFocusAlpha + 0.14f * ConsoleFocusAlpha;
 
     const bool bNeedSat = (ContactFocusAlpha > 0.01f);
     PP.bOverride_ColorSaturation = bNeedSat;

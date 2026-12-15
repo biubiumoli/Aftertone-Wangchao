@@ -3346,7 +3346,7 @@ void SAftertoneHUD::RebuildTapeEditPanel()
     [
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 12.f, 0.f)).VAlign(VAlign_Center)
-        [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(Amber).Text(FText::FromString(TEXT("声纹档案库 // MAG/09 · 16 秒复录与 1kHz 覆写台（只读母盘）"))) ]
+        [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(Amber).AutoWrapText(true).Text(FText::FromString(TEXT("声纹档案库 // MAG/09 · 16 秒复录与 1kHz 覆写台"))) ]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.20f, 0.24f, 0.25f, 1.f))

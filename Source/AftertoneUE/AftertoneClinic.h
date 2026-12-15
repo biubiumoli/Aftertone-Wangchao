@@ -63,6 +63,7 @@ public:
     bool CanSubmitDialogueInput() const;
     bool CanUseWorldInteraction() const;
     void SubmitChoiceFromUI(FName ChoiceId);
+    void AddCameraShake(float Trauma);
     FString GetInspectTitle() const;
     FString GetInspectReadout() const;
     FString GetInspectHintBar() const;
@@ -173,7 +174,6 @@ private:
     void UpdateFirstPersonArms(float DeltaSeconds, float Speed2D, bool bFreeWalk);
     void UpdateTactileFootstepsAndShake(float DeltaSeconds, float Speed2D, bool bFreeWalk, bool bInVent);
     void UpdateAirlockTransition(float DeltaSeconds);
-    void AddCameraShake(float Trauma);
     void PlaySurfaceFootstep(bool bInVent);
     void RefreshFPDeviceMaterials();
 
@@ -332,6 +332,18 @@ private:
 
     FVector LiftPlatformRaisedLoc = FVector::ZeroVector;
     FVector CopperSealRaisedLoc = FVector::ZeroVector;
+
+    // Cached M4 dynamic 48V Lift Shaft overhead power-up lighting (standby -> surge -> steady!)
+    UPROPERTY(Transient)
+    TWeakObjectPtr<URectLightComponent> LiftOverheadLight;
+    bool bSavedLiftLightInit = false;
+    FLinearColor LiftLightInitColor = FLinearColor::White;
+    bool bLiftLightInitUseTemp = false;
+    float LiftLightInitTemp = 4500.f;
+    float LiftLightInitIntensity = 0.f;
+    bool bLastLiftPowered = false;
+    float LiftPowerSurgeTimer = 0.f;
+    float ConsoleFocusAlpha = 0.f;
 
     // Cached M3 living skeletal actors (Liang Qiu, Xiao Sui, 6 children, Cen Yao pod)
     struct FM3CastEntry

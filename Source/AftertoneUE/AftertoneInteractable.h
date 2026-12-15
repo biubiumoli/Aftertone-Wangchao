@@ -80,9 +80,15 @@ protected:
 private:
     bool bWasUnlocked = false;
     bool bDoorSlideTargetOpen = false;
+    bool bPlayedSlideHiss = false;
+    float DoorUnlockDelaySec = 0.f;
+    float StatusLightPulseTimer = 0.f;
+    float BaseStatusLightIntensity = 180.f;
     FVector PrimaryClosedRelLoc = FVector::ZeroVector;
     UPROPERTY(Transient)
     UMaterialInstanceDynamic* DynamicLedMat = nullptr;
     UPROPERTY(Transient)
     TObjectPtr<USoundBase> CachedUnlockSfx;
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> CachedSlideHissSfx;
 };
