@@ -842,6 +842,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
 
     const FLinearColor PanelBg(0.018f, 0.038f, 0.048f, 0.68f);
     const FLinearColor PanelBgDeep(0.014f, 0.030f, 0.040f, 0.86f);
+    const FLinearColor PanelBgDiegetic(0.012f, 0.026f, 0.036f, 0.74f);
     const FLinearColor AccentTeal(0.36f, 0.84f, 0.82f, 1.f);
     const FLinearColor AccentAmber(0.95f, 0.72f, 0.28f, 1.f);
     const FLinearColor TextPrimary(0.93f, 0.95f, 0.94f, 1.f);
@@ -1352,7 +1353,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(760.f)[ SAssignNew(DuplexBodyBox, SVerticalBox) ],
-                    PanelBgDeep, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
+                    PanelBgDiegetic, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
             ]
         ]
 
@@ -1374,7 +1375,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(840.f)[ SAssignNew(PressureBodyBox, SVerticalBox) ],
-                    PanelBgDeep, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
+                    PanelBgDiegetic, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
             ]
         ]
 
@@ -1396,7 +1397,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(760.f)[ SAssignNew(ResonanceBodyBox, SVerticalBox) ],
-                    PanelBgDeep, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
+                    PanelBgDiegetic, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
             ]
         ]
 
@@ -1418,7 +1419,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(700.f)[ SAssignNew(LampBodyBox, SVerticalBox) ],
-                    PanelBgDeep, AccentAmber, FMargin(28.f, 22.f), 8.5f, 14.f)
+                    PanelBgDiegetic, AccentAmber, FMargin(28.f, 22.f), 8.5f, 14.f)
             ]
         ]
 
@@ -1440,7 +1441,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(840.f)[ SAssignNew(CircuitBodyBox, SVerticalBox) ],
-                    PanelBgDeep, AccentAmber, FMargin(28.f, 22.f), 8.5f, 14.f)
+                    PanelBgDiegetic, AccentAmber, FMargin(28.f, 22.f), 8.5f, 14.f)
             ]
         ]
 
@@ -1462,7 +1463,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(840.f)[ SAssignNew(SignalBodyBox, SVerticalBox) ],
-                    PanelBgDeep, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
+                    PanelBgDiegetic, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
             ]
         ]
 
@@ -1484,7 +1485,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(760.f)[ SAssignNew(PipeBodyBox, SVerticalBox) ],
-                    PanelBgDeep, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
+                    PanelBgDiegetic, AccentTeal, FMargin(28.f, 22.f), 8.5f, 14.f)
             ]
         ]
 
@@ -1506,7 +1507,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(840.f)[ SAssignNew(TapeEditBodyBox, SVerticalBox) ],
-                    PanelBgDeep, AccentAmber, FMargin(28.f, 22.f), 8.5f, 14.f)
+                    PanelBgDiegetic, AccentAmber, FMargin(28.f, 22.f), 8.5f, 14.f)
             ]
         ]
 

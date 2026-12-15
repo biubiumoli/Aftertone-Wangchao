@@ -344,6 +344,9 @@ private:
     bool bLastLiftPowered = false;
     float LiftPowerSurgeTimer = 0.f;
     float ConsoleFocusAlpha = 0.f;
+    float ConsoleLeanOffsetX = 0.f;
+    float FlashlightProxGain = 1.f;
+    float FlashlightPolitePitchDeg = 0.f;
 
     // Cached M3 living skeletal actors (Liang Qiu, Xiao Sui, 6 children, Cen Yao pod)
     struct FM3CastEntry

@@ -1628,6 +1628,13 @@ void AAftertoneClinicCharacter::HandleValveTurned(int32 ValveIdx)
 
 void AAftertoneClinicCharacter::HandleVentTeleport(bool bEnteringVent)
 {
+    PlayOneShotSfx(bEnteringVent ? TEXT("/Game/Audio/SFX/sfx_door_unlock") : TEXT("/Game/V23/Audio/sfx_airlock_seal"), 0.72f);
+    PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_hand_rustle"), 0.60f);
+    AddCameraShake(0.26f);
+    if (!(Story && Story->IsWalkthroughActive()))
+    {
+        CrouchSettlePitchDeg = bEnteringVent ? -4.2f : 3.2f;
+    }
     if (bEnteringVent)
     {
         if (UCapsuleComponent* Cap = GetCapsuleComponent())
@@ -2446,6 +2453,9 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     ZoomDofAlpha = 0.f;
     ContactFocusAlpha = 0.f;
     ConsoleFocusAlpha = 0.f;
+    ConsoleLeanOffsetX = 0.f;
+    FlashlightProxGain = 1.f;
+    FlashlightPolitePitchDeg = 0.f;
     LiftPowerSurgeTimer = 0.f;
     if (Eyes)
     {
@@ -3439,10 +3449,71 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
             FlashlightWarmupAlpha = 0.f;
         }
         const float WarmCurve = FMath::SmoothStep(0.f, 1.f, FlashlightWarmupAlpha);
-        const float TargetLumens = (bFlashlightOn && bVisible) ? (1950.f * WarmCurve) : 0.f;
+        // Real-time adaptive proximity auto-dimming & polite beam-dip: prevents close-range wall & character face blowout!
+        float DesiredProxGain = 1.f;
+        float DesiredPolitePitch = 0.f;
+        if (bFlashlightOn && bVisible && GetWorld())
+        {
+            const FVector Start = Eyes->GetComponentLocation();
+            const FVector Fwd = Eyes->GetForwardVector();
+            const FVector End = Start + Fwd * 240.f;
+            FCollisionQueryParams Params(SCENE_QUERY_STAT(AftertoneFlashProx), false, this);
+            FHitResult Hit;
+            if (GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+            {
+                const AActor* HitActor = Hit.GetActor();
+                const bool bHitChar = HitActor && (
+                    HitActor->FindComponentByClass<USkeletalMeshComponent>() != nullptr
+                    || HitActor->GetName().Contains(TEXT("Cast_"), ESearchCase::IgnoreCase)
+                    || HitActor->GetName().Contains(TEXT("CenYao"), ESearchCase::IgnoreCase));
+                if (bHitChar)
+                {
+                    const float TProx = FMath::Clamp((Hit.Distance - 125.f) / 145.f, 0.f, 1.f);
+                    DesiredProxGain = FMath::Lerp(0.045f, 1.0f, TProx);
+                    DesiredPolitePitch = FMath::Lerp(-14.f, 0.f, TProx);
+                }
+                else
+                {
+                    const float TProx = FMath::Clamp((Hit.Distance - 70.f) / 140.f, 0.f, 1.f);
+                    DesiredProxGain = FMath::Lerp(0.28f, 1.0f, TProx);
+                }
+            }
+            // Direct cone-proximity check against cached NO_COLLISION living cast (Liang Qiu, Xiao Sui, children)
+            for (const FM3CastEntry& Entry : M3CastEntries)
+            {
+                const AActor* CastActor = Entry.Actor.Get();
+                if (!CastActor || CastActor->IsHidden()) continue;
+                const FVector HeadPos = CastActor->GetActorLocation() + FVector(0.f, 0.f, Entry.bIsLiang ? 132.f : 92.f);
+                const FVector ToChar = HeadPos - Start;
+                const float Dist = ToChar.Size();
+                if (Dist > 1.f && Dist < 280.f)
+                {
+                    const float CosAng = FVector::DotProduct(Fwd, ToChar / Dist);
+                    if (CosAng > 0.62f)
+                    {
+                        const float TChar = FMath::Clamp((Dist - 125.f) / 155.f, 0.f, 1.f);
+                        const float CharGain = FMath::Lerp(0.045f, 1.0f, TChar);
+                        const float CharPitch = FMath::Lerp(-14.f, 0.f, TChar);
+                        if (CharGain < DesiredProxGain)
+                        {
+                            DesiredProxGain = CharGain;
+                        }
+                        if (CharPitch < DesiredPolitePitch)
+                        {
+                            DesiredPolitePitch = CharPitch;
+                        }
+                    }
+                }
+            }
+        }
+        FlashlightProxGain = FMath::FInterpTo(FlashlightProxGain, DesiredProxGain, DeltaSeconds, 12.f);
+        FlashlightPolitePitchDeg = FMath::FInterpTo(FlashlightPolitePitchDeg, DesiredPolitePitch, DeltaSeconds, 10.f);
+        const float TargetLumens = (bFlashlightOn && bVisible) ? (1950.f * WarmCurve * FlashlightProxGain) : 0.f;
         const float CurLumens = TacticalFlashlight->Intensity;
         TacticalFlashlight->SetIntensity(FMath::FInterpTo(CurLumens, TargetLumens, DeltaSeconds, 24.f));
-        FlashlightLagRot = FMath::RInterpTo(FlashlightLagRot, Eyes->GetComponentRotation(), DeltaSeconds, 14.5f);
+        FRotator DesiredFlashRot = Eyes->GetComponentRotation();
+        DesiredFlashRot.Pitch += FlashlightPolitePitchDeg;
+        FlashlightLagRot = FMath::RInterpTo(FlashlightLagRot, DesiredFlashRot, DeltaSeconds, 14.5f);
         TacticalFlashlight->SetWorldRotation(FlashlightLagRot);
     }
 }
@@ -3905,15 +3976,46 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
     }
     if (AmbientVentAudio.IsValid() && (!Story || !Story->IsEndingActive()))
     {
-        const float TargetAmbVol = bStrongFocus ? 0.14f : (bContact ? 0.25f : 1.0f);
-        AmbientVentAudio->SetVolumeMultiplier(FMath::FInterpTo(AmbientVentAudio->VolumeMultiplier, TargetAmbVol, DeltaSeconds, 5.f));
-        // D4 Flag-derived acoustic ambience shift in Act 1 Commons after choosing A-route vs B-route
-        if (bIsAct1Level && Story)
+        float TargetAmbVol = bStrongFocus ? 0.14f : (bContact ? 0.25f : 1.0f);
+        float TargetPitch = 1.0f;
+        if (Story)
         {
-            const FName R = Story->GetRoute();
-            const float TargetPitch = (R == TEXT("medical")) ? 0.96f : ((R == TEXT("relay")) ? 1.06f : 1.0f);
-            AmbientVentAudio->SetPitchMultiplier(FMath::FInterpTo(AmbientVentAudio->PitchMultiplier, TargetPitch, DeltaSeconds, 2.0f));
+            if (Story->IsInsideVentTunnel())
+            {
+                TargetAmbVol *= 1.32f;
+                TargetPitch = 1.15f;
+            }
+            else if (bIsAct1Level)
+            {
+                // D4 Flag-derived acoustic ambience shift in Act 1 Commons after choosing A-route vs B-route
+                const FName R = Story->GetRoute();
+                TargetPitch = (R == TEXT("medical")) ? 0.96f : ((R == TEXT("relay")) ? 1.06f : 1.0f);
+                if (Story->GetCurrentRoom() == TEXT("quarters")) TargetAmbVol *= 0.52f;
+            }
+            else
+            {
+                const FName Room = Story->GetCurrentRoom();
+                if (Room == TEXT("garden"))
+                {
+                    TargetAmbVol *= 0.50f;
+                    TargetPitch = 0.98f;
+                }
+                else if (Room == TEXT("antenna") || Room == TEXT("cradle"))
+                {
+                    TargetAmbVol *= 0.62f;
+                    TargetPitch = 0.88f;
+                }
+                else if (Room == TEXT("pumps") || Room == TEXT("lift"))
+                {
+                    TargetAmbVol *= 1.08f;
+                    TargetPitch = 0.94f;
+                }
+            }
         }
+        const bool bVoiceActiveNow = (VoiceAudio && VoiceAudio->IsPlaying()) || HeroSpeechTimer > 0.f || bPlayingSpeechFace;
+        if (bVoiceActiveNow && !bContact) TargetAmbVol *= 0.68f;
+        AmbientVentAudio->SetVolumeMultiplier(FMath::FInterpTo(AmbientVentAudio->VolumeMultiplier, TargetAmbVol, DeltaSeconds, 4.5f));
+        AmbientVentAudio->SetPitchMultiplier(FMath::FInterpTo(AmbientVentAudio->PitchMultiplier, TargetPitch, DeltaSeconds, 2.8f));
     }
     if (BuoyLoopAudio && bIsAct1Level)
     {
@@ -4285,15 +4387,16 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
     if (!Eyes) return;
 
     const float TargetFov = IsInspectingProp() ? 50.f
-        : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 59.f : 67.f));
+        : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 55.f : 67.f));
     Eyes->SetFieldOfView(FMath::FInterpTo(Eyes->FieldOfView, TargetFov, DeltaSeconds, 7.5f));
 
-    // Aspect-safe 2.39:1 cinematic letterbox ONLY during staged Clinic Cen Yao awakening (never on normal dialogue or MP4 cinema)
-    const bool bStagedAwakening = bIsClinicLevel && bWakeTriggered && !bInSeatedIdle
-        && !IsSystemOverlayActive() && !bJournalOpen
+    // Aspect-safe 2.39:1 cinematic letterbox during staged Cen Yao awakening & brief post-decision emotional climax beats!
+    const bool bInLivePlay = !IsSystemOverlayActive() && !bJournalOpen && !bConsoleOpen
         && !(Story && (Story->IsEndingActive() || Story->IsWalkthroughActive()));
-    const float TargetLetterbox = bStagedAwakening ? 1.f : 0.f;
-    CinemaLetterboxAlpha = FMath::FInterpTo(CinemaLetterboxAlpha, TargetLetterbox, DeltaSeconds, bStagedAwakening ? 2.4f : 3.2f);
+    const bool bStagedAwakening = bIsClinicLevel && bWakeTriggered && !bInSeatedIdle && bInLivePlay;
+    const bool bEmotionalBeat = (EmotionalBreathTimer > 0.35f) && bInLivePlay && !IsInspectingProp();
+    const float TargetLetterbox = (bStagedAwakening || bEmotionalBeat) ? 1.f : 0.f;
+    CinemaLetterboxAlpha = FMath::FInterpTo(CinemaLetterboxAlpha, TargetLetterbox, DeltaSeconds, (bStagedAwakening || bEmotionalBeat) ? 2.4f : 3.2f);
 
     // Restrained, selective post-process overrides (NEVER touch AutoExposure/Lumen/Bloom/CA/Grain; release cleanly when idle!)
     const float TargetInspectDof = IsInspectingProp() ? 1.0f : 0.0f;
@@ -4331,22 +4434,28 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
     }
 
     Eyes->PostProcessBlendWeight = FMath::Clamp(CombinedWeight, 0.f, 1.f);
-    const bool bNeedDof = (InspectDofAlpha > 0.01f || ZoomDofAlpha > 0.01f);
+    const bool bNeedDof = (InspectDofAlpha > 0.01f || ZoomDofAlpha > 0.01f || ConsoleFocusAlpha > 0.01f);
     PP.bOverride_DepthOfFieldFocalDistance = bNeedDof;
     PP.bOverride_DepthOfFieldFstop = bNeedDof;
     PP.bOverride_DepthOfFieldSensorWidth = bNeedDof;
     if (bNeedDof)
     {
-        if (InspectDofAlpha >= ZoomDofAlpha)
+        if (InspectDofAlpha >= ZoomDofAlpha && InspectDofAlpha >= ConsoleFocusAlpha)
         {
             const float PropFocusCm = InspectPivot ? FMath::Max(16.f, InspectPivot->GetRelativeLocation().X) : 32.f;
             PP.DepthOfFieldFocalDistance = PropFocusCm;
             PP.DepthOfFieldFstop = FMath::Lerp(16.f, 3.2f, InspectDofAlpha);
         }
-        else
+        else if (ZoomDofAlpha >= ConsoleFocusAlpha)
         {
             PP.DepthOfFieldFocalDistance = ZoomFocusDistCm;
             PP.DepthOfFieldFstop = FMath::Lerp(16.f, 4.8f, ZoomDofAlpha);
+        }
+        else
+        {
+            // Diegetic optical lens focus onto physical 3D machine surface behind translucent visor!
+            PP.DepthOfFieldFocalDistance = 115.f;
+            PP.DepthOfFieldFstop = FMath::Lerp(16.f, 4.2f, ConsoleFocusAlpha);
         }
         PP.DepthOfFieldSensorWidth = 36.f;
     }
@@ -4426,7 +4535,9 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
         const float ShakeRoll = ShakeSq * 1.95f * FMath::Sin(TNow * 43.f + 0.8f);
         const float ShakeZ = ShakeSq * 0.85f * FMath::Cos(TNow * 51.f);
 
-        Eyes->SetRelativeLocation(FVector(0.f, BobY, CurrentEyeHeight + BreathZ + BobZ + ShakeZ));
+        const float TargetLeanX = (bConsoleOpen && !bWindowConsole && !bWtActive && !bV23PreviewMode) ? 9.5f : 0.f;
+        ConsoleLeanOffsetX = FMath::FInterpTo(ConsoleLeanOffsetX, TargetLeanX, DeltaSeconds, 6.5f);
+        Eyes->SetRelativeLocation(FVector(ConsoleLeanOffsetX, BobY, CurrentEyeHeight + BreathZ + BobZ + ShakeZ));
         if (bV23PreviewMode)
         {
             if (AController* Ctrl = GetController()) Ctrl->SetControlRotation(V23PreviewRot);
