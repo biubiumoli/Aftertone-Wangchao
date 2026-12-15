@@ -271,6 +271,7 @@ void AAftertoneClinicCharacter::BeginPlay()
             Story->OnAcousticEcho.AddUObject(this, &AAftertoneClinicCharacter::OnAcousticEchoTriggered);
             Story->OnNurseryKnockBeat.AddUObject(this, &AAftertoneClinicCharacter::OnNurseryKnockBeat);
             Story->OnChildRollCallMatched.AddUObject(this, &AAftertoneClinicCharacter::OnChildRollCallMatched);
+            Story->OnCircuitOverloadTrip.AddUObject(this, &AAftertoneClinicCharacter::OnCircuitOverloadTrip);
             bLastRouteWasEmpty = Story->GetRoute().IsNone();
             bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
         }
@@ -875,6 +876,7 @@ void AAftertoneClinicCharacter::BeginPlay()
     }
     InitFirstPersonRig();
     InitPhase2VisualAndScreenSystems();
+    InitV31WorldSystems();
     if (VoiceAudio)
     {
         VoiceAudio->OnAudioSingleEnvelopeValue.AddDynamic(this, &AAftertoneClinicCharacter::HandleVoiceEnvelope);
@@ -1044,6 +1046,7 @@ void AAftertoneClinicCharacter::BeginPlay()
         UE_LOG(LogTemp, Display, TEXT("[Input] Slate.MacUseNewMouseControllerMovement=%d"), MacMouseCVar->GetBool() ? 1 : 0);
     }
     InitWalkthroughIfRequested();
+    InitQAScenarioIfRequested();
 }
 
 void AAftertoneClinicCharacter::BeginDockGameplayAfterTitle()
@@ -1307,7 +1310,9 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
         Story->OnAcousticEcho.RemoveAll(this);
         Story->OnNurseryKnockBeat.RemoveAll(this);
         Story->OnChildRollCallMatched.RemoveAll(this);
+        Story->OnCircuitOverloadTrip.RemoveAll(this);
     }
+    ResetV31Transient();
     SetGameplayMpcScalar(TEXT("SteamMistAlpha"), 0.f);
     SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.f);
     DiegeticScreenComps.Empty();
@@ -1341,6 +1346,9 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
     Input->BindKey(EKeys::Q, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleEarpiece);
     Input->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleEarpiece);
     Input->BindKey(EKeys::F, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleFlashlight);
+    Input->BindKey(EKeys::V, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleUvLamp);
+    Input->BindKey(EKeys::MouseScrollUp, IE_Pressed, this, &AAftertoneClinicCharacter::HandleMouseWheelUp);
+    Input->BindKey(EKeys::MouseScrollDown, IE_Pressed, this, &AAftertoneClinicCharacter::HandleMouseWheelDown);
     Input->BindKey(EKeys::R, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleRecLamp);
     Input->BindKey(EKeys::G, IE_Pressed, this, &AAftertoneClinicCharacter::HandleTogglePassInspect);
     Input->BindKey(EKeys::Tab, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleJournal);
@@ -1436,6 +1444,7 @@ void AAftertoneClinicCharacter::InspectOn()
 void AAftertoneClinicCharacter::Forward(float Value)
 {
     if (Story && Story->IsWalkthroughActive()) return;
+    if (bRadioTunerOpen) return;
     const bool bChoiceLock = (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
     const bool bHoldOrDirectLock = HoldHud.bHolding || (Story && Story->IsDirect3DInteractiveConsoleOpen());
     if (CanUseWorldInteraction() && !bChoiceLock && !bHoldOrDirectLock && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
@@ -1452,6 +1461,20 @@ void AAftertoneClinicCharacter::Strafe(float Value)
 {
     StrafeInputAxis = 0.f;
     if (Story && Story->IsWalkthroughActive()) return;
+    if (bRadioTunerOpen)
+    {
+        if (FMath::Abs(Value) > KINDA_SMALL_NUMBER) TuneRadio(Value * 0.14f);
+        return;
+    }
+    if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
+    {
+        if (FMath::Abs(Value) > KINDA_SMALL_NUMBER)
+        {
+            InspectTargetRot.Yaw += Value * 2.2f;
+            ApplyCopperRubDelta(FMath::Abs(Value) * 0.018f);
+        }
+        return;
+    }
     const bool bChoiceLock = (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
     const bool bHoldOrDirectLock = HoldHud.bHolding || (Story && Story->IsDirect3DInteractiveConsoleOpen());
     if (CanUseWorldInteraction() && !bChoiceLock && !bHoldOrDirectLock && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
@@ -1467,7 +1490,7 @@ void AAftertoneClinicCharacter::Strafe(float Value)
 
 void AAftertoneClinicCharacter::TurnInput(float Value)
 {
-    if (bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
+    if (!bQAInjectingInput && (bV23PreviewMode || (Story && Story->IsWalkthroughActive()))) return;
     if (IsSystemOverlayActive() || IsTravelLocked()) return;
     if (FMath::Abs(Value) > 0.12f)
     {
@@ -1476,6 +1499,10 @@ void AAftertoneClinicCharacter::TurnInput(float Value)
     if (IsInspectingProp())
     {
         InspectTargetRot.Yaw += Value * 4.5f;
+        if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal && FMath::Abs(Value) > 0.04f)
+        {
+            ApplyCopperRubDelta(FMath::Abs(Value) * 0.018f);
+        }
         return;
     }
     const bool bModal = bJournalOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive()));
@@ -1509,7 +1536,7 @@ void AAftertoneClinicCharacter::LookInput(float Value)
 
 void AAftertoneClinicCharacter::HandlePrimaryInteract()
 {
-    if (IsTravelLocked() || IsSystemOverlayActive() || bJournalOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive())))
+    if (IsTravelLocked() || IsSystemOverlayActive() || bJournalOpen || bRadioTunerOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive())))
     {
         return;
     }
@@ -1592,17 +1619,33 @@ void AAftertoneClinicCharacter::HandlePrimaryInteract()
         return;
     }
 
+    // v3.1: In-world interactive toys (lights, hinged doors, FM radio, nursery plant mist)
+    if (FocusedToyIdx >= 0 && !(Story && Story->IsWalkthroughActive()))
+    {
+        PlayFPAction(TEXT("press"), 0.55f);
+        InteractV31Toy(FocusedToyIdx);
+        return;
+    }
+
     if (FocusedActor.IsValid())
     {
         const FName Id = FocusedActor->InteractId;
         const bool bIsValve = Id.ToString().StartsWith(TEXT("valve_"));
 
-        // Phase 1B S2: Physical 3D Hold-to-Crank Pump Valves (faulty V-01/V-03 take 2.2s 3-stage torque crank!)
+        // Phase 1B S2 + v3.1: Physical 3D Hold-to-Crank Pump Valves with 7.7s intermittent high-pressure burst window!
         if (bIsValve && Story && !Story->IsWalkthroughActive())
         {
             const int32 VIdx = FCString::Atoi(*Id.ToString().Right(1));
             if (!Story->IsPumpValveFixed(VIdx) && (VIdx == 0 || VIdx == 2))
             {
+                const int32 SteamIdx = (VIdx == 0) ? 0 : 1;
+                bool bBurst = false, bWarn = false;
+                if (GetWorld() && GetPumpValveHazardPhase(SteamIdx, GetWorld()->GetTimeSeconds(), bBurst, bWarn) && bBurst)
+                {
+                    const FVector SLoc = SteamValveActors[SteamIdx].IsValid() ? SteamValveActors[SteamIdx]->GetActorLocation() : FocusedActor->GetActorLocation();
+                    ApplyPumpValveSteamBlast(SteamIdx, SLoc);
+                    return;
+                }
                 BeginArmedPhysicalHold(EAftertoneHoldKind::PumpValve, Id, NAME_None, FocusedActor->GetActorLocation());
                 HoldValveIdx = VIdx;
                 ValveLastVisualDeg = 0.f;
@@ -2107,6 +2150,17 @@ void AAftertoneClinicCharacter::HandleToggleFlashlight()
     {
         return;
     }
+    if (bFlashlightOn && bUvMode)
+    {
+        // v3.1: Pressing [F] while in 365nm UV mode switches cleanly back to white tactical worklight
+        bUvMode = false;
+        FlashlightWarmupAlpha = 0.35f;
+        FPSwayOffset.Y -= 0.45f;
+        PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_flashlight_on"), 0.72f);
+        RefreshFPDeviceMaterials();
+        return;
+    }
+    bUvMode = false;
     bFlashlightOn = !bFlashlightOn;
     if (bFlashlightOn)
     {
@@ -2179,6 +2233,11 @@ void AAftertoneClinicCharacter::HandleSpacePressed()
     if (bIntroFilmPlaying)
     {
         SkipIntroFilm();
+        return;
+    }
+    if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
+    {
+        ApplyCopperRubDelta(0.14f);
         return;
     }
     if (Story && Story->IsEndingActive())
@@ -2293,6 +2352,11 @@ void AAftertoneClinicCharacter::HandleEscapePressed()
         CancelPhysicalHold(true);
         return;
     }
+    if (bRadioTunerOpen)
+    {
+        CloseRadioTuner();
+        return;
+    }
     if (bPauseMenuOpen)
     {
         ResumeFromPauseMenu();
@@ -2313,6 +2377,11 @@ void AAftertoneClinicCharacter::HandleEscapePressed()
 
 void AAftertoneClinicCharacter::HandleCancelOrBack()
 {
+    if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
+    {
+        ApplyCopperRubDelta(0.14f);
+        return;
+    }
     if (Story && Story->IsEndingActive())
     {
         if (Story->GetEndingReport().bPlayingFilm)
@@ -2430,6 +2499,7 @@ void AAftertoneClinicCharacter::OpenPropInspect(EAftertoneInspectProp Prop)
         InspectMainMesh->SetRelativeRotation(CardFacing);
         InspectMainMesh->SetRelativeScale3D(FVector(0.42f));
         InspectSubMesh->SetVisibility(false);
+        CopperRubProgress = (Story && Story->HasFlag(TEXT("seal"))) ? 1.0f : 0.f;
         OnAcousticEchoTriggered(
             TEXT("00:17 铅铜盘齿轮残响"),
             TEXT("（站时 00:17，货运升降机钢缆发出最后一声闷响，铅铜盘边缘咬下深齿痕——六份儿童呼吸面罩正由梁秋亲手送往第七苗圃。）"),
@@ -2644,9 +2714,12 @@ FString AAftertoneClinicCharacter::GetInspectReadout() const
         }
         return TEXT("旧票“温控货六箱”在撤离当晚被货运组紧急改填为“临时转乘六人”，等床位组合册的骑缝章栏却是白的。左键揭开查看下页蓝色复写底联！");
     case EAftertoneInspectProp::CopperSeal:
-        return (CurrentPaperTiltReveal >= 0.55f)
-            ? TEXT("★ 边缘齿痕斜光清晰可见：最后一格深咬在站时 00:17！纯机械齿轮从未联网，已拓片入档，回到声纹档案库即可与事故母盘合验闭环。")
-            : TEXT("升降机每次往返都在铅铜盘边缘压下一道机械齿痕，事故当晚最后一道咬在站时 00:17。它独立于站网，是事故母盘不可辩驳的第二只钟。");
+        if (CopperRubProgress >= 0.995f || Story->HasFlag(TEXT("seal")))
+        {
+            return TEXT("★ 石墨拓印完成（100%）——边缘齿痕清晰咬在站时 00:17！独立机械签章已封存，回声纹档案库即可与事故母盘闭合证据链。");
+        }
+        return FString::Printf(TEXT("铅铜盘边缘压着一道独立机械齿痕（当前拓印进度 %.0f%%）。左右反复滑动视角（或按 [A/D] / [空格]）用石墨搓拓满 100%% 封存 00:17 铁证！"),
+            CopperRubProgress * 100.f);
     default: return FString();
     }
 }
@@ -2673,7 +2746,9 @@ FString AAftertoneClinicCharacter::GetInspectHintBar() const
             ? TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [E / Esc] 放回")
             : TEXT("[鼠标左键] 揭开货运票查看 00:17 蓝色复写底联   ｜   [移动视角] 旋转   ｜   [E / Esc] 放回");
     case EAftertoneInspectProp::CopperSeal:
-        return TEXT("[移动视角] 倾斜检视 00:17 铅铜齿痕   ｜   [左键] 旋转 90°   ｜   [E / Esc] 收好拓片");
+        return (CopperRubProgress >= 0.995f)
+            ? TEXT("[移动视角] 细察 00:17 铅铜齿痕   ｜   [左键] 旋转 90°   ｜   [E / Esc] 收好拓片")
+            : TEXT("[左右往复滑移 / A·D / 空格] 石墨拓印搓满 100%   ｜   [左键] 旋转 90°   ｜   [E / Esc] 放回");
     default: return FString();
     }
 }
@@ -2964,6 +3039,19 @@ void AAftertoneClinicCharacter::UpdatePhysicalHoldSystem(float DeltaSeconds)
     {
         if (HoldHud.bHolding)
         {
+            // v3.1: If the 7.7s valve pressure cycle flips back to burst mid-crank, steam interrupts & pushes back!
+            if (Story && !Story->IsWalkthroughActive() && (HoldValveIdx == 0 || HoldValveIdx == 2) && GetWorld())
+            {
+                const int32 SteamIdx = (HoldValveIdx == 0) ? 0 : 1;
+                bool bBurst = false, bWarn = false;
+                if (GetPumpValveHazardPhase(SteamIdx, GetWorld()->GetTimeSeconds(), bBurst, bWarn) && bBurst)
+                {
+                    const FVector SLoc = SteamValveActors[SteamIdx].IsValid() ? SteamValveActors[SteamIdx]->GetActorLocation() : GetActorLocation();
+                    CancelPhysicalHold(false);
+                    ApplyPumpValveSteamBlast(SteamIdx, SLoc);
+                    return;
+                }
+            }
             // 3-stage increasing torque resistance across 2.2s (120 / 240 / 360 deg!)
             const int32 Stage = (HoldHud.Progress < 0.33f) ? 1 : ((HoldHud.Progress < 0.66f) ? 2 : 3);
             const float StageRate = (Stage == 1) ? 0.56f : ((Stage == 2) ? 0.44f : 0.34f);
@@ -3675,6 +3763,7 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     CurrentPaperTiltReveal = 0.f;
     SetGameplayMpcScalar(TEXT("SteamMistAlpha"), 0.f);
     SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.f);
+    ResetV31Transient();
     if (VentGrateGlowLight.IsValid())
     {
         VentGrateGlowLight->SetIntensity(0.f);
@@ -4245,9 +4334,29 @@ void AAftertoneClinicCharacter::UpdateV20WorldEffects(float DeltaSeconds)
         NextNiagaraRecheckTime = T + 1.0f;
     }
     static const int32 LeakValveIdx[2] = { 0, 2 };
+    const FVector PNow = GetActorLocation();
+    if (ValveSteamPushCooldown > 0.f) ValveSteamPushCooldown = FMath::Max(0.f, ValveSteamPushCooldown - FMath::Clamp(DeltaSeconds, 0.f, 0.05f));
     for (int32 k = 0; k < 2; ++k)
     {
         const bool bLeaking = !Story->IsPumpValveFixed(LeakValveIdx[k]);
+        bool bBurst = true, bWarn = false;
+        if (bLeaking && !Story->IsWalkthroughActive())
+        {
+            GetPumpValveHazardPhase(k, T, bBurst, bWarn);
+        }
+        if (bLeaking && bWarn && !ValveWarnSfxPlayed[k] && !Story->IsWalkthroughActive())
+        {
+            ValveWarnSfxPlayed[k] = true;
+            if (SteamValveActors[k].IsValid() && FVector::Dist(PNow, SteamValveActors[k]->GetActorLocation()) < 520.f)
+            {
+                PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss"), 0.58f);
+            }
+        }
+        else if (!bWarn)
+        {
+            ValveWarnSfxPlayed[k] = false;
+        }
+
         if (AActor* SteamActor = SteamValveActors[k].Get())
         {
             UNiagaraComponent* NC = SteamValveNiagara[k].Get();
@@ -4258,39 +4367,67 @@ void AAftertoneClinicCharacter::UpdateV20WorldEffects(float DeltaSeconds)
                 SteamValveNiagara[k] = NC;
                 SteamValveCompCount[k] = CurCompCount;
             }
+            const bool bShowPlume = bLeaking && (bBurst || bWarn || Story->IsWalkthroughActive());
+            const float PhaseScale = (bBurst || Story->IsWalkthroughActive()) ? 1.0f : (bWarn ? 0.42f : 0.16f);
             if (NC)
             {
                 SteamActor->SetActorHiddenInGame(false);
-                if (bLeaking && !NC->IsActive()) NC->Activate(true);
-                else if (!bLeaking && NC->IsActive()) NC->Deactivate();
+                if (bShowPlume && !NC->IsActive()) NC->Activate(true);
+                else if (!bShowPlume && NC->IsActive()) NC->Deactivate();
                 if (bLeaking && HoldHud.Kind == EAftertoneHoldKind::PumpValve && HoldValveIdx == LeakValveIdx[k])
                 {
-                    const float Narrow = FMath::Lerp(1.0f, 0.18f, FMath::Clamp(HoldHud.Progress, 0.f, 1.f));
+                    const float Narrow = FMath::Lerp(0.45f, 0.12f, FMath::Clamp(HoldHud.Progress, 0.f, 1.f));
                     SteamActor->SetActorScale3D(FVector(Narrow, 1.15f * Narrow, Narrow));
                 }
                 else
                 {
-                    SteamActor->SetActorScale3D(FVector(1.0f, 1.15f, 1.0f));
+                    SteamActor->SetActorScale3D(FVector(PhaseScale, 1.15f * PhaseScale, PhaseScale));
                 }
             }
             else
             {
-                SteamActor->SetActorHiddenInGame(!bLeaking);
-                if (bLeaking)
+                SteamActor->SetActorHiddenInGame(!bShowPlume);
+                if (bShowPlume)
                 {
                     const float Narrow = (HoldHud.Kind == EAftertoneHoldKind::PumpValve && HoldValveIdx == LeakValveIdx[k])
-                        ? FMath::Lerp(1.0f, 0.18f, FMath::Clamp(HoldHud.Progress, 0.f, 1.f))
-                        : 1.0f;
+                        ? FMath::Lerp(0.45f, 0.12f, FMath::Clamp(HoldHud.Progress, 0.f, 1.f))
+                        : PhaseScale;
                     const float Billow = (1.0f + 0.14f * FMath::Sin(T * 11.5f + k * 1.9f)) * Narrow;
                     SteamActor->SetActorScale3D(FVector(Billow, 1.15f * Billow, Billow));
                 }
             }
+
+            // Close proximity burst hazard pushback + lens mist when player walks right into erupting valve jet
+            if (bLeaking && bBurst && !Story->IsWalkthroughActive() && !bV23PreviewMode && !Story->IsInsideVentTunnel()
+                && ValveSteamPushCooldown <= 0.f && FVector::Dist2D(PNow, SteamActor->GetActorLocation()) < 115.f && PNow.Z < 240.f)
+            {
+                ApplyPumpValveSteamBlast(k, SteamActor->GetActorLocation());
+            }
         }
         if (ValveAlertLights[k].IsValid())
         {
-            // Phase 1C S1: Tone down spoiler red alert beacon so [Q] true stethoscope hunt distinguishes leaking vs benign valves!
-            const float Pulse = 0.65f + 0.35f * FMath::Sin(T * 4.2f + k * 2.1f);
-            ValveAlertLights[k]->SetIntensity(bLeaking ? (38.f * Pulse) : 0.f);
+            if (!bLeaking)
+            {
+                ValveAlertLights[k]->SetIntensity(0.f);
+            }
+            else if (bWarn)
+            {
+                const float Rapid = 0.35f + 0.65f * FMath::Abs(FMath::Sin(T * 18.f + k));
+                ValveAlertLights[k]->SetLightColor(FLinearColor(1.0f, 0.45f, 0.08f, 1.f));
+                ValveAlertLights[k]->SetIntensity(140.f * Rapid);
+            }
+            else if (bBurst)
+            {
+                const float Pulse = 0.65f + 0.35f * FMath::Sin(T * 7.5f + k * 2.1f);
+                ValveAlertLights[k]->SetLightColor(FLinearColor(1.0f, 0.18f, 0.12f, 1.f));
+                ValveAlertLights[k]->SetIntensity(68.f * Pulse);
+            }
+            else
+            {
+                // Safe 3.4s vent window: faint calm green-teal glow signaling safe crank window!
+                ValveAlertLights[k]->SetLightColor(FLinearColor(0.24f, 0.90f, 0.68f, 1.f));
+                ValveAlertLights[k]->SetIntensity(26.f);
+            }
         }
     }
 
@@ -4896,13 +5033,30 @@ void AAftertoneClinicCharacter::UpdateFirstPersonArms(float DeltaSeconds, float 
         }
         FlashlightProxGain = FMath::FInterpTo(FlashlightProxGain, DesiredProxGain, DeltaSeconds, 12.f);
         FlashlightPolitePitchDeg = FMath::FInterpTo(FlashlightPolitePitchDeg, DesiredPolitePitch, DeltaSeconds, 10.f);
-        const float TargetLumens = (bFlashlightOn && bVisible) ? (1950.f * WarmCurve * FlashlightProxGain) : 0.f;
+        if (bAppliedUvColor != bUvMode)
+        {
+            bAppliedUvColor = bUvMode;
+            TacticalFlashlight->SetLightColor(bUvMode ? FLinearColor(0.34f, 0.14f, 1.0f) : FLinearColor(1.0f, 0.93f, 0.82f));
+        }
+        const float BaseLumens = bUvMode ? 1350.f : 1950.f;
+        const float TargetLumens = (bFlashlightOn && bVisible) ? (BaseLumens * WarmCurve * FlashlightProxGain) : 0.f;
         const float CurLumens = TacticalFlashlight->Intensity;
         TacticalFlashlight->SetIntensity(FMath::FInterpTo(CurLumens, TargetLumens, DeltaSeconds, 24.f));
         FRotator DesiredFlashRot = Eyes->GetComponentRotation();
         DesiredFlashRot.Pitch += FlashlightPolitePitchDeg;
         FlashlightLagRot = FMath::RInterpTo(FlashlightLagRot, DesiredFlashRot, DeltaSeconds, 14.5f);
         TacticalFlashlight->SetWorldRotation(FlashlightLagRot);
+
+        // v3.1: Drive MPC_V30_Gameplay UVLightPos / UVLightDir / UVLightActive every frame (0 when off/white -> 100% invisible decals!)
+        if (GameplayMPC && GetWorld())
+        {
+            const bool bUvActiveNow = bFlashlightOn && bUvMode && bVisible;
+            const FVector EPos = Eyes->GetComponentLocation();
+            const FVector EDir = Eyes->GetForwardVector();
+            UKismetMaterialLibrary::SetVectorParameterValue(GetWorld(), GameplayMPC, TEXT("UVLightPos"), FLinearColor(EPos.X, EPos.Y, EPos.Z, 1.f));
+            UKismetMaterialLibrary::SetVectorParameterValue(GetWorld(), GameplayMPC, TEXT("UVLightDir"), FLinearColor(EDir.X, EDir.Y, EDir.Z, 0.f));
+            UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), GameplayMPC, TEXT("UVLightActive"), bUvActiveNow ? 1.f : 0.f);
+        }
     }
 }
 
@@ -5049,7 +5203,8 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
     FocusedPrompt.Empty();
     FocusedCategory = EAftertoneFocusCategory::None;
     FocusedNurseryChildIdx = -1;
-    if (!CanUseWorldInteraction() || IsPhysicalHoldActive() || (Story && Story->IsDirect3DInteractiveConsoleOpen())) return;
+    FocusedToyIdx = -1;
+    if (!CanUseWorldInteraction() || IsPhysicalHoldActive() || bRadioTunerOpen || (Story && Story->IsDirect3DInteractiveConsoleOpen())) return;
 
     const FVector Start = Eyes->GetComponentLocation();
     const FVector Dir = Eyes->GetForwardVector();
@@ -5061,8 +5216,14 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
 
     FCollisionQueryParams Params(SCENE_QUERY_STAT(AftertoneFocus), false, this);
     TArray<FHitResult> Hits;
-    if (GetWorld()->LineTraceMultiByChannel(Hits, Start, End, ECC_Visibility, Params))
+    for (int32 Attempt = 0; Attempt < 4; ++Attempt)
     {
+        Hits.Reset();
+        if (!GetWorld()->LineTraceMultiByChannel(Hits, Start, End, ECC_Visibility, Params))
+        {
+            break;
+        }
+        bool bRetryPenetrating = false;
         for (const FHitResult& Hit : Hits)
         {
             if (AAftertoneInteractableActor* Target = Cast<AAftertoneInteractableActor>(Hit.GetActor()))
@@ -5087,11 +5248,22 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
                 }
                 break;
             }
+            if (Hit.bStartPenetrating && Hit.GetActor())
+            {
+                // Ignore oversized enclosing architectural simple-collision hulls wrapping the camera so nearby interactables stay focusable!
+                Params.AddIgnoredActor(Hit.GetActor());
+                bRetryPenetrating = true;
+                break;
+            }
             // Hit solid non-interactable geometry (wall/tank/bulkhead) -> stop tracing behind solid walls
             if (Hit.bBlockingHit)
             {
                 break;
             }
+        }
+        if (!bRetryPenetrating)
+        {
+            break;
         }
     }
 
@@ -5160,7 +5332,13 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
                 FocusedPrompt = Story->HasFlag(TEXT("cen")) ? TEXT("与岑遥继续交谈") : TEXT("与苏醒的岑遥交谈");
                 FocusedCategory = EAftertoneFocusCategory::Talk;
             }
+            return;
         }
+    }
+
+    if (!(Story && Story->IsWalkthroughActive()))
+    {
+        TryFocusV31Toy(Start, Dir);
     }
 }
 
@@ -6282,11 +6460,16 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
     UpdateFocusRaycast();
     UpdateDiegetic3DScreens(DeltaSeconds);
     UpdatePhase2PropInspectLight(DeltaSeconds);
+    TickV31Systems(DeltaSeconds);
     UpdateAcousticEarpiece(DeltaSeconds);
     UpdateAdaptiveBgm(DeltaSeconds);
     if (Story && Story->IsWalkthroughActive())
     {
         TickWalkthrough(DeltaSeconds);
+    }
+    if (bQAScenarioMode)
+    {
+        TickQAScenario(DeltaSeconds);
     }
     if (bV23PreviewMode && !V23PreviewShotPath.IsEmpty())
     {

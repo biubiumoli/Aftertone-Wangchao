@@ -951,6 +951,33 @@ void UAftertoneStorySubsystem::TickV20RealtimeSystems(float DeltaSeconds)
     }
 
     // 4. B1 MAG/09 Live 16-Second Scrolling Tape Playhead (fake 60s lockdown countdown removed; 2x fast-forward & live transcript!)
+    // v3.1: 1kHz degauss head thermal load & 1.2s thermal-protection cutout (interactive play only; walkthrough stays deterministic)
+    if (TapeEdit.bOpen && !TapeEdit.bSolved && !IsWalkthroughActive())
+    {
+        if (TapeEdit.OverheatLockSec > 0.f)
+        {
+            TapeEdit.OverheatLockSec = FMath::Max(0.f, TapeEdit.OverheatLockSec - Dt);
+        }
+        if (TapeEdit.bDegaussHeld)
+        {
+            TapeEdit.DegaussHeat = FMath::Min(1.f, TapeEdit.DegaussHeat + Dt / 5.0f);
+            if (TapeEdit.DegaussHeat >= 1.f)
+            {
+                TapeEdit.bDegaussHeld = false;
+                TapeDegaussSource = 0;
+                TapeEdit.OverheatLockSec = 1.2f;
+                TapeEdit.bWarn = true;
+                TapeEdit.StatusText = TEXT("消磁头过热！热保护断电 1.2 秒——请在 [4][5][6] 童声段内短促点射、间歇散热，不要一直死按。");
+                OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_breaker_trip"));
+                OnStateChanged.Broadcast();
+            }
+        }
+        else if (TapeEdit.DegaussHeat > 0.f)
+        {
+            TapeEdit.DegaussHeat = FMath::Max(0.f, TapeEdit.DegaussHeat - 0.35f * Dt);
+        }
+    }
+
     if (TapeEdit.bOpen && !TapeEdit.bSolved && TapeEdit.bTransportPlaying)
     {
         static const TCHAR* SegTranscripts[6] = {
@@ -1762,6 +1789,13 @@ void UAftertoneStorySubsystem::CircuitArmPhysicalBreaker()
         Circuit.bWarn = true;
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_breaker_trip"));
         Circuit.StatusText = FString::Printf(TEXT("合闸过载跳闸！当前 %.1f A 超过 30.0 A 限额（1440 W），请按 I = P / 48V 断开非必要大功率负载！"), Amps);
+        if (!IsWalkthroughActive())
+        {
+            // v3.1: Real arc-flash overload trip -> close console so the 1.5s lift blackout & red emergency light are fully visible!
+            Circuit.bOpen = false;
+            NotifyToast(TEXT("过载电弧跳闸！升降井主照明已断电——应急红光亮起后重新打开 PWR/06 减载"));
+            OnCircuitOverloadTrip.Broadcast();
+        }
         OnStateChanged.Broadcast();
         return;
     }
@@ -2428,6 +2462,13 @@ void UAftertoneStorySubsystem::TapeEditRewind()
 void UAftertoneStorySubsystem::TapeEditSetDegaussHeld(bool bHeld, int32 InputSource)
 {
     if (!TapeEdit.bOpen || TapeEdit.bSolved) return;
+    if (bHeld && TapeEdit.OverheatLockSec > 0.f && !IsWalkthroughActive())
+    {
+        TapeEdit.bWarn = true;
+        TapeEdit.StatusText = FString::Printf(TEXT("热保护断电中（剩余 %.1f s）——消磁头正在冷却"), TapeEdit.OverheatLockSec);
+        OnStateChanged.Broadcast();
+        return;
+    }
     if (bHeld)
     {
         if (TapeEdit.bDegaussHeld && InputSource != 0 && TapeDegaussSource != 0 && TapeDegaussSource != InputSource) return;
@@ -2939,6 +2980,180 @@ void UAftertoneStorySubsystem::DeductionHint()
     Deduction.bWarn = false;
     Deduction.StatusText = TEXT("核查方法：观察房间里 6 个孩子的衣帽颜色与身高，再对照北墙限重卡；须将内圈三人（豆子、虾米、阿照）全部放入气囊 A / B，每组 ≤ 45 kg 且阿照需有同伴陪同。");
     OnStateChanged.Broadcast();
+}
+
+// ============================================================================
+// v3.1: UV 365nm FORENSICS, 00:17 CONTRADICTION BOARD, COPPER-SEAL RUBBING & WORLD TOYS (all persisted in Flags)
+// ============================================================================
+void UAftertoneStorySubsystem::ShowFloatingNote(const FString& Speaker, const FString& Title, const FString& Body, float AutoDismissSec)
+{
+    FAftertoneDialogueCard Card;
+    Card.Speaker = Speaker;
+    Card.Title = Title;
+    Card.Body = Body;
+    Card.bNonBlocking = !IsWalkthroughActive();
+    Card.AutoDismissSec = AutoDismissSec;
+    ShowCard(Card);
+}
+
+FString UAftertoneStorySubsystem::GetUvClueTitle(FName ClueId)
+{
+    if (ClueId == TEXT("uv_board")) return TEXT("荧光戳记 · 货运组转乘单 +6 / 00:17");
+    if (ClueId == TEXT("uv_whale")) return TEXT("荧光蜡笔小白鲸 · 鲸肚子下面");
+    if (ClueId == TEXT("uv_clinic")) return TEXT("荧光冷却液左手印 · 三短一长");
+    if (ClueId == TEXT("uv_pumps")) return TEXT("荧光粉笔记号 · V-01 / V-03 间歇泄压窗 3.4s");
+    if (ClueId == TEXT("uv_nursery")) return TEXT("荧光童画星图 · 六个人一起走");
+    if (ClueId == TEXT("uv_archive")) return TEXT("荧光防伪印记 · 00:17 原盘拆封");
+    return TEXT("荧光痕迹");
+}
+
+bool UAftertoneStorySubsystem::DiscoverUvClue(FName ClueId)
+{
+    if (ClueId.IsNone() || HasFlag(ClueId)) return false;
+    FString Text;
+    if (ClueId == TEXT("uv_board")) Text = TEXT("UV 灯下，大厅公告板空钉孔旁浮出货运组的荧光戳记：转乘单 +6，时间 00:17。原件被人从这里撕走了。");
+    else if (ClueId == TEXT("uv_whale")) Text = TEXT("宿舍工具柜底部与地面上，孩子用荧光蜡笔画了一条小白鲸和箭头：“鲸肚子下面 · 折叠气囊”。");
+    else if (ClueId == TEXT("uv_clinic")) Text = TEXT("救生柜侧壁残留一枚荧光冷却液左手印，旁边写着“7号苗圃 · 三短一长 · 左手握不住裸缆”。是梁秋留下的。");
+    else if (ClueId == TEXT("uv_pumps")) Text = TEXT("红阀上方的荧光粉笔记号：“V-01 / V-03 间歇泄压窗 3.4s”。老严留给后来者的拧阀节奏：等嘶鸣降调再上手。");
+    else if (ClueId == TEXT("uv_nursery")) Text = TEXT("第七苗圃黑板边缘藏着一幅荧光星图，六颗星连成一条线，下面歪歪扭扭写着“六个人一起走”。");
+    else if (ClueId == TEXT("uv_archive")) Text = TEXT("MAG/09 桌侧壁的荧光防伪印记：“00:17 原盘拆封 · 08.0s 童声保护界”。有人早就标好了从哪一秒开始保护孩子的名字。");
+    else return false;
+
+    SetFlag(ClueId);
+    const FString Title = GetUvClueTitle(ClueId);
+    RecordJournal(ClueId, FString::Printf(TEXT("UV 取证 // %s"), *Title), Text);
+    OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
+    NotifyToast(FString::Printf(TEXT("✦ 365nm 荧光取证：%s（已记入调查板）"), *Title));
+    OnStateChanged.Broadcast();
+    return true;
+}
+
+bool UAftertoneStorySubsystem::IsDeduceCardAvailable(FName CardId) const
+{
+    if (CardId == TEXT("c_duplex")) return HasFlag(TEXT("duplex"));
+    if (CardId == TEXT("c_tape")) return HasFlag(TEXT("tape"));
+    if (CardId == TEXT("c_board")) return HasFlag(TEXT("uv_board")) || HasFlag(TEXT("board"));
+    if (CardId == TEXT("c_0017")) return HasFlag(TEXT("correctionCopy")) || HasFlag(TEXT("seal")) || bChartCarbonLifted || bManifestCarbonLifted;
+    if (CardId == TEXT("c_nightlamp")) return HasFlag(TEXT("chart"));
+    if (CardId == TEXT("c_roster")) return HasFlag(TEXT("roster"));
+    if (CardId == TEXT("c_whale")) return HasFlag(TEXT("pattern"));
+    if (CardId == TEXT("c_uvwhale")) return HasFlag(TEXT("uv_whale")) || HasFlag(TEXT("uv_clinic"));
+    return false;
+}
+
+int32 UAftertoneStorySubsystem::GetSolvedDeduceCount() const
+{
+    int32 N = 0;
+    if (HasFlag(TEXT("deduce_1"))) ++N;
+    if (HasFlag(TEXT("deduce_2"))) ++N;
+    if (HasFlag(TEXT("deduce_3"))) ++N;
+    if (HasFlag(TEXT("deduce_4"))) ++N;
+    return N;
+}
+
+FName UAftertoneStorySubsystem::TryDeducePair(FName CardA, FName CardB)
+{
+    if (CardA.IsNone() || CardB.IsNone() || CardA == CardB) return NAME_None;
+    if (!IsDeduceCardAvailable(CardA) || !IsDeduceCardAvailable(CardB)) return NAME_None;
+
+    auto IsPair = [&](const TCHAR* X, const TCHAR* Y)
+    {
+        return (CardA == FName(X) && CardB == FName(Y)) || (CardA == FName(Y) && CardB == FName(X));
+    };
+
+    FName DeduceId = NAME_None;
+    FString Title;
+    FString Text;
+    if (IsPair(TEXT("c_duplex"), TEXT("c_tape")))
+    {
+        DeduceId = TEXT("deduce_1");
+        Title = TEXT("矛盾一 · 报零是重播的旧带");
+        Text = TEXT("COM/02 双线核验证明舱内活人一直在回应，而“全员撤离”广播里那口重复的换气声，和宿舍演习原带完全一致——报零不是现场录的，是有人重播了旧带。");
+    }
+    else if (IsPair(TEXT("c_board"), TEXT("c_0017")))
+    {
+        DeduceId = TEXT("deduce_2");
+        Title = TEXT("矛盾二 · 官方空白的 17 分钟");
+        Text = TEXT("公告板空钉孔旁的转乘单 +6 与 00:17 蓝纸底联（或铜盘齿痕）指向同一时刻：报零后第 17 分钟仍有人在向苗圃送面罩，官方日志却是空白。");
+    }
+    else if (IsPair(TEXT("c_nightlamp"), TEXT("c_roster")))
+    {
+        DeduceId = TEXT("deduce_3");
+        Title = TEXT("矛盾三 · 岑遥瞒下的三年续氧");
+        Text = TEXT("病历夹上“温控货六箱 + 夜灯一盏”的批注，与宿舍六人身高册逐年长高的刻度对得上：岑遥把六个孩子登记成货物，瞒着港务续了三年生活氧。");
+    }
+    else if (IsPair(TEXT("c_whale"), TEXT("c_uvwhale")))
+    {
+        DeduceId = TEXT("deduce_4");
+        Title = TEXT("矛盾四 · 折叠气囊在鲸肚子下");
+        Text = TEXT("苗圃北墙的白鲸壁画与荧光线索指向同一个暗号：“鲸肚子下面”——轮班宿舍工具柜最底层，就是折叠气囊的藏处。");
+    }
+
+    if (DeduceId.IsNone())
+    {
+        OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"));
+        NotifyToast(TEXT("这两条线索之间推不出矛盾——换一组试试"));
+        return NAME_None;
+    }
+    if (HasFlag(DeduceId))
+    {
+        NotifyToast(FString::Printf(TEXT("已连线：%s"), *Title));
+        return DeduceId;
+    }
+    SetFlag(DeduceId);
+    RecordJournal(DeduceId, Title, Text);
+    OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
+    NotifyToast(FString::Printf(TEXT("✦ 矛盾连线成立：%s（对话中已解锁对应质询）"), *Title));
+    OnStateChanged.Broadcast();
+    return DeduceId;
+}
+
+void UAftertoneStorySubsystem::CommitCopperSealRubbing()
+{
+    if (HasFlag(TEXT("seal"))) return;
+    SetFlag(TEXT("seal"));
+    OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_copper_rub"));
+    OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
+    RecordJournal(
+        TEXT("seal"),
+        TEXT("独立机械签章（铜盘 00:17）"),
+        TEXT("你用石墨亲手拓下铅铜盘边缘的整圈齿痕，最后一道咬在站时 00:17。齿轮没接入站网，公司无法把母盘污蔑为事后剪辑。"));
+    NotifyToast(TEXT("00:17 铜盘拓印完成！独立机械签章已封存为铁证"));
+    OnStateChanged.Broadcast();
+}
+
+void UAftertoneStorySubsystem::TriggerWorldToyNote(FName NoteId)
+{
+    FString Speaker;
+    FString Title;
+    FString Body;
+    bool bJournal = true;
+    if (NoteId == TEXT("note_dock_locker")) { Speaker = TEXT("气闸储物柜 · 内侧纸条"); Title = TEXT("替班表背面"); Body = TEXT("“阿澄，如果你回来了，先听舱壁。外面的广播不一定是真的。——岑”"); }
+    else if (NoteId == TEXT("note_quarters_drawer")) { Speaker = TEXT("宿舍抽屉 · 折角便签"); Title = TEXT("第 36 次换电池"); Body = TEXT("“夜灯电池第 36 次更换。阿照说灯亮着就不怕。下个月的还在货运单上。——梁”"); }
+    else if (NoteId == TEXT("note_clinic_cabinet")) { Speaker = TEXT("诊疗柜 · 药品清点卡"); Title = TEXT("面罩 6 / 6"); Body = TEXT("“儿童应急面罩 6 / 6 已转运第七苗圃，00:17 签收。港务签收栏：空。”"); }
+    else if (NoteId == TEXT("note_archive_cabinet")) { Speaker = TEXT("档案柜 · 封条背面"); Title = TEXT("原盘只有一份"); Body = TEXT("“原盘不许重录。真的东西只能有一份，要护的名字从第八秒开始。——港务档案员"); }
+    else if (NoteId == TEXT("radio_914")) { Speaker = TEXT("91.4 MHz · 旧港气象"); Title = TEXT("过境窗口"); Body = TEXT("“……东海回收港，东北风四到五级，近地轨道过境窗口 00:12 至 00:21，请各转运站留意补给舱调度……”"); }
+    else if (NoteId == TEXT("radio_968")) { Speaker = TEXT("96.8 MHz · 货轮靠泊通话"); Title = TEXT("左舷灯常亮"); Body = TEXT("“潮汛号呼叫望潮号，左舷灯常亮，重复，左舷灯常亮——我们不走。”"); }
+    else if (NoteId == TEXT("radio_1012")) { Speaker = TEXT("101.2 MHz · 苗圃哼唱"); Title = TEXT("跑调的鲸鱼歌"); Body = TEXT("（沙沙底噪里，几个孩子跑调地哼着鲸鱼歌，数到五时有人笑场，梁秋在旁边轻声说“再来一遍”。）"); }
+    else if (NoteId == TEXT("radio_1066")) { Speaker = TEXT("106.6 MHz · 00:17 残缺求救"); Title = TEXT("请不要报零"); Body = TEXT("“……这里是第七苗圃……六个……请不要报零……”（信号在第 17 分钟断裂）"); }
+    else if (NoteId == TEXT("mist_nursery")) { Speaker = TEXT("小穗"); Title = TEXT("叶子在喝水"); Body = TEXT("“哇，叶子在喝水！梁老师说植物也会怕渴，就像我们怕黑一样。你再按一下嘛！”"); bJournal = false; }
+    else return;
+
+    const FName ToyFlag(*FString::Printf(TEXT("toy_%s"), *NoteId.ToString()));
+    const bool bFirst = !HasFlag(ToyFlag);
+    if (bFirst)
+    {
+        SetFlag(ToyFlag);
+        if (bJournal)
+        {
+            RecordJournal(ToyFlag, FString::Printf(TEXT("%s // %s"), *Speaker, *Title), Body);
+        }
+    }
+    ShowFloatingNote(Speaker, Title, Body, 7.5f);
+    if (bFirst && bJournal)
+    {
+        OnStateChanged.Broadcast();
+    }
 }
 
 // ============================================================================
@@ -3722,6 +3937,24 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
                     Ec.HotkeyHint = FString::FromInt(KeyNum++);
                     Card.Choices.Add(Ec);
                 }
+                if (HasFlag(TEXT("deduce_1")))
+                {
+                    FAftertoneDialogueChoice Aq;
+                    Aq.Id = TEXT("ask_luhe_replay");
+                    Aq.Label = TEXT("［矛盾质询］活人回线和重复换气在同一条带上——报零是你重播的旧演习带");
+                    Aq.Detail = TEXT("用 COM/02 双线核验与宿舍原带的换气底噪直接对质。");
+                    Aq.HotkeyHint = FString::FromInt(KeyNum++);
+                    Card.Choices.Add(Aq);
+                }
+                if (HasFlag(TEXT("deduce_2")))
+                {
+                    FAftertoneDialogueChoice Aq;
+                    Aq.Id = TEXT("ask_luhe_gap");
+                    Aq.Label = TEXT("［矛盾质询］公告板 +6 转乘单和 00:17 底联——港务记录为什么空了 17 分钟");
+                    Aq.Detail = TEXT("追问报零之后那 17 分钟里谁签了字、谁撕了单。");
+                    Aq.HotkeyHint = FString::FromInt(KeyNum++);
+                    Card.Choices.Add(Aq);
+                }
                 if (Card.Choices.Num() > 0)
                 {
                     FAftertoneDialogueChoice CloseOpt;
@@ -4025,6 +4258,15 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
                 C.HotkeyHint = FString::FromInt(KeyNum++);
                 Follow.Choices.Add(C);
             }
+            if (HasFlag(TEXT("deduce_3")))
+            {
+                FAftertoneDialogueChoice C;
+                C.Id = TEXT("ask_cen_oxygen");
+                C.Label = TEXT("［矛盾质询］夜灯温控单和六人身高册——这三年是你在瞒着续氧");
+                C.Detail = TEXT("把“温控货六箱”与门框上长高的六道身高线摊在岑遥面前。");
+                C.HotkeyHint = FString::FromInt(KeyNum++);
+                Follow.Choices.Add(C);
+            }
             if (Follow.Choices.Num() > 0)
             {
                 FAftertoneDialogueChoice CloseOpt;
@@ -4309,6 +4551,15 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
                 C.HotkeyHint = FString::FromInt(KeyNum++);
                 Card.Choices.Add(C);
             }
+            if (HasFlag(TEXT("deduce_4")))
+            {
+                FAftertoneDialogueChoice C;
+                C.Id = TEXT("ask_liang_sling");
+                C.Label = TEXT("［矛盾质询］白鲸壁画和荧光鲸箭头——折叠气囊就藏在鲸肚子下面");
+                C.Detail = TEXT("让梁秋亲口确认孩子们藏气囊的暗号。");
+                C.HotkeyHint = FString::FromInt(KeyNum++);
+                Card.Choices.Add(C);
+            }
             if (Card.Choices.Num() > 0)
             {
                 FAftertoneDialogueChoice CloseOpt;
@@ -4565,6 +4816,12 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
             ShowCard(Card);
             return;
         }
+        if (!IsWalkthroughActive())
+        {
+            // v3.1: Hands-on 3D copper seal inspection + physical graphite rubbing (flag sealed only once rubbing reaches 100%)
+            OnRequestInspect.Broadcast(EAftertoneInspectProp::CopperSeal);
+            return;
+        }
         if (!HasFlag(TEXT("seal")))
         {
             SetFlag(TEXT("seal"));
@@ -4573,12 +4830,6 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
                 TEXT("seal"),
                 TEXT("独立机械签章（铜盘 00:17）"),
                 TEXT("升降机每次往返都在铅铜盘边缘压下一道机械齿痕，事故当晚最后一道咬在站时 00:17。齿轮没接入站网，公司无法把母盘污蔑为事后剪辑。"));
-        }
-        if (!IsWalkthroughActive())
-        {
-            // Phase 2 A4: Open hands-on 3D Copper Seal inspection + 3.5s acoustic echo memory!
-            OnRequestInspect.Broadcast(EAftertoneInspectProp::CopperSeal);
-            return;
         }
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("证物 · 铜盘机械签章");
@@ -5239,6 +5490,35 @@ void UAftertoneStorySubsystem::ExecuteChoiceLogic(FName ChoiceId)
         Reply.bNonBlocking = true;
         Reply.AutoDismissSec = 8.5f;
         ShowCard(Reply);
+        return;
+    }
+    // --- v3.1: Sharp contradiction cross-examination lines unlocked by the [Tab] 00:17 deduction board ---
+    if (ChoiceId == TEXT("ask_luhe_replay"))
+    {
+        SetFlag(TEXT("asked_luhe_replay"));
+        ShowFloatingNote(TEXT("潮汛号 · 陆禾"), TEXT("那盘带是我按的"),
+            TEXT("短波那头沉默了很久。“……对。活人回线一直在响，是我把你三年前录的演习报零接进了公共频道。我只想拖两个小时，等床位批下来——我没想到搜救艇听见就掉头了。那口重复的换气声，是你的。”"), 10.0f);
+        return;
+    }
+    if (ChoiceId == TEXT("ask_luhe_gap"))
+    {
+        SetFlag(TEXT("asked_luhe_gap"));
+        ShowFloatingNote(TEXT("潮汛号 · 陆禾"), TEXT("空白的十七分钟"),
+            TEXT("“报零之后港务台关了录音。货运组在 00:17 还签了六份儿童面罩的转乘单，第二天就被人从公告板上擕走了。官方日志里那十七分钟是空的——可铜盘和蓝纸不会忘。”"), 10.0f);
+        return;
+    }
+    if (ChoiceId == TEXT("ask_cen_oxygen"))
+    {
+        SetFlag(TEXT("asked_cen_oxygen"));
+        ShowFloatingNote(TEXT("岑遥"), TEXT("温控货六箱"),
+            TEXT("岑遥把病历夹轻轻合上：“家属床位被撤之后，只有货物还能领生活氧。我就把六个孩子登记成‘温控货六箱’，每月从货运续一次氧。夜灯那一栏是给阿照的……门框上长高的六道线，就是这三年我瞒下来的证据。”"), 10.5f);
+        return;
+    }
+    if (ChoiceId == TEXT("ask_liang_sling"))
+    {
+        SetFlag(TEXT("asked_liang_sling"));
+        ShowFloatingNote(TEXT("梁秋"), TEXT("鲸肚子下面"),
+            TEXT("梁秋愈然笑了一下：“那是孩子们藏宝贝的暗号。宿舍工具柜最底下一层，压着小穗贴的白鲸贴纸，两具折叠气囊就在鲸肚子下面。去拿吧，内圈那三个小的就靠它了。”"), 10.0f);
         return;
     }
 

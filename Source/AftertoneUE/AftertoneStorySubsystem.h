@@ -23,6 +23,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneMajorDecision, FName /*DecisionI
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnAftertoneAcousticEcho, const FString& /*Title*/, const FString& /*Quote*/, const FString& /*SfxPath*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneNurseryKnockBeat, int32 /*BeatCount*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneChildRollCallMatched, int32 /*ChildIdx*/);
+DECLARE_MULTICAST_DELEGATE(FOnAftertoneCircuitOverloadTrip);
 
 UCLASS()
 class UAftertoneStorySubsystem : public UGameInstanceSubsystem
@@ -155,6 +156,16 @@ public:
     void SelectChoice(FName ChoiceId);
     void CommitArmedDecision(FName ChoiceId);
     void DismissDialogue(bool bForceCloseChoices = false);
+
+    // v3.1: UV 365nm forensic clues, 00:17 contradiction board, copper-seal rubbing & world toys (all persisted via Flags -> Save v5 untouched)
+    bool DiscoverUvClue(FName ClueId);
+    static FString GetUvClueTitle(FName ClueId);
+    bool IsDeduceCardAvailable(FName CardId) const;
+    FName TryDeducePair(FName CardA, FName CardB);
+    int32 GetSolvedDeduceCount() const;
+    void CommitCopperSealRubbing();
+    void TriggerWorldToyNote(FName NoteId);
+    void ShowFloatingNote(const FString& Speaker, const FString& Title, const FString& Body, float AutoDismissSec = 7.5f);
 
     // 1. COM/02 Buoy Duplex Console
     void OpenDuplexConsole();
@@ -351,6 +362,7 @@ public:
     FOnAftertoneAcousticEcho OnAcousticEcho;
     FOnAftertoneNurseryKnockBeat OnNurseryKnockBeat;
     FOnAftertoneChildRollCallMatched OnChildRollCallMatched;
+    FOnAftertoneCircuitOverloadTrip OnCircuitOverloadTrip;
 
 private:
     void ExecuteChoiceLogic(FName ChoiceId);

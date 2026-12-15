@@ -29,6 +29,7 @@ class USoundWave;
 class USpotLightComponent;
 class UStaticMeshComponent;
 class UWidgetComponent;
+class ULocalLightComponent;
 
 UCLASS()
 class AAftertoneGameMode : public AGameModeBase
@@ -102,6 +103,18 @@ public:
     FString GetEchoMemoryTitle() const { return EchoMemoryTitle; }
     FString GetEchoMemoryQuote() const { return EchoMemoryQuote; }
 
+    // v3.1 HUD query API: UV 365nm lamp, copper-seal rubbing & orbital FM radio tuner
+    bool IsUvLampOn() const { return bFlashlightOn && bUvMode; }
+    float GetUvScanProgress() const { return FMath::Clamp(UvScanTimer / 0.55f, 0.f, 1.f); }
+    FString GetUvScanTitle() const { return UvScanTitle; }
+    bool IsCopperRubActive() const { return ActiveInspectProp == EAftertoneInspectProp::CopperSeal; }
+    float GetCopperRubProgress() const { return CopperRubProgress; }
+    bool IsRadioTunerOpen() const { return bRadioTunerOpen; }
+    float GetRadioFreqMHz() const { return RadioFreqMHz; }
+    float GetRadioSignal() const { return RadioSignal; }
+    FString GetRadioCaption() const { return RadioCaption; }
+    static void GetRadioStationTable(TArray<float>& OutFreqs);
+
 protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -161,6 +174,38 @@ private:
     void UpdateDiegetic3DScreens(float DeltaSeconds);
     void UpdatePhase2PropInspectLight(float DeltaSeconds);
     void SetGameplayMpcScalar(FName ParamName, float Value);
+
+    // v3.1: UV forensics, pumps valve 7.7s burst windows, PWR/06 arc blackout, copper rubbing, world toys & FM radio (AftertoneV31Systems.cpp)
+    void InitV31WorldSystems();
+    void TickV31Systems(float DeltaSeconds);
+    void ResetV31Transient();
+    void HandleToggleUvLamp();
+    void HandleMouseWheelUp();
+    void HandleMouseWheelDown();
+    void OnCircuitOverloadTrip();
+    void UpdateUvForensics(float DeltaSeconds);
+    void UpdateLiftBlackout(float DeltaSeconds);
+    void UpdateV31Toys(float DeltaSeconds);
+    bool TryFocusV31Toy(const FVector& EyeStart, const FVector& EyeDir);
+    void InteractV31Toy(int32 ToyIdx);
+    void OpenRadioTuner(int32 ToyIdx);
+    void CloseRadioTuner();
+    void TuneRadio(float DeltaMHz);
+    void ApplyCopperRubDelta(float Amount);
+    bool GetPumpValveHazardPhase(int32 SteamIdx, float TimeSec, bool& bOutBurst, bool& bOutWarn) const;
+    void ApplyPumpValveSteamBlast(int32 SteamIdx, const FVector& SteamLoc);
+
+    // v3.1 QA-only runtime scenario driver (-QAScenario=<name> -QAShot=<path>; fully inert otherwise) (AftertoneQAScenario.cpp)
+    void InitQAScenarioIfRequested();
+    void TickQAScenario(float DeltaSeconds);
+    void QAPass(const FString& Detail);
+    void QAFail(const FString& Reason);
+    void QATakeShot(const FString& Suffix);
+    void QAFinish();
+    bool QATeleportFacing(const FVector& Target, float StandDist, float FloorZ = 92.f);
+    void QAInjectTurn(float Value);
+    int32 QAFindToy(int32 Kind) const;
+    int32 QAFindUvSpot(FName ClueId) const;
 
     // 3D prop inspection stage
     void OpenPropInspect(EAftertoneInspectProp Prop);
@@ -527,6 +572,69 @@ private:
     int32 FocusedNurseryChildIdx = -1;
     float KidSmileTimers[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
     float CurrentPaperTiltReveal = 0.f;
+
+    // v3.1 transient world state (all reset cleanly in ResetTransientPresentation -> ResetV31Transient)
+    struct FV31UvSpot
+    {
+        FName ClueId = NAME_None;
+        FVector Loc = FVector::ZeroVector;
+    };
+    struct FV31Toy
+    {
+        FName Tag = NAME_None;
+        int32 Kind = -1; // 0=Lamp, 1=Door, 2=Radio, 3=Mist
+        TWeakObjectPtr<AActor> Actor;
+        FRotator BaseRot = FRotator::ZeroRotator;
+        float DoorAlpha = 0.f;
+        float DoorTarget = 0.f;
+        bool bLampOn = true;
+        TArray<TWeakObjectPtr<ULocalLightComponent>> Lights;
+        FName NoteId = NAME_None;
+    };
+    bool bUvMode = false;
+    bool bAppliedUvColor = false;
+    float UvScanTimer = 0.f;
+    int32 UvScanSpotIdx = -1;
+    FString UvScanTitle;
+    TArray<FV31UvSpot> UvSpots;
+    TArray<FV31Toy> V31Toys;
+    int32 FocusedToyIdx = -1;
+    float ValveSteamPushCooldown = 0.f;
+    bool ValveWarnSfxPlayed[2] = { false, false };
+    float LiftArcFlashTimer = 0.f;
+    float LiftBlackoutTimer = 0.f;
+    float LiftEmergencyTimer = 0.f;
+    TArray<TWeakObjectPtr<ULocalLightComponent>> LiftBlackoutLights;
+    TArray<bool> LiftBlackoutWasVisible;
+    bool bLiftLightsCut = false;
+    TWeakObjectPtr<UPointLightComponent> LiftArcLight;
+    TWeakObjectPtr<UPointLightComponent> LiftEmergencyLight;
+    TWeakObjectPtr<UPointLightComponent> MistGlowLight;
+    float MistGlowTimer = 0.f;
+    float CopperRubProgress = 0.f;
+    float CopperRubSfxCooldown = 0.f;
+    bool bRadioTunerOpen = false;
+    int32 RadioToyIdx = -1;
+    float RadioFreqMHz = 94.0f;
+    float RadioSignal = 0.f;
+    int32 RadioLockedStation = -1;
+    FString RadioCaption;
+    TWeakObjectPtr<UAudioComponent> RadioStaticAudio;
+    TWeakObjectPtr<UAudioComponent> RadioStationAudio;
+    int32 RadioStationAudioIdx = -1;
+
+    // v3.1 QA scenario driver state (inert unless -QAScenario=<name>)
+    bool bQAScenarioMode = false;
+    bool bQAInjectingInput = false;
+    FString QAScenarioName;
+    FString QAShotPath;
+    int32 QAStage = 0;
+    float QAStageTimer = 0.f;
+    float QATotalTimer = 0.f;
+    float QAExitTimer = -1.f;
+    bool bQAFailed = false;
+    int32 QAAux = 0;
+    float QAAuxF = 0.f;
 
     float DoorThresholdCooldown = 0.f;
 

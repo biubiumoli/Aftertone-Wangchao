@@ -22,6 +22,8 @@ public:
     void ShowOpeningTitleCard(const FString& Line1, const FString& Line2, float DurationSec = 6.5f);
     void ShowAreaBanner(const FString& Title, const FString& Subtitle, float DurationSec = 2.6f);
     void ClearTransientBanners();
+    void OpenJournalOnTab(int32 TabIdx);
+    bool ClickDeduceCardFromQA(FName CardId);
 
     // Phase 2 A3: Read-only 512x256 Slate telemetry panels rendered onto 3D machine UWidgetComponents
     static TSharedRef<SWidget> CreateDiegeticScreenWidget(FName ScreenId, UAftertoneStorySubsystem* Story);
@@ -93,7 +95,8 @@ private:
     float AreaBannerTimer = 0.f;
     float AreaBannerDuration = 2.6f;
     float PulsePhase = 0.f;
-    int32 ActiveJournalTab = 0; // 0=Voyage Log, 1=Acoustic Archive (8), 2=7-Ending Gallery
+    int32 ActiveJournalTab = 0; // 0=Voyage Log, 1=Acoustic Archive (12), 2=7-Ending Gallery, 3=00:17 Contradiction Board
+    FName SelectedDeduceCard = NAME_None;
 
     // P0 Smooth HUD panel reveal alphas (0..1)
     float ConsoleFadeAlpha = 0.f;

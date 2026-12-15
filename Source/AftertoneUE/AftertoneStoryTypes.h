@@ -415,6 +415,13 @@ struct FAftertoneTapeEditState
     UPROPERTY(BlueprintReadOnly)
     float LockdownTimerSec = 60.0f; // Legacy save/field compatibility only (no arcade countdown)
 
+    // v3.1: 1kHz degauss head thermal load (0..1, ~5.0s to saturate, cools ~35%/s) & 1.2s thermal-protection cutout
+    UPROPERTY(BlueprintReadOnly)
+    float DegaussHeat = 0.0f;
+
+    UPROPERTY(BlueprintReadOnly)
+    float OverheatLockSec = 0.0f;
+
     UPROPERTY(BlueprintReadOnly)
     FString LiveTranscript;
 
