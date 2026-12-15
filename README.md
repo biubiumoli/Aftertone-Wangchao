@@ -57,14 +57,13 @@
 
 当前预编译正式版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，解压后约占用 2.9 GB 磁盘空间，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-- **GitHub Releases 官方最新版（v3.1.0，直下）**：前往 [**`v3.1.0` Release**](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.1.0) 下载完整 `.dmg` 分卷（`partaa` + `partab`，共约 2.6 GB）及 1080p 新机制实机体验演示视频；完整镜像 `Aftertone_v3.1.0_macOS_arm64.dmg` SHA-256 为 `20e64940647f9a5afca23081bc93169c9eb2a818587ea9ba04b95fe1ea3908c5`。在终端合并分卷并校验：
+- **itch.io 官方主页（v3.1.0 最新版，推荐直下）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2727292`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
+- **GitHub Releases 官方最新版（v3.1.0，分卷直下 + 1080p 演示视频）**：前往 [**`v3.1.0` Release**](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.1.0) 下载完整 `.dmg` 分卷（`partaa` + `partab`，共约 2.6 GB）及 1080p 新机制实机体验演示视频；完整镜像 `Aftertone_v3.1.0_macOS_arm64.dmg` SHA-256 为 `20e64940647f9a5afca23081bc93169c9eb2a818587ea9ba04b95fe1ea3908c5`。在终端合并分卷并校验：
 
 ```bash
 cat Aftertone_v3.1.0_macOS_arm64.dmg.part* > Aftertone_v3.1.0_macOS_arm64.dmg
 shasum -a 256 -c SHA256SUMS.txt
 ```
-
-- **itch.io 历史稳定主页（v2.3.2）**：[**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao)（Build `#2652470`，约 2.5 GB）。
 - **版本分支与历史镜像留档**：
   - `v3.1.0` 代码与脚本对应 [`release/v3.1.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v3.1.0) 分支与 [`v3.1.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.1.0)（完整 `.dmg` SHA-256 `20e64940647f9a5afca23081bc93169c9eb2a818587ea9ba04b95fe1ea3908c5`，约 2.6 GB）。
   - `v2.3.2` 代码与脚本对应 [`release/v2.3.2`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.2) 分支与 [`v2.3.2` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.2)（本地 `.dmg` 镜像 SHA-256 `af3a310e4a2e070a7ae73338e6e5187db4047d32500aa3c18ef990d7d6b0682f`，约 2.5 GB）。
