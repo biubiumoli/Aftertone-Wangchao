@@ -23,6 +23,9 @@ public:
     void ShowAreaBanner(const FString& Title, const FString& Subtitle, float DurationSec = 2.6f);
     void ClearTransientBanners();
 
+    // Phase 2 A3: Read-only 512x256 Slate telemetry panels rendered onto 3D machine UWidgetComponents
+    static TSharedRef<SWidget> CreateDiegeticScreenWidget(FName ScreenId, UAftertoneStorySubsystem* Story);
+
     virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
 
 private:

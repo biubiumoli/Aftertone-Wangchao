@@ -2770,11 +2770,70 @@ void UAftertoneStorySubsystem::CloseDeductionConsole()
     }
 }
 
+FString UAftertoneStorySubsystem::GetChildShortName(int32 NameIdx)
+{
+    static const TCHAR* Names[6] = { TEXT("小穗"), TEXT("小南"), TEXT("晏晏"), TEXT("豆子"), TEXT("虾米"), TEXT("阿照") };
+    return (NameIdx >= 0 && NameIdx < 6) ? FString(Names[NameIdx]) : TEXT("未点名");
+}
+
+int32 UAftertoneStorySubsystem::GetDeductionFieldCallName(int32 ChildIdx) const
+{
+    return Deduction.FieldCallNames.IsValidIndex(ChildIdx) ? Deduction.FieldCallNames[ChildIdx] : -1;
+}
+
+void UAftertoneStorySubsystem::DeductionCallChildIn3D(int32 ChildIdx)
+{
+    if (Deduction.bSolved || HasFlag(TEXT("boarded")) || ChildIdx < 0 || ChildIdx >= 6) return;
+    if (Deduction.FieldCallNames.Num() < 6) Deduction.FieldCallNames = { -1, -1, -1, -1, -1, -1 };
+    if (Deduction.IdAnswers.Num() < 3) Deduction.IdAnswers = { 1, 0, 2 };
+
+    const int32 NextName = (Deduction.FieldCallNames[ChildIdx] + 1) % 6;
+    Deduction.FieldCallNames[ChildIdx] = NextName;
+
+    // Sync the 3 key visual identification answers directly from 3D roll-call!
+    if (ChildIdx == 0) Deduction.IdAnswers[0] = NextName;
+    else if (ChildIdx == 3) Deduction.IdAnswers[1] = NextName;
+    else if (ChildIdx == 5) Deduction.IdAnswers[2] = NextName;
+    Deduction.bWarn = false;
+
+    if (NextName == ChildIdx)
+    {
+        OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
+        OnChildRollCallMatched.Broadcast(ChildIdx);
+        if (ChildIdx == 0)
+        {
+            NotifyToast(TEXT("小穗抬头轻声应了一句：“到。大姐头在这儿，六个都在。”（再按 [E] 可展开右侧气囊配重条）"));
+        }
+        else if (ChildIdx == 3)
+        {
+            NotifyToast(TEXT("豆子扶正砖红毛线帽，小声答：“到！”（已同步登记体征卡）"));
+        }
+        else if (ChildIdx == 5)
+        {
+            NotifyToast(TEXT("阿照攥紧蓝白袖口，轻轻点点头：“到。”（已同步登记体征卡）"));
+        }
+        else
+        {
+            NotifyToast(FString::Printf(TEXT("%s眨眨眼轻声答道：“到！”"), *GetChildShortName(NextName)));
+        }
+    }
+    else
+    {
+        OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_paper_flip"));
+        NotifyToast(FString::Printf(TEXT("你轻唤了一声“%s”——孩子摇了摇头，继续按 [E] 核对衣帽特征"), *GetChildShortName(NextName)));
+    }
+    OnStateChanged.Broadcast();
+}
+
 void UAftertoneStorySubsystem::DeductionCycleId(int32 QuestionIdx)
 {
     if (!Deduction.bOpen || Deduction.bSolved || QuestionIdx < 0 || QuestionIdx >= 3) return;
     if (Deduction.IdAnswers.Num() < 3) Deduction.IdAnswers = { 1, 0, 2 };
+    if (Deduction.FieldCallNames.Num() < 6) Deduction.FieldCallNames = { -1, -1, -1, -1, -1, -1 };
     Deduction.IdAnswers[QuestionIdx] = (Deduction.IdAnswers[QuestionIdx] + 1) % 6;
+    if (QuestionIdx == 0) Deduction.FieldCallNames[0] = Deduction.IdAnswers[0];
+    else if (QuestionIdx == 1) Deduction.FieldCallNames[3] = Deduction.IdAnswers[1];
+    else if (QuestionIdx == 2) Deduction.FieldCallNames[5] = Deduction.IdAnswers[2];
     Deduction.bWarn = false;
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_paper_flip"));
     OnStateChanged.Broadcast();
@@ -2793,6 +2852,10 @@ void UAftertoneStorySubsystem::DeductionCycleKidGroup(int32 KidIdx)
 void UAftertoneStorySubsystem::DeductionSetStateDirect(int32 Q0, int32 Q1, int32 Q2, const TArray<int32>& Groups)
 {
     Deduction.IdAnswers = { Q0, Q1, Q2 };
+    if (Deduction.FieldCallNames.Num() < 6) Deduction.FieldCallNames = { -1, -1, -1, -1, -1, -1 };
+    Deduction.FieldCallNames[0] = Q0;
+    Deduction.FieldCallNames[3] = Q1;
+    Deduction.FieldCallNames[5] = Q2;
     if (Groups.Num() == 6) Deduction.KidGroups = Groups;
     Deduction.bWarn = false;
     OnStateChanged.Broadcast();
@@ -4510,6 +4573,12 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
                 TEXT("seal"),
                 TEXT("独立机械签章（铜盘 00:17）"),
                 TEXT("升降机每次往返都在铅铜盘边缘压下一道机械齿痕，事故当晚最后一道咬在站时 00:17。齿轮没接入站网，公司无法把母盘污蔑为事后剪辑。"));
+        }
+        if (!IsWalkthroughActive())
+        {
+            // Phase 2 A4: Open hands-on 3D Copper Seal inspection + 3.5s acoustic echo memory!
+            OnRequestInspect.Broadcast(EAftertoneInspectProp::CopperSeal);
+            return;
         }
         FAftertoneDialogueCard Card;
         Card.Speaker = TEXT("证物 · 铜盘机械签章");

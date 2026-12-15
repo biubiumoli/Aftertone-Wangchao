@@ -15,6 +15,7 @@ class UAudioComponent;
 class UCameraComponent;
 class ULevelSequencePlayer;
 class UMaterialInterface;
+class UMaterialParameterCollection;
 class UMediaPlayer;
 class UMediaSoundComponent;
 class UMediaTexture;
@@ -27,6 +28,7 @@ class USoundBase;
 class USoundWave;
 class USpotLightComponent;
 class UStaticMeshComponent;
+class UWidgetComponent;
 
 UCLASS()
 class AAftertoneGameMode : public AGameModeBase
@@ -152,6 +154,13 @@ private:
     void TriggerContactMicWallPing();
     void OnAcousticEchoTriggered(const FString& Title, const FString& Quote, const FString& SfxPath);
     void OnNurseryKnockBeat(int32 BeatCount);
+    void OnChildRollCallMatched(int32 ChildIdx);
+
+    // Phase 2 A1/A2/A3/A4: Vent Steam Mist MPC, 3D Diegetic Screens, Nursery 3D Roll-Call & Grazing Cold-Light Inspect
+    void InitPhase2VisualAndScreenSystems();
+    void UpdateDiegetic3DScreens(float DeltaSeconds);
+    void UpdatePhase2PropInspectLight(float DeltaSeconds);
+    void SetGameplayMpcScalar(FName ParamName, float Value);
 
     // 3D prop inspection stage
     void OpenPropInspect(EAftertoneInspectProp Prop);
@@ -495,6 +504,29 @@ private:
     float EchoMemoryTimer = 0.f;
     FString EchoMemoryTitle;
     FString EchoMemoryQuote;
+
+    // Phase 2 A1/A2/A3/A4 transient gameplay state (all reset cleanly in ResetTransientPresentation!)
+    UPROPERTY(Transient)
+    UMaterialParameterCollection* GameplayMPC = nullptr;
+
+    UPROPERTY(Transient)
+    UMaterialInterface* SteamMistPPMaterial = nullptr;
+
+    int32 SteamMistBlendableIdx = INDEX_NONE;
+    float SteamMistAlpha = 0.f;
+    float SteamMistHoldSec = 0.f;
+    float VentSteamPushCooldown = 0.f;
+    float VentWarnSfxCooldown[2] = { 0.f, 0.f };
+    bool bVentGrateFarewellPlayed = false;
+    float VentGrateGlowTimer = 0.f;
+    TWeakObjectPtr<AActor> Phase2HelperActor;
+    TWeakObjectPtr<UPointLightComponent> VentGrateGlowLight;
+    TArray<TWeakObjectPtr<UWidgetComponent>> DiegeticScreenComps;
+    float DiegeticRedrawAccum = 0.f;
+    bool bDiegeticInitialRedrawDone = false;
+    int32 FocusedNurseryChildIdx = -1;
+    float KidSmileTimers[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+    float CurrentPaperTiltReveal = 0.f;
 
     float DoorThresholdCooldown = 0.f;
 

@@ -13,6 +13,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/PointLight.h"
@@ -26,11 +27,13 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetMaterialLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "LevelSequence.h"
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "MediaPlayer.h"
 #include "MediaSoundComponent.h"
 #include "MediaTexture.h"
@@ -267,6 +270,7 @@ void AAftertoneClinicCharacter::BeginPlay()
             Story->OnMajorDecision.AddUObject(this, &AAftertoneClinicCharacter::HandleMajorDecision);
             Story->OnAcousticEcho.AddUObject(this, &AAftertoneClinicCharacter::OnAcousticEchoTriggered);
             Story->OnNurseryKnockBeat.AddUObject(this, &AAftertoneClinicCharacter::OnNurseryKnockBeat);
+            Story->OnChildRollCallMatched.AddUObject(this, &AAftertoneClinicCharacter::OnChildRollCallMatched);
             bLastRouteWasEmpty = Story->GetRoute().IsNone();
             bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
         }
@@ -870,6 +874,7 @@ void AAftertoneClinicCharacter::BeginPlay()
         HudWidget->PushToast(TEXT("已读取上次保存的航行日志（F9）"));
     }
     InitFirstPersonRig();
+    InitPhase2VisualAndScreenSystems();
     if (VoiceAudio)
     {
         VoiceAudio->OnAudioSingleEnvelopeValue.AddDynamic(this, &AAftertoneClinicCharacter::HandleVoiceEnvelope);
@@ -1301,7 +1306,17 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
         Story->OnMajorDecision.RemoveAll(this);
         Story->OnAcousticEcho.RemoveAll(this);
         Story->OnNurseryKnockBeat.RemoveAll(this);
+        Story->OnChildRollCallMatched.RemoveAll(this);
     }
+    SetGameplayMpcScalar(TEXT("SteamMistAlpha"), 0.f);
+    SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.f);
+    DiegeticScreenComps.Empty();
+    VentGrateGlowLight.Reset();
+    if (AActor* Helper = Phase2HelperActor.Get())
+    {
+        Helper->Destroy();
+    }
+    Phase2HelperActor.Reset();
     if (GEngine && GEngine->GameViewport && HudViewportContainer.IsValid())
     {
         GEngine->GameViewport->RemoveViewportWidgetContent(HudViewportContainer.ToSharedRef());
@@ -1558,6 +1573,23 @@ void AAftertoneClinicCharacter::HandlePrimaryInteract()
         {
             return;
         }
+    }
+
+    // Phase 2 A2: In-world 3D nursery child roll-call (works smoothly alongside [Z] zoom!)
+    if (FocusedNurseryChildIdx >= 0 && Story && !Story->IsWalkthroughActive())
+    {
+        PlayFPAction(TEXT("press"), 0.55f);
+        if (FocusedNurseryChildIdx == 0 && Story->GetDeductionFieldCallName(0) == 0)
+        {
+            ActiveHeroSpeakerTag = TEXT("Cast_XiaoSui_Garden");
+            HeroSpeechTimer = 3.5f;
+            Story->OpenDeductionConsole();
+        }
+        else
+        {
+            Story->DeductionCallChildIn3D(FocusedNurseryChildIdx);
+        }
+        return;
     }
 
     if (FocusedActor.IsValid())
@@ -2384,20 +2416,47 @@ void AAftertoneClinicCharacter::OpenPropInspect(EAftertoneInspectProp Prop)
         InspectSubMesh->SetRelativeRotation(FRotator::ZeroRotator);
         InspectSubMesh->SetVisibility(true);
     }
+    else if (Prop == EAftertoneInspectProp::CopperSeal)
+    {
+        // Phase 2 A4: 00:17 Mechanical Copper Seal 3D close inspection (exact visual-director calibrated offset & scale!) + 3.8s spatial acoustic echo
+        InspectPivot->SetRelativeLocation(FVector(38.f, 0.f, -2.0f));
+        UStaticMesh* SealMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/M4/Meshes/SM_M4_CopperSeal"));
+        if (!SealMesh)
+        {
+            SealMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder"));
+        }
+        InspectMainMesh->SetStaticMesh(SealMesh);
+        InspectMainMesh->SetRelativeLocation(FVector(3.19f, 0.f, 0.f));
+        InspectMainMesh->SetRelativeRotation(CardFacing);
+        InspectMainMesh->SetRelativeScale3D(FVector(0.42f));
+        InspectSubMesh->SetVisibility(false);
+        OnAcousticEchoTriggered(
+            TEXT("00:17 铅铜盘齿轮残响"),
+            TEXT("（站时 00:17，货运升降机钢缆发出最后一声闷响，铅铜盘边缘咬下深齿痕——六份儿童呼吸面罩正由梁秋亲手送往第七苗圃。）"),
+            TEXT("/Game/Audio/M4/SFX/sfx_copper_rub"));
+    }
 
+    CurrentPaperTiltReveal = 0.f;
+    SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.f);
     InspectMainMesh->SetVisibility(true);
     InspectKeyLight->SetIntensity(520.f);
+    InspectKeyLight->SetLightColor(FLinearColor(0.86f, 0.93f, 1.0f));
+    InspectKeyLight->SetRelativeLocation(FVector(24.f, -22.f, 16.f));
     RefreshPropInspectVisuals();
-    PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_paper_flip"), 0.65f);
+    PlayOneShotSfx(Prop == EAftertoneInspectProp::CopperSeal ? TEXT("/Game/Audio/M4/SFX/sfx_copper_rub") : TEXT("/Game/Audio/SFX/sfx_paper_flip"), 0.65f);
     UpdateCursorMode();
 }
 
 void AAftertoneClinicCharacter::ClosePropInspect()
 {
     ActiveInspectProp = EAftertoneInspectProp::None;
+    CurrentPaperTiltReveal = 0.f;
+    SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.f);
     InspectMainMesh->SetVisibility(false);
     InspectSubMesh->SetVisibility(false);
     InspectKeyLight->SetIntensity(0.f);
+    InspectKeyLight->SetLightColor(FLinearColor(0.86f, 0.93f, 1.0f));
+    InspectKeyLight->SetRelativeLocation(FVector(24.f, -22.f, 16.f));
     UpdateCursorMode();
 }
 
@@ -2518,10 +2577,11 @@ void AAftertoneClinicCharacter::HandleInspectAction()
         }
         return;
     }
-    if (ActiveInspectProp == EAftertoneInspectProp::Towline || ActiveInspectProp == EAftertoneInspectProp::HeightRoster)
+    if (ActiveInspectProp == EAftertoneInspectProp::Towline || ActiveInspectProp == EAftertoneInspectProp::HeightRoster || ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
     {
         InspectTargetRot.Yaw += 90.f;
-        PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_paper_flip"), 0.50f);
+        PlayOneShotSfx(ActiveInspectProp == EAftertoneInspectProp::CopperSeal
+            ? TEXT("/Game/Audio/M4/SFX/sfx_copper_rub") : TEXT("/Game/Audio/SFX/sfx_paper_flip"), 0.50f);
     }
 }
 
@@ -2540,6 +2600,8 @@ FString AAftertoneClinicCharacter::GetInspectTitle() const
         return (Story && Story->IsManifestCarbonLifted())
             ? TEXT("货运载重票 · 蓝色复写底联（站时 00:17）")
             : TEXT("货运载重票 · FRT-006-O2 临时转乘改填单");
+    case EAftertoneInspectProp::CopperSeal:
+        return TEXT("独立机械签章 // 铅铜盘 00:17 齿轮压痕");
     default: return FString();
     }
 }
@@ -2552,7 +2614,9 @@ FString AAftertoneClinicCharacter::GetInspectReadout() const
     case EAftertoneInspectProp::OldPass:
         if (Story->IsPassTapePressed())
         {
-            return TEXT("背面胶带已压平，盖住“临时”二字，露出末尾那个“你”字：“末班到港，叫我接你”。—— 是岑遥留给你的字。");
+            return (CurrentPaperTiltReveal >= 0.55f)
+                ? TEXT("★ 斜光掠过压平的泛黄胶带，“临时”二字淡出，岑遥手写笔锋清晰浮现：“末班到港，叫我接你”。")
+                : TEXT("背面胶带已压平，盖住“临时”二字，露出末尾那个“你”字：“末班到港，叫我接你”。—— 是岑遥留给你的字。");
         }
         return (FMath::Abs(FMath::UnwindDegrees(InspectTargetRot.Yaw)) >= 95.f)
             ? TEXT("背面印着东海回收港至望潮号的换班路线。泛黄胶带盖住了“临时”，右端卷起遮住了最后一个字。")
@@ -2560,7 +2624,9 @@ FString AAftertoneClinicCharacter::GetInspectReadout() const
     case EAftertoneInspectProp::MedicalChart:
         if (Story->IsChartCarbonLifted())
         {
-            return TEXT("蓝纸压痕底联：站时 00:17，梁秋左手签收六份儿童应急呼吸面罩，加盖“六人转乘”而港务签收栏空白。拖拽倾斜角度可细察压痕。");
+            return (CurrentPaperTiltReveal >= 0.58f)
+                ? TEXT("★ 冷光斜射显影中 —— 00:17 蓝纸复写压痕清晰浮现：梁秋左手签收六份儿童应急呼吸面罩，加盖“六人转乘”而港务签收栏空白！")
+                : TEXT("蓝纸压痕底联：站时 00:17，梁秋左手签收六份儿童应急呼吸面罩。轻移视角倾斜纸面，借侧方冷光细察凹陷笔锋。");
         }
         return TEXT("“温控货六箱”下写着岑遥的批注：家属床位撤销后只能从货运续领生活氧，另拨夜灯一盏（理由：怕黑）。下页粘着一张蓝色复写底联。");
     case EAftertoneInspectProp::Towline:
@@ -2572,9 +2638,15 @@ FString AAftertoneClinicCharacter::GetInspectReadout() const
     case EAftertoneInspectProp::CargoManifest:
         if (Story->IsManifestCarbonLifted())
         {
-            return TEXT("蓝色复写底联：站时 00:17，过磅联上六份儿童呼吸面罩还在向苗圃转运，梁秋左手签收的最后一笔极轻，斜过冷光清晰可见！");
+            return (CurrentPaperTiltReveal >= 0.58f)
+                ? TEXT("★ 冷光斜射显影中 —— 过磅底联 00:17 压痕纤毫毕现：六份儿童呼吸面罩正送往苗圃，梁秋左手最后一笔极轻！")
+                : TEXT("蓝色复写底联：站时 00:17，过磅联上六份儿童呼吸面罩还在向苗圃转运。轻移视角倾斜纸面，借冷光捕捉压痕反光。");
         }
         return TEXT("旧票“温控货六箱”在撤离当晚被货运组紧急改填为“临时转乘六人”，等床位组合册的骑缝章栏却是白的。左键揭开查看下页蓝色复写底联！");
+    case EAftertoneInspectProp::CopperSeal:
+        return (CurrentPaperTiltReveal >= 0.55f)
+            ? TEXT("★ 边缘齿痕斜光清晰可见：最后一格深咬在站时 00:17！纯机械齿轮从未联网，已拓片入档，回到声纹档案库即可与事故母盘合验闭环。")
+            : TEXT("升降机每次往返都在铅铜盘边缘压下一道机械齿痕，事故当晚最后一道咬在站时 00:17。它独立于站网，是事故母盘不可辩驳的第二只钟。");
     default: return FString();
     }
 }
@@ -2584,22 +2656,24 @@ FString AAftertoneClinicCharacter::GetInspectHintBar() const
     switch (ActiveInspectProp)
     {
     case EAftertoneInspectProp::OldPass:
-        if (Story && Story->IsPassTapePressed()) return TEXT("[鼠标移动] 旋转翻看   ｜   [E / G / Esc] 收回胸前");
+        if (Story && Story->IsPassTapePressed()) return TEXT("[移动视角] 倾斜借冷光细看笔锋   ｜   [E / G / Esc] 收回胸前");
         return (FMath::Abs(FMath::UnwindDegrees(InspectTargetRot.Yaw)) >= 95.f)
-            ? TEXT("[鼠标左键] 用指腹压平卷起的胶带   ｜   [鼠标移动] 旋转   ｜   [E / G / Esc] 收起")
-            : TEXT("[鼠标左键] 翻至背面   ｜   [鼠标移动] 旋转检视   ｜   [E / G / Esc] 收起");
+            ? TEXT("[鼠标左键] 用指腹压平卷起的胶带   ｜   [移动视角] 旋转   ｜   [E / G / Esc] 收起")
+            : TEXT("[鼠标左键] 翻至背面   ｜   [移动视角] 旋转检视   ｜   [E / G / Esc] 收起");
     case EAftertoneInspectProp::MedicalChart:
         return (Story && Story->IsChartCarbonLifted())
-            ? TEXT("[鼠标移动] 倾斜角度借冷光看压痕   ｜   [鼠标左键] 翻合首页   ｜   [E / Esc] 放回工作台")
-            : TEXT("[鼠标左键] 揭开首页查看蓝色复写底联   ｜   [鼠标移动] 旋转   ｜   [E / Esc] 放回工作台");
+            ? TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [E / Esc] 放回")
+            : TEXT("[鼠标左键] 揭开首页查看蓝色复写底联   ｜   [移动视角] 旋转   ｜   [E / Esc] 放回");
     case EAftertoneInspectProp::Towline:
-        return TEXT("[鼠标移动] 旋转检查黄铜双锁与防滑缠带   ｜   [鼠标左键] 翻转 90°   ｜   [E / Esc] 收起");
+        return TEXT("[移动视角] 旋转检查黄铜双锁与防滑缠带   ｜   [左键] 翻转 90°   ｜   [E / Esc] 收起");
     case EAftertoneInspectProp::HeightRoster:
-        return TEXT("[鼠标移动] 旋转细看六名儿童身高刻度与声纹记录   ｜   [E / Esc] 放回书桌");
+        return TEXT("[移动视角] 旋转细看六名儿童身高刻度与声纹记录   ｜   [E / Esc] 放回书桌");
     case EAftertoneInspectProp::CargoManifest:
         return (Story && Story->IsManifestCarbonLifted())
-            ? TEXT("[鼠标移动] 倾斜角度借冷光细察梁秋 00:17 签收压痕   ｜   [鼠标左键] 翻合首页   ｜   [E / Esc] 放回桌面")
-            : TEXT("[鼠标左键] 揭开货运票查看 00:17 蓝色复写底联   ｜   [鼠标移动] 旋转   ｜   [E / Esc] 放回桌面");
+            ? TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [E / Esc] 放回")
+            : TEXT("[鼠标左键] 揭开货运票查看 00:17 蓝色复写底联   ｜   [移动视角] 旋转   ｜   [E / Esc] 放回");
+    case EAftertoneInspectProp::CopperSeal:
+        return TEXT("[移动视角] 倾斜检视 00:17 铅铜齿痕   ｜   [左键] 旋转 90°   ｜   [E / Esc] 收好拓片");
     default: return FString();
     }
 }
@@ -3254,6 +3328,220 @@ void AAftertoneClinicCharacter::OnNurseryKnockBeat(int32 BeatCount)
     }
 }
 
+void AAftertoneClinicCharacter::SetGameplayMpcScalar(FName ParamName, float Value)
+{
+    if (GameplayMPC && GetWorld())
+    {
+        UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), GameplayMPC, ParamName, Value);
+    }
+}
+
+void AAftertoneClinicCharacter::OnChildRollCallMatched(int32 ChildIdx)
+{
+    if (ChildIdx >= 0 && ChildIdx < 6)
+    {
+        KidSmileTimers[ChildIdx] = 4.6f;
+        if (ChildIdx == 0)
+        {
+            ActiveHeroSpeakerTag = TEXT("Cast_XiaoSui_Garden");
+            HeroSpeechTimer = 2.6f;
+        }
+    }
+}
+
+void AAftertoneClinicCharacter::InitPhase2VisualAndScreenSystems()
+{
+    UWorld* W = GetWorld();
+    if (!W) return;
+
+    // 1. Phase 2 A1/A4: Load shared Gameplay MPC & M_PP_SteamLensMist (strictly 0.0 passthrough when inactive, zero Exposure/Lumen override!)
+    GameplayMPC = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/V30/MPC_V30_Gameplay"));
+    SteamMistPPMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/V30/Materials/M_PP_SteamLensMist"));
+    SteamMistBlendableIdx = INDEX_NONE;
+    if (Eyes && SteamMistPPMaterial)
+    {
+        Eyes->PostProcessSettings.AddBlendable(SteamMistPPMaterial, 0.f);
+        SteamMistBlendableIdx = Eyes->PostProcessSettings.WeightedBlendables.Array.Num() - 1;
+    }
+    SetGameplayMpcScalar(TEXT("SteamMistAlpha"), 0.f);
+    SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.f);
+
+    // 2. Spawn single transient host actor for this level's read-only 3D diegetic telemetry screens & non-shadowing vent grate glow
+    DiegeticScreenComps.Empty();
+    VentGrateGlowLight.Reset();
+    bDiegeticInitialRedrawDone = false;
+    DiegeticRedrawAccum = 0.f;
+
+    FActorSpawnParameters SP;
+    SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    SP.ObjectFlags |= RF_Transient;
+    AActor* Host = W->SpawnActor<AActor>(AActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SP);
+    if (!Host) return;
+    USceneComponent* Root = NewObject<USceneComponent>(Host, TEXT("Phase2Root"));
+    Host->SetRootComponent(Root);
+    Root->RegisterComponent();
+    Phase2HelperActor = Host;
+
+    // Below-grate warm lantern glow inside L_Medical_Lower vent (non-shadowing -> 0 VSM impact!)
+    if (bIsMedicalLowerLevel)
+    {
+        UPointLightComponent* GrateLight = NewObject<UPointLightComponent>(Host, TEXT("VentGrateGlowLight"));
+        GrateLight->SetupAttachment(Root);
+        GrateLight->SetWorldLocation(FVector(-160.f, 0.f, 392.f));
+        GrateLight->SetLightColor(FLinearColor(1.0f, 0.62f, 0.24f, 1.f));
+        GrateLight->SetIntensity(0.f);
+        GrateLight->SetAttenuationRadius(260.f);
+        GrateLight->SetCastShadows(false);
+        GrateLight->SetIndirectLightingIntensity(0.f);
+        GrateLight->RegisterComponent();
+        VentGrateGlowLight = GrateLight;
+    }
+
+    // 3. Phase 2 A3: 5 Read-Only 3D Machine Telemetry Screens (exact anchors calibrated by visual-director!)
+    // Strict M5 Pro discipline: 512x256, bManuallyRedraw=true (10Hz strictly when < 600cm), NoShadow, NoDF, NoLumenGI, NoCollision, Opaque!
+    struct FDiegeticScreenSpec
+    {
+        FName ScreenId;
+        FVector Loc;
+        FRotator Rot;
+        FVector Scale;
+    };
+    TArray<FDiegeticScreenSpec> Specs;
+    if (bIsAct1Level)
+    {
+        Specs.Add({ TEXT("COM02"), FVector(-627.0f, -191.9f, 119.7f), FRotator(0.f, 90.f, 0.f), FVector(1.0f, 0.075f, 0.075f) });
+    }
+    else if (bIsMedicalLowerLevel)
+    {
+        Specs.Add({ TEXT("HYD04"), FVector(-600.0f, 307.8f, 152.0f), FRotator(0.f, -90.f, 0.f), FVector(1.0f, 0.252f, 0.324f) });
+        Specs.Add({ TEXT("ACU12"), FVector(41.3f, -145.0f, 148.0f), FRotator(0.f, 180.f, 0.f), FVector(1.0f, 0.186f, 0.254f) });
+    }
+    else if (bIsRelayUpperLevel)
+    {
+        Specs.Add({ TEXT("MAG09"), FVector(120.0f, -217.8f, 117.5f), FRotator(0.f, 90.f, 0.f), FVector(1.0f, 0.08594f, 0.05625f) });
+        Specs.Add({ TEXT("RF17_CXNAV"), FVector(1086.0f, 0.0f, 109.5f), FRotator(48.0f, 180.0f, 0.0f), FVector(1.0f, 0.150f, 0.120f) });
+    }
+
+    for (const FDiegeticScreenSpec& Spec : Specs)
+    {
+        UWidgetComponent* WC = NewObject<UWidgetComponent>(Host, *FString::Printf(TEXT("DiegeticScreen_%s"), *Spec.ScreenId.ToString()));
+        if (!WC) continue;
+        WC->SetupAttachment(Root);
+        WC->SetWorldLocation(Spec.Loc);
+        WC->SetWorldRotation(Spec.Rot);
+        WC->SetWorldScale3D(Spec.Scale);
+        WC->SetWidgetSpace(EWidgetSpace::World);
+        WC->SetGeometryMode(EWidgetGeometryMode::Plane);
+        WC->SetDrawSize(FVector2D(512.f, 256.f));
+        WC->SetDrawAtDesiredSize(false);
+        WC->SetPivot(FVector2D(0.5f, 0.5f));
+        WC->SetBlendMode(EWidgetBlendMode::Opaque);
+        WC->SetBackgroundColor(FLinearColor(0.012f, 0.028f, 0.036f, 1.f));
+        WC->SetManuallyRedraw(true);
+        WC->SetRedrawTime(0.f);
+        WC->SetTickWhenOffscreen(false);
+        WC->SetCastShadow(false);
+        WC->bAffectDistanceFieldLighting = false;
+        WC->bAffectDynamicIndirectLighting = false;
+        WC->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        WC->SetTwoSided(false);
+        WC->RegisterComponent();
+        WC->SetSlateWidget(SAftertoneHUD::CreateDiegeticScreenWidget(Spec.ScreenId, Story));
+        WC->RequestRedraw();
+        DiegeticScreenComps.Add(WC);
+    }
+}
+
+void AAftertoneClinicCharacter::UpdateDiegetic3DScreens(float DeltaSeconds)
+{
+    if (DiegeticScreenComps.Num() == 0) return;
+
+    // Guarantee one crisp initial draw on Tick 1 across all screens so distant screens never render blank!
+    if (!bDiegeticInitialRedrawDone)
+    {
+        bDiegeticInitialRedrawDone = true;
+        for (const TWeakObjectPtr<UWidgetComponent>& WeakWC : DiegeticScreenComps)
+        {
+            if (UWidgetComponent* WC = WeakWC.Get())
+            {
+                WC->RequestRedraw();
+            }
+        }
+        return;
+    }
+
+    // Strict 10 Hz manual redraw budget ONLY for screens within 600 cm of player!
+    DiegeticRedrawAccum += DeltaSeconds;
+    if (DiegeticRedrawAccum < 0.10f) return;
+    DiegeticRedrawAccum = 0.f;
+
+    const FVector PlayerLoc = GetActorLocation();
+    constexpr float MaxDistSq = 600.f * 600.f;
+    for (const TWeakObjectPtr<UWidgetComponent>& WeakWC : DiegeticScreenComps)
+    {
+        if (UWidgetComponent* WC = WeakWC.Get())
+        {
+            if (FVector::DistSquared(PlayerLoc, WC->GetComponentLocation()) <= MaxDistSq)
+            {
+                WC->RequestRedraw();
+            }
+        }
+    }
+}
+
+void AAftertoneClinicCharacter::UpdatePhase2PropInspectLight(float DeltaSeconds)
+{
+    if (!IsInspectingProp() || !InspectPivot || !InspectKeyLight)
+    {
+        if (CurrentPaperTiltReveal > 0.001f)
+        {
+            CurrentPaperTiltReveal = 0.f;
+            SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.f);
+        }
+        return;
+    }
+
+    const FRotator CurRot = InspectPivot->GetRelativeRotation();
+    const float AbsYaw = FMath::Abs(FMath::UnwindDegrees(CurRot.Yaw));
+    const float AbsPitch = FMath::Abs(FMath::UnwindDegrees(CurRot.Pitch));
+
+    float TargetReveal = 0.f;
+    if ((ActiveInspectProp == EAftertoneInspectProp::MedicalChart || ActiveInspectProp == EAftertoneInspectProp::CargoManifest)
+        && ChartSheetLiftAlpha > 0.5f)
+    {
+        // Grazing cold-light sweet spot around 16..52 deg oblique tilt!
+        const float Oblique = FMath::Max(AbsYaw, AbsPitch);
+        const float Sweet = 1.f - FMath::Clamp(FMath::Abs(Oblique - 32.f) / 26.f, 0.f, 1.f);
+        TargetReveal = FMath::Clamp(0.20f + 0.80f * Sweet, 0.f, 1.f);
+    }
+    else if (ActiveInspectProp == EAftertoneInspectProp::OldPass && AbsYaw >= 100.f)
+    {
+        const float BackTilt = FMath::Max(FMath::Abs(180.f - AbsYaw), AbsPitch);
+        const float Sweet = 1.f - FMath::Clamp(FMath::Abs(BackTilt - 28.f) / 26.f, 0.f, 1.f);
+        TargetReveal = FMath::Clamp(0.22f + 0.78f * Sweet, 0.f, 1.f);
+    }
+    else if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
+    {
+        const float Oblique = FMath::Max(FMath::Fmod(AbsYaw, 90.f), AbsPitch);
+        const float Sweet = 1.f - FMath::Clamp(FMath::Abs(Oblique - 30.f) / 26.f, 0.f, 1.f);
+        TargetReveal = FMath::Clamp(0.25f + 0.75f * Sweet, 0.f, 1.f);
+    }
+
+    CurrentPaperTiltReveal = FMath::FInterpTo(CurrentPaperTiltReveal, TargetReveal, FMath::Clamp(DeltaSeconds, 0.f, 0.05f), 8.f);
+    SetGameplayMpcScalar(TEXT("PaperTiltReveal"), CurrentPaperTiltReveal);
+
+    // Physical grazing light sweep & cold-cyan rim enhancement as player tilts document/copper seal!
+    const float ShiftY = -22.f + FMath::Clamp(FMath::UnwindDegrees(CurRot.Yaw) * 0.30f, -14.f, 14.f);
+    const float ShiftZ = 16.f + FMath::Clamp(FMath::UnwindDegrees(CurRot.Pitch) * 0.25f, -10.f, 10.f);
+    InspectKeyLight->SetRelativeLocation(FVector(24.f, ShiftY, ShiftZ));
+    InspectKeyLight->SetIntensity(FMath::Lerp(520.f, 940.f, CurrentPaperTiltReveal));
+    const FLinearColor WarmBase(0.92f, 0.94f, 0.98f, 1.f);
+    const FLinearColor ColdGrazing = (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
+        ? FLinearColor(0.98f, 0.86f, 0.62f, 1.f)
+        : FLinearColor(0.68f, 0.92f, 1.0f, 1.f);
+    InspectKeyLight->SetLightColor(FMath::Lerp(WarmBase, ColdGrazing, CurrentPaperTiltReveal));
+}
+
 void AAftertoneClinicCharacter::ResetTransientPresentation()
 {
     GetWorldTimerManager().ClearTimer(OpeningKnockTimer);
@@ -3374,6 +3662,27 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     EchoMemoryTimer = 0.f;
     EchoMemoryTitle.Empty();
     EchoMemoryQuote.Empty();
+    // Phase 2 A1/A2/A4: Strictly reset all transient mist, vent grate, child roll-call & tilt reveal states on F9!
+    SteamMistAlpha = 0.f;
+    SteamMistHoldSec = 0.f;
+    VentSteamPushCooldown = 0.f;
+    VentWarnSfxCooldown[0] = 0.f;
+    VentWarnSfxCooldown[1] = 0.f;
+    bVentGrateFarewellPlayed = false;
+    VentGrateGlowTimer = 0.f;
+    FocusedNurseryChildIdx = -1;
+    for (int32 k = 0; k < 6; ++k) KidSmileTimers[k] = 0.f;
+    CurrentPaperTiltReveal = 0.f;
+    SetGameplayMpcScalar(TEXT("SteamMistAlpha"), 0.f);
+    SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.f);
+    if (VentGrateGlowLight.IsValid())
+    {
+        VentGrateGlowLight->SetIntensity(0.f);
+    }
+    if (Eyes && Eyes->PostProcessSettings.WeightedBlendables.Array.IsValidIndex(SteamMistBlendableIdx))
+    {
+        Eyes->PostProcessSettings.WeightedBlendables.Array[SteamMistBlendableIdx].Weight = 0.f;
+    }
     if (FPArmsHands)
     {
         FPArmsHands->SetPlayRate(1.f);
@@ -3985,13 +4294,38 @@ void AAftertoneClinicCharacter::UpdateV20WorldEffects(float DeltaSeconds)
         }
     }
 
-    // 3. Animate periodic 4.0s Steam Jet Hazards (cached Niagara VFX with stale/count + 1Hz null rebind) & flickering crimson lights inside 3D Upper Maintenance Vent Tunnel!
+    // 3. Phase 2 A1: 3-Phase Vent Steam Jet Hazards (0.8s wall tremor + hiss + orange flash telegraph -> active blast with physical pushback & 2s lens mist!)
+    const float DtClamped = FMath::Clamp(DeltaSeconds, 0.f, 0.05f);
+    if (VentSteamPushCooldown > 0.f) VentSteamPushCooldown = FMath::Max(0.f, VentSteamPushCooldown - DtClamped);
+    for (int32 j = 0; j < 2; ++j)
+    {
+        if (VentWarnSfxCooldown[j] > 0.f) VentWarnSfxCooldown[j] = FMath::Max(0.f, VentWarnSfxCooldown[j] - DtClamped);
+    }
+    if (SteamMistHoldSec > 0.f)
+    {
+        SteamMistHoldSec = FMath::Max(0.f, SteamMistHoldSec - DtClamped);
+    }
+    else if (SteamMistAlpha > 0.f)
+    {
+        SteamMistAlpha = FMath::Max(0.f, SteamMistAlpha - DtClamped / 1.65f);
+    }
+    SetGameplayMpcScalar(TEXT("SteamMistAlpha"), SteamMistAlpha);
+
+    const bool bInVentNow = Story->IsInsideVentTunnel();
+    const bool bAllowHazardPhysics = bInVentNow && !Story->IsWalkthroughActive() && !bV23PreviewMode;
+    const FVector PlayerLoc = GetActorLocation();
+
+    bool bJetWarnActive[2] = { false, false };
     for (int32 j = 0; j < 2; ++j)
     {
         if (AActor* JetActor = VentJetActors[j].Get())
         {
-            const float Phase = FMath::Fmod(T + j * 2.0f, 4.0f);
-            const bool bJetOn = (Phase >= 2.15f);
+            // 4.6s cycle (staggered by 2.3s): 0..1.95s safe, 1.95..2.75s = 0.8s telegraph, 2.75..4.60s = active high-pressure blast!
+            const float Phase = FMath::Fmod(T + j * 2.3f, 4.6f);
+            const bool bTelegraph = (Phase >= 1.95f && Phase < 2.75f);
+            const bool bJetOn = (Phase >= 2.75f);
+            bJetWarnActive[j] = bTelegraph;
+
             UNiagaraComponent* NC = VentJetNiagara[j].Get();
             const int32 CurCompCount = JetActor->GetComponents().Num();
             if ((!NC && (VentJetNiagara[j].IsStale() || bPeriodicNiagaraRecheck)) || CurCompCount != VentJetCompCount[j])
@@ -4008,23 +4342,100 @@ void AAftertoneClinicCharacter::UpdateV20WorldEffects(float DeltaSeconds)
             }
             else
             {
-                JetActor->SetActorHiddenInGame(!bJetOn);
+                JetActor->SetActorHiddenInGame(!bJetOn && !bTelegraph);
                 if (bJetOn)
                 {
-                    const float Ramp = FMath::Clamp((Phase - 2.15f) / 0.25f, 0.2f, 1.0f);
+                    const float Ramp = FMath::Clamp((Phase - 2.75f) / 0.22f, 0.25f, 1.0f);
                     const float Billow = 1.0f + 0.12f * FMath::Sin(T * 15.f + j);
                     JetActor->SetActorScale3D(FVector(0.85f * Ramp * Billow, 1.12f * Ramp, 0.85f * Ramp * Billow));
+                }
+                else if (bTelegraph)
+                {
+                    const float WarnFrac = FMath::Clamp((Phase - 1.95f) / 0.80f, 0.f, 1.f);
+                    JetActor->SetActorScale3D(FVector(0.22f * WarnFrac, 0.28f * WarnFrac, 0.22f * WarnFrac));
+                }
+            }
+
+            const FVector JetLoc = JetActor->GetActorLocation();
+            const float DistX = FMath::Abs(PlayerLoc.X - JetLoc.X);
+            if (bInVentNow && bTelegraph && DistX < 250.f)
+            {
+                AddCameraShake(0.045f * DtClamped * 12.f);
+                if (VentWarnSfxCooldown[j] <= 0.f)
+                {
+                    VentWarnSfxCooldown[j] = 1.4f;
+                    PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss"), 0.50f);
+                }
+            }
+
+            if (bAllowHazardPhysics && bJetOn && DistX < 48.f && FMath::Abs(PlayerLoc.Y) < 82.f && PlayerLoc.Z > 360.f && VentSteamPushCooldown <= 0.f)
+            {
+                VentSteamPushCooldown = 1.15f;
+                const float PushDirX = (PlayerLoc.X <= JetLoc.X) ? -1.f : 1.f;
+                LaunchCharacter(FVector(PushDirX * 320.f, 0.f, 18.f), true, false);
+                AddActorWorldOffset(FVector(PushDirX * 26.f, 0.f, 0.f), true);
+                AddCameraShake(0.42f);
+                PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss"), 0.95f);
+                SteamMistAlpha = 1.0f;
+                SteamMistHoldSec = 0.60f;
+                SetGameplayMpcScalar(TEXT("SteamMistAlpha"), 1.0f);
+                if (HudWidget.IsValid())
+                {
+                    HudWidget->PushToast(TEXT("高压蒸汽柱将你顶回！待橙灯急闪与嘶鸣停歇后再趁隙穿过"));
                 }
             }
         }
     }
+
+    // Vent emergency lights: normal slow pulse, rapid amber-orange strobe during 0.8s steam warning telegraph!
+    const bool bAnyVentWarn = bJetWarnActive[0] || bJetWarnActive[1];
     for (int32 k = 0; k < VentLightComps.Num(); ++k)
     {
-        if (VentLightComps[k].IsValid())
+        if (UPointLightComponent* VL = VentLightComps[k].Get())
         {
-            const float Flick = 0.68f + 0.32f * FMath::Sin(T * (3.2f + k * 0.7f) + k * 1.3f);
-            VentLightComps[k]->SetIntensity(220.f * Flick);
+            const bool bThisWarn = (VentLightComps.Num() >= 2) ? bJetWarnActive[k % 2] : bAnyVentWarn;
+            if (bThisWarn)
+            {
+                const float Rapid = 0.45f + 0.55f * FMath::Abs(FMath::Sin(T * 18.f + k));
+                VL->SetLightColor(FLinearColor(1.0f, 0.44f, 0.08f, 1.f));
+                VL->SetIntensity(360.f * Rapid);
+            }
+            else
+            {
+                const float Flick = 0.68f + 0.32f * FMath::Sin(T * (3.2f + k * 0.7f) + k * 1.3f);
+                VL->SetLightColor(FLinearColor(0.95f, 0.22f, 0.14f, 1.f));
+                VL->SetIntensity(220.f * Flick);
+            }
         }
+    }
+
+    // Phase 2 A1: Below-grate farewell knock from Liang Qiu down inside the Pumps Well when crawling across X=[-215..-105]!
+    if (bInVentNow && !bVentGrateFarewellPlayed && PlayerLoc.X > -215.f && PlayerLoc.X < -105.f && PlayerLoc.Z > 360.f)
+    {
+        bVentGrateFarewellPlayed = true;
+        VentGrateGlowTimer = 6.5f;
+        OnPlayCadence(TEXT("SSSL"));
+        if (!Story->IsWalkthroughActive())
+        {
+            OnAcousticEchoTriggered(
+                TEXT("通风管格栅下方 · 检修井深处"),
+                TEXT("（脚下格栅渗出一点暖黄应急灯微光，井底传来扳手轻敲管壁的三短一长：去吧，先救那六个小的，别回头。）"),
+                TEXT(""));
+        }
+    }
+    if (VentGrateGlowTimer > 0.f)
+    {
+        VentGrateGlowTimer = FMath::Max(0.f, VentGrateGlowTimer - DtClamped);
+        if (VentGrateGlowLight.IsValid())
+        {
+            const float Fade = FMath::Clamp(VentGrateGlowTimer / 1.4f, 0.f, 1.f);
+            const float Shimmer = 0.80f + 0.20f * FMath::Sin(T * 5.2f);
+            VentGrateGlowLight->SetIntensity(220.f * Fade * Shimmer);
+        }
+    }
+    else if (VentGrateGlowLight.IsValid())
+    {
+        VentGrateGlowLight->SetIntensity(0.f);
     }
 }
 
@@ -4206,13 +4617,27 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
         }
         else
         {
-            // All 6 children: verified ARKit + Viseme morph targets + live envelope articulation
+            // All 6 children: verified ARKit + Viseme morph targets + live envelope articulation + Phase 2 A2 roll-call smile!
             Sk->SetMorphTarget(TEXT("AK_09_EyeBlinkLeft"), Blink);
             Sk->SetMorphTarget(TEXT("AK_10_EyeBlinkRight"), Blink);
-            if (bIsXiaoSui)
+            int32 SmileIdx = -1;
+            if (Entry.Tag == TEXT("Cast_XiaoSui_Garden")) SmileIdx = 0;
+            else if (Entry.Tag == TEXT("Cast_Kid_Outer1")) SmileIdx = 1;
+            else if (Entry.Tag == TEXT("Cast_Kid_Outer2")) SmileIdx = 2;
+            else if (Entry.Tag == TEXT("Cast_Kid_Inner1")) SmileIdx = 3;
+            else if (Entry.Tag == TEXT("Cast_Kid_Inner2")) SmileIdx = 4;
+            else if (Entry.Tag == TEXT("Cast_Kid_Inner3")) SmileIdx = 5;
+            float SmileAmt = bIsXiaoSui ? 0.16f : 0.f;
+            if (SmileIdx >= 0 && KidSmileTimers[SmileIdx] > 0.f)
             {
-                Sk->SetMorphTarget(TEXT("AK_44_MouthSmileLeft"), 0.16f);
-                Sk->SetMorphTarget(TEXT("AK_45_MouthSmileRight"), 0.16f);
+                KidSmileTimers[SmileIdx] = FMath::Max(0.f, KidSmileTimers[SmileIdx] - DeltaSeconds);
+                const float Alpha = FMath::Clamp(KidSmileTimers[SmileIdx] / 0.8f, 0.f, 1.f);
+                SmileAmt = FMath::Max(SmileAmt, 0.64f * Alpha);
+            }
+            if (SmileAmt > 0.005f || bIsXiaoSui)
+            {
+                Sk->SetMorphTarget(TEXT("AK_44_MouthSmileLeft"), SmileAmt);
+                Sk->SetMorphTarget(TEXT("AK_45_MouthSmileRight"), SmileAmt);
             }
             Sk->SetMorphTarget(TEXT("AK_25_JawOpen"), JawAmt);
             Sk->SetMorphTarget(TEXT("AA_VI_10_aa"), JawAmt * 0.78f);
@@ -4623,11 +5048,16 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
     FocusedActor.Reset();
     FocusedPrompt.Empty();
     FocusedCategory = EAftertoneFocusCategory::None;
+    FocusedNurseryChildIdx = -1;
     if (!CanUseWorldInteraction() || IsPhysicalHoldActive() || (Story && Story->IsDirect3DInteractiveConsoleOpen())) return;
 
     const FVector Start = Eyes->GetComponentLocation();
     const FVector Dir = Eyes->GetForwardVector();
     const FVector End = Start + Dir * 340.f;
+
+    const bool bAllowNurseryRollCall = bIsMedicalLowerLevel && Story && !Story->IsWalkthroughActive()
+        && Story->HasFlag(TEXT("resonance")) && !Story->HasFlag(TEXT("boarded"))
+        && Story->HasFlag(TEXT("slingBag")) && !Story->HasFlag(TEXT("nursery"));
 
     FCollisionQueryParams Params(SCENE_QUERY_STAT(AftertoneFocus), false, this);
     TArray<FHitResult> Hits;
@@ -4645,6 +5075,11 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
                 }
                 if (Hit.Distance <= Target->InteractDistanceCm)
                 {
+                    // When 3D nursery roll-call is active, let looking at Xiao Sui route into 3D roll-call first!
+                    if (bAllowNurseryRollCall && Target->InteractId == TEXT("xiaosui_garden"))
+                    {
+                        break;
+                    }
                     FocusedActor = Target;
                     FocusedPrompt = Prompt;
                     FocusedCategory = ClassifyInteractable(Target, Story);
@@ -4657,6 +5092,54 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
             {
                 break;
             }
+        }
+    }
+
+    // Phase 2 A2: 3D in-world roll-call focus across all 6 visible nursery children (zero deformation / zero pathing!)
+    if (bAllowNurseryRollCall)
+    {
+        static const FName KidTags[6] = {
+            TEXT("Cast_XiaoSui_Garden"), TEXT("Cast_Kid_Outer1"), TEXT("Cast_Kid_Outer2"),
+            TEXT("Cast_Kid_Inner1"), TEXT("Cast_Kid_Inner2"), TEXT("Cast_Kid_Inner3")
+        };
+        float BestScore = 0.90f;
+        int32 BestKid = -1;
+        for (int32 c = 0; c < 6; ++c)
+        {
+            const int32* IdxPtr = M3CastTagToIndex.Find(KidTags[c]);
+            if (!IdxPtr || !M3CastEntries.IsValidIndex(*IdxPtr)) continue;
+            AActor* KidActor = M3CastEntries[*IdxPtr].Actor.Get();
+            if (!KidActor || KidActor->IsHidden()) continue;
+            const FVector KidCenter = KidActor->GetActorLocation() + FVector(0.f, 0.f, 78.f);
+            const FVector ToKid = KidCenter - Start;
+            const float Dist = ToKid.Size();
+            if (Dist < 30.f || Dist > 245.f) continue;
+            const float Dot = FVector::DotProduct(Dir, ToKid / Dist);
+            if (Dot > BestScore)
+            {
+                BestScore = Dot;
+                BestKid = c;
+            }
+        }
+        if (BestKid >= 0)
+        {
+            FocusedNurseryChildIdx = BestKid;
+            FocusedCategory = EAftertoneFocusCategory::Talk;
+            const int32 CurName = Story->GetDeductionFieldCallName(BestKid);
+            if (BestKid == 0 && CurName == 0)
+            {
+                FocusedPrompt = TEXT("小穗 · 已点名（[E] 展开右侧气囊配重编组条）");
+            }
+            else if (CurName >= 0)
+            {
+                FocusedPrompt = FString::Printf(TEXT("唤名点名 · 当前名牌［%s］（[E] 切换姓名 · [Z] 拉近看衣帽）"),
+                    *UAftertoneStorySubsystem::GetChildShortName(CurName));
+            }
+            else
+            {
+                FocusedPrompt = TEXT("靠近唤名点名 · 观察衣帽身高特征（[E] 唤名 · [Z] 拉近）");
+            }
+            return;
         }
     }
 
@@ -5439,8 +5922,15 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
     ContactFocusAlpha = FMath::FInterpTo(ContactFocusAlpha, bContactMode ? 1.0f : 0.0f, DeltaSeconds, 5.5f);
     ConsoleFocusAlpha = FMath::FInterpTo(ConsoleFocusAlpha, (bConsoleOpen && !bWindowConsole) ? 1.0f : 0.0f, DeltaSeconds, 6.5f);
 
-    const float CombinedWeight = FMath::Max(FMath::Max3(InspectDofAlpha, ZoomDofAlpha, ContactFocusAlpha), ConsoleFocusAlpha);
+    const float VisualWeight = FMath::Max(FMath::Max3(InspectDofAlpha, ZoomDofAlpha, ContactFocusAlpha), ConsoleFocusAlpha);
+    const bool bMistActive = (SteamMistAlpha > 0.005f && SteamMistBlendableIdx != INDEX_NONE);
     FPostProcessSettings& PP = Eyes->PostProcessSettings;
+    if (PP.WeightedBlendables.Array.IsValidIndex(SteamMistBlendableIdx))
+    {
+        PP.WeightedBlendables.Array[SteamMistBlendableIdx].Weight = bMistActive ? 1.0f : 0.0f;
+    }
+
+    const float CombinedWeight = FMath::Max(VisualWeight, bMistActive ? 1.0f : 0.f);
     if (CombinedWeight <= 0.005f)
     {
         Eyes->PostProcessBlendWeight = 0.f;
@@ -5479,8 +5969,11 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
         PP.DepthOfFieldSensorWidth = 36.f;
     }
 
-    PP.bOverride_VignetteIntensity = true;
-    PP.VignetteIntensity = 0.30f + 0.18f * InspectDofAlpha + 0.10f * ZoomDofAlpha + 0.08f * ContactFocusAlpha + 0.14f * ConsoleFocusAlpha;
+    PP.bOverride_VignetteIntensity = (VisualWeight > 0.005f);
+    if (VisualWeight > 0.005f)
+    {
+        PP.VignetteIntensity = 0.30f + 0.18f * InspectDofAlpha + 0.10f * ZoomDofAlpha + 0.08f * ContactFocusAlpha + 0.14f * ConsoleFocusAlpha;
+    }
 
     const bool bNeedSat = (ContactFocusAlpha > 0.01f);
     PP.bOverride_ColorSaturation = bNeedSat;
@@ -5530,7 +6023,7 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
 
     const bool bConsoleOpen = Story && Story->IsPointerConsoleOpen();
     const bool bWindowConsole = Story && (Story->IsOrbitDockOpen() || Story->IsMorseLampOpen() || Story->IsLampOpen()
-        || Story->IsSignalOpen() || Story->IsTapeEditOpen() || Story->IsPipeOpen() || Story->IsDirect3DKnockActive());
+        || Story->IsSignalOpen() || Story->IsTapeEditOpen() || Story->IsPipeOpen() || Story->IsDeductionOpen() || Story->IsDirect3DKnockActive());
     const bool bWtActive = (Story && Story->IsWalkthroughActive());
     const bool bFreeWalk = !IsSystemOverlayActive() && !IsInspectingProp() && !bJournalOpen && !WtEndingArrivalMode
         && !bConsoleOpen && !HoldHud.bHolding && !(Story && (Story->IsEndingActive() || Story->IsBlockingDialogueActive() || Story->IsDirect3DInteractiveConsoleOpen()));
@@ -5787,6 +6280,8 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
     }
 
     UpdateFocusRaycast();
+    UpdateDiegetic3DScreens(DeltaSeconds);
+    UpdatePhase2PropInspectLight(DeltaSeconds);
     UpdateAcousticEarpiece(DeltaSeconds);
     UpdateAdaptiveBgm(DeltaSeconds);
     if (Story && Story->IsWalkthroughActive())

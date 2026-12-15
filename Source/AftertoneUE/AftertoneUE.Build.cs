@@ -15,6 +15,7 @@ public class AftertoneUE : ModuleRules
             "LevelSequence",
             "Slate",
             "SlateCore",
+            "UMG",
             "MediaAssets",
             "MediaUtils",
             "Json",

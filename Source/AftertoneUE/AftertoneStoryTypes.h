@@ -18,7 +18,8 @@ enum class EAftertoneInspectProp : uint8
     MedicalChart UMETA(DisplayName = "MedicalChart"),
     Towline UMETA(DisplayName = "Towline"),
     HeightRoster UMETA(DisplayName = "HeightRoster"),
-    CargoManifest UMETA(DisplayName = "CargoManifest")
+    CargoManifest UMETA(DisplayName = "CargoManifest"),
+    CopperSeal UMETA(DisplayName = "CopperSeal")
 };
 
 USTRUCT(BlueprintType)
@@ -483,6 +484,10 @@ struct FAftertoneDeductionState
     UPROPERTY(BlueprintReadOnly)
     TArray<int32> KidGroups;
 
+    // Phase 2 A2: 3D in-world roll-call name tags for the 6 nursery children (-1=uncalled, 0..5=assigned child name)
+    UPROPERTY(BlueprintReadOnly)
+    TArray<int32> FieldCallNames;
+
     UPROPERTY(BlueprintReadOnly)
     FString StatusText;
 
@@ -490,6 +495,7 @@ struct FAftertoneDeductionState
     {
         IdAnswers = { 1, 0, 2 }; // Scrambled initial guesses
         KidGroups = { 0, 0, 0, 1, 1, 2 }; // Initial invalid (Sling A = 65kg overload, AZhao alone!)
+        FieldCallNames = { -1, -1, -1, -1, -1, -1 };
     }
 };
 

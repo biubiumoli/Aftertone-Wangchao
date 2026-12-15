@@ -22,6 +22,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneDockAimed, FName /*DockTarget*/)
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneMajorDecision, FName /*DecisionId*/);
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnAftertoneAcousticEcho, const FString& /*Title*/, const FString& /*Quote*/, const FString& /*SfxPath*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneNurseryKnockBeat, int32 /*BeatCount*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneChildRollCallMatched, int32 /*ChildIdx*/);
 
 UCLASS()
 class UAftertoneStorySubsystem : public UGameInstanceSubsystem
@@ -271,9 +272,12 @@ public:
     void OrbitDockConfirmLock();
     void OrbitDockHint();
 
-    // 10. NUR-07 A1 Obra-Dinn-Style Nursery Identification & Sling Weight Balance Deduction (V2.0)
+    // 10. NUR-07 A1 Obra-Dinn-Style Nursery Identification, 3D Roll-Call & Sling Weight Balance Deduction (V2.0 + Phase 2 A2)
     void OpenDeductionConsole();
     void CloseDeductionConsole();
+    void DeductionCallChildIn3D(int32 ChildIdx);
+    int32 GetDeductionFieldCallName(int32 ChildIdx) const;
+    static FString GetChildShortName(int32 NameIdx);
     void DeductionCycleId(int32 QuestionIdx);
     void DeductionCycleKidGroup(int32 KidIdx);
     void DeductionSetStateDirect(int32 Q0, int32 Q1, int32 Q2, const TArray<int32>& Groups);
@@ -346,6 +350,7 @@ public:
     FOnAftertoneMajorDecision OnMajorDecision;
     FOnAftertoneAcousticEcho OnAcousticEcho;
     FOnAftertoneNurseryKnockBeat OnNurseryKnockBeat;
+    FOnAftertoneChildRollCallMatched OnChildRollCallMatched;
 
 private:
     void ExecuteChoiceLogic(FName ChoiceId);
