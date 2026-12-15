@@ -25,15 +25,23 @@
 - **用真实物理规律替代找钥匙开门**。站内所有核心关卡均建立在真实物理与工程模型之上，涵盖玻意耳等温气量守恒均压（HYD/04）、48V 直流母线欧姆减载（PWR/06）、航天生保安全混气窗口（ECLSS-07）、双基线无线电测向（RF/17）、实拍国际摩斯光信号应答，以及需要逆轨降高才能追上相位差的开普勒轨道交会（CX-NAV）。
 - **没有两全其美的标准答案**。全站只剩一枚检修电芯、一罐高压储气与一条唯一出站载波。先去低温诊疗室救人还是先去货运升降井取证，把有限空气送给检修井还是第七苗圃，公开事故母盘时是否实时消磁抹去六个孩子的姓名，每一次选择都直接改变人物命运并永久计入跨周目结局图鉴。
 
-## 实机画面一览（v2.3.0 第一人称沉浸交互与活体表现实拍）
+## 实机画面一览（v3.1.0 沉浸式交互与电影级光照实拍）
 
 ![望潮号外环 270° 观景廊实机全景：三层 3D NASA 轨道地球、3D 倒角控制台与实拍磨损雷达碟和潮汛号](docs/screenshots/01_orbital_270_panorama.jpg)
 
-| v2.3.0 · UE 5.8 原生 58° 第一人称左手战术工作灯与干爽真皮/平缝工装袖 | v2.3.0 · 第一人称右手 3/4 拧动阀门实机动作与 MetaHuman RBF 肌肉矫正 |
+| v3.1.0 · `[V]` 365 nm UV 紫外荧光勘察（白光隐形、紫光显影 00:17 戳记） | v3.1.0 · 潮汐泵房 7.7 s 高压喷汽安全窗与第一人称手部蓄力拧阀 |
+| --- | --- |
+| ![365nm UV 紫外荧光勘察](docs/screenshots/12_v31_uv_forensics.jpg) | ![泵房手部拧阀实操](docs/screenshots/13_v31_steam_valve_hand.jpg) |
+
+| v3.1.0 · `MAG/09` 1 kHz 消磁头真实温控过热与 1.2 s 断电保护 | v3.1.0 · `[Tab]` 调查板「00:17 矛盾推演连线」贝塞尔发光连线 |
+| --- | --- |
+| ![MAG/09 消磁头温控过热](docs/screenshots/14_v31_mag09_thermal.jpg) | ![调查板矛盾推演连线](docs/screenshots/15_v31_deduce_board.jpg) |
+
+| UE 5.8 原生 58° 第一人称左手战术工作灯与干爽真皮/平缝工装袖 | 第一人称右手 3/4 拧动阀门实机动作与 MetaHuman RBF 肌肉矫正 |
 | --- | --- |
 | ![第一人称左手战术工作灯](docs/screenshots/09_v23_fp_flashlight.jpg) | ![第一人称右手拧动阀门](docs/screenshots/10_v23_fp_valve_hand.jpg) |
 
-| v2.3.0 · 第七苗圃 NPC 活体视线追踪、自然眨眼与语音口型同步 | 声纹档案室 MAG/09 · 倒角百叶控制台、连续贝塞尔线束与满载母带书架 |
+| 第七苗圃 NPC 活体视线追踪、自然眨眼与语音口型同步 | 声纹档案室 MAG/09 · 倒角百叶控制台、连续贝塞尔线束与满载母带书架 |
 | --- | --- |
 | ![第七苗圃活体视线与口型同步](docs/screenshots/11_v23_npc_living_lookat.jpg) | ![声纹档案室实机画面](docs/screenshots/08_archive_tapedecks.jpg) |
 
@@ -45,12 +53,20 @@
 | --- | --- |
 | ![潮汐大厅实机画面](docs/screenshots/04_commons_3d_earth.jpg) | ![毛玻璃控制台实机画面](docs/screenshots/07_com02_frosted_hud.jpg) |
 
-## 下载与游玩（v2.3.2 · macOS Apple Silicon）
+## 下载与游玩（v3.1.0 · macOS Apple Silicon）
 
-当前预编译试玩版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，暂未提供 Intel Mac 与 Windows 预编译版本。
+当前预编译正式版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，解压后约占用 2.9 GB 磁盘空间，暂未提供 Intel Mac 与 Windows 预编译版本。
 
-- **itch.io 官方主页（v2.3.2 最新版，推荐）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2652470`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
+- **GitHub Releases 官方最新版（v3.1.0，直下）**：前往 [**`v3.1.0` Release**](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.1.0) 下载完整 `.dmg` 分卷（`partaa` + `partab`，共约 2.6 GB）及 1080p 新机制实机体验演示视频；完整镜像 `Aftertone_v3.1.0_macOS_arm64.dmg` SHA-256 为 `20e64940647f9a5afca23081bc93169c9eb2a818587ea9ba04b95fe1ea3908c5`。在终端合并分卷并校验：
+
+```bash
+cat Aftertone_v3.1.0_macOS_arm64.dmg.part* > Aftertone_v3.1.0_macOS_arm64.dmg
+shasum -a 256 -c SHA256SUMS.txt
+```
+
+- **itch.io 历史稳定主页（v2.3.2）**：[**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao)（Build `#2652470`，约 2.5 GB）。
 - **版本分支与历史镜像留档**：
+  - `v3.1.0` 代码与脚本对应 [`release/v3.1.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v3.1.0) 分支与 [`v3.1.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.1.0)（完整 `.dmg` SHA-256 `20e64940647f9a5afca23081bc93169c9eb2a818587ea9ba04b95fe1ea3908c5`，约 2.6 GB）。
   - `v2.3.2` 代码与脚本对应 [`release/v2.3.2`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.2) 分支与 [`v2.3.2` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.2)（本地 `.dmg` 镜像 SHA-256 `af3a310e4a2e070a7ae73338e6e5187db4047d32500aa3c18ef990d7d6b0682f`，约 2.5 GB）。
   - `v2.3.1` 代码与脚本对应 [`release/v2.3.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.1) 分支与 [`v2.3.1` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.1)（本地 `.dmg` 镜像 SHA-256 `bf6abe0d2f57f7c55935d7dafad33eb7ecdcc65acedc066254e00da245a9b33f`，约 2.5 GB）。
   - `v2.3.0` 代码与脚本对应 [`release/v2.3.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.0) 分支与 [`v2.3.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.0)（本地 `.dmg` 镜像 SHA-256 `dc2e756847bffddda0466e739b9cf30aa4dd45d70d25aa9b8c06b9e2e54fc772`，约 2.5 GB）。
@@ -73,12 +89,14 @@ xattr -cr /Applications/Aftertone.app
 | --- | --- |
 | W / A / S / D | 移动 |
 | 鼠标 / 触控板 / 方向键 ← → ↑ ↓ | 转动视角（检视物件时旋转物件） |
-| E | 交互或推进对话 |
-| Q / 鼠标右键 | 切换公开无线电与接触式听诊耳机 |
-| F | 开关左手战术工作灯（HUD 同步显示 `◆ 灯开 / ◇ 灯关`） |
+| E | 交互、推进对话或长按蓄力操作阀门 / 绞盘 / 断路器 |
+| Q / 鼠标右键 | 切换公开无线电与接触式听诊耳机（含 180° 声学雷达） |
+| F | 开关左手白光战术工作灯（HUD 同步显示 `◆ 灯开 / ◇ 灯关`） |
+| V | 开关 365 nm UV 紫外荧光勘察灯（扫出全船 6 处隐形荧光线索） |
 | R / G | 开关录音红灯 / 举起检视旧工牌 |
+| H | 切换极简纯净 HUD 模式 |
 | C / Z | 蹲下 / 拉近镜头 |
-| Tab | 打开随身手记 |
+| Tab | 打开四页调查板（核查物证 / 声纹册 / 归港档案 / 矛盾连线） |
 | F5 / F9 | 快速保存 / 快速读取存档 |
 | Esc | 关闭当前控制台或打开暂停 / 四档画质预设菜单 |
 
