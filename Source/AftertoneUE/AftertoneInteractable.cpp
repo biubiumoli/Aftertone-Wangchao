@@ -110,7 +110,19 @@ void AAftertoneInteractableActor::Tick(float DeltaSeconds)
                 }
                 if (CachedSlideHissSfx)
                 {
-                    UGameplayStatics::PlaySoundAtLocation(this, CachedSlideHissSfx, GetActorLocation(), 0.38f, 1.06f);
+                    float SfxGain = 1.0f;
+                    if (APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0))
+                    {
+                        if (AAftertoneClinicCharacter* PlayerChar = Cast<AAftertoneClinicCharacter>(PlayerPawn))
+                        {
+                            SfxGain = PlayerChar->GetEffectiveSfxGain();
+                        }
+                    }
+                    const float Vol = 0.38f * SfxGain;
+                    if (Vol > 0.001f)
+                    {
+                        UGameplayStatics::PlaySoundAtLocation(this, CachedSlideHissSfx, GetActorLocation(), Vol, 1.06f);
+                    }
                 }
             }
         }
@@ -640,20 +652,26 @@ void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsys
         {
             CachedUnlockSfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/sfx_door_unlock"));
         }
-        if (CachedUnlockSfx)
-        {
-            UGameplayStatics::PlaySoundAtLocation(this, CachedUnlockSfx, GetActorLocation(), 0.88f);
-        }
+        AAftertoneClinicCharacter* PlayerChar = nullptr;
         if (APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0))
         {
-            if (AAftertoneClinicCharacter* PlayerChar = Cast<AAftertoneClinicCharacter>(PlayerPawn))
+            PlayerChar = Cast<AAftertoneClinicCharacter>(PlayerPawn);
+        }
+        if (CachedUnlockSfx)
+        {
+            const float Vol = 0.88f * (PlayerChar ? PlayerChar->GetEffectiveSfxGain() : 1.0f);
+            if (Vol > 0.001f)
             {
-                const float Dist = FVector::Dist(PlayerChar->GetActorLocation(), GetActorLocation());
-                if (Dist <= 1400.f)
-                {
-                    const float Scale = FMath::Lerp(0.18f, 0.08f, FMath::Clamp(Dist / 1400.f, 0.f, 1.f));
-                    PlayerChar->AddCameraShake(Scale);
-                }
+                UGameplayStatics::PlaySoundAtLocation(this, CachedUnlockSfx, GetActorLocation(), Vol);
+            }
+        }
+        if (PlayerChar)
+        {
+            const float Dist = FVector::Dist(PlayerChar->GetActorLocation(), GetActorLocation());
+            if (Dist <= 1400.f)
+            {
+                const float Scale = FMath::Lerp(0.18f, 0.08f, FMath::Clamp(Dist / 1400.f, 0.f, 1.f));
+                PlayerChar->AddCameraShake(Scale);
             }
         }
     }

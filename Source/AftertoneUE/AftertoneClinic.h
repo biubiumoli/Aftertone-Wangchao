@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/GameModeBase.h"
 #include "AftertoneStoryTypes.h"
+#include "AftertoneUserSettings.h"
 #include "AftertoneClinic.generated.h"
 
 class AAftertoneInteractableActor;
@@ -61,7 +62,8 @@ public:
     bool IsTitleScreenActive() const { return bTitleScreenActive; }
     bool IsIntroFilmPlaying() const { return bIntroFilmPlaying; }
     bool IsPauseMenuOpen() const { return bPauseMenuOpen; }
-    bool IsSystemOverlayActive() const { return bTitleScreenActive || bIntroFilmPlaying || bPauseMenuOpen; }
+    bool IsSettingsMenuOpen() const { return bSettingsMenuOpen; }
+    bool IsSystemOverlayActive() const { return bTitleScreenActive || bIntroFilmPlaying || bPauseMenuOpen || bSettingsMenuOpen; }
     bool IsTravelLocked() const { return bAirlockTransitionOut || bTravelCommitted || bAirlockTransitionIn; }
     bool CanSubmitDialogueInput() const;
     bool CanUseWorldInteraction() const;
@@ -87,6 +89,34 @@ public:
     // 4-Tier Graphics Quality Preset API (0=Low, 1=Medium, 2=High, 3=Cinematic)
     int32 GetGraphicsQualityPreset() const;
     void SetGraphicsQualityPreset(int32 PresetIndex, bool bShowToast = true);
+
+    // v3.2 Commercial Settings Menu & Persisted User Preferences API (decoupled from Save v5!)
+    void OpenSettingsMenu(int32 TabIdx = 0);
+    void CloseSettingsMenu();
+    int32 GetSettingsActiveTab() const { return SettingsActiveTab; }
+    void SetSettingsActiveTab(int32 TabIdx);
+    const FAftertoneUserPrefs& GetUserPrefs() const { return UserPrefs; }
+    void SetMouseSensitivity(float Val, bool bSaveNow = true);
+    void SetInvertY(bool bInvert);
+    void SetWorldFovDeg(float Deg, bool bSaveNow = true);
+    void SetAudioVolumeChannel(int32 ChannelIdx, float Val, bool bSaveNow = true); // 0=Master, 1=BGM, 2=Voice, 3=SFX
+    void SaveUserPrefsToDisk();
+    void SetDisplayConfig(int32 WindowModeIdx, int32 ResX, int32 ResY, bool bApplyNow = true);
+    void SetSubtitleSizeMode(int32 ModeIdx);
+    bool SetCustomActionKey(FName ActionId, FKey NewKey);
+    void ResetAllUserPrefsToDefaults();
+    void ResetKeyBindingsToDefaults();
+    FString GetActionKeyLabel(FName ActionId) const { return UserPrefs.GetActionKeyShortLabel(ActionId); }
+    FName GetPendingRebindAction() const { return PendingRebindAction; }
+    void BeginListeningForKeyRebind(FName ActionId);
+    void CancelListeningForKeyRebind();
+    bool HandleSettingsRebindKeyPress(const FKey& PressedKey);
+    void ApplyAudioVolumesNow();
+    void ReloadUserPrefsFromDisk();
+    float GetSubtitleFontScale() const { return UserPrefs.GetSubtitleFontScale(); }
+    float GetEffectiveBgmGain() const { return UserPrefs.GetEffectiveBgmGain(); }
+    float GetEffectiveVoiceGain() const { return UserPrefs.GetEffectiveVoiceGain(); }
+    float GetEffectiveSfxGain() const { return UserPrefs.GetEffectiveSfxGain(); }
 
     // v2.3.0 Tactical Worklight & Physical Airlock Transition HUD API
     bool IsFlashlightOn() const { return bFlashlightOn; }
@@ -157,6 +187,8 @@ private:
     void HandleInspectAction();
     void HandleQuickSave();
     void HandleQuickLoad();
+    void HandleDynamicKeyPressed(FKey Key);
+    void HandleDynamicKeyReleased(FKey Key);
 
     // Phase 1A/1B/1C Unified 3D Hold State Machine, Soft Camera Framing & Active Acoustic Ping
     void BeginArmedPhysicalHold(EAftertoneHoldKind Kind, FName TargetId, FName DecisionId, const FVector& AimTarget);
@@ -726,4 +758,17 @@ private:
     FRotator V23PreviewRot = FRotator::ZeroRotator;
     float V23PreviewTimer = 0.f;
     bool bV23PreviewShotTaken = false;
+
+    // v3.2 User Settings, 4-Channel Audio & Level Warmup state (strictly decoupled from Save v5!)
+    FAftertoneUserPrefs UserPrefs;
+    bool bSettingsMenuOpen = false;
+    int32 SettingsActiveTab = 0; // 0=Display/Graphics, 1=Audio, 2=Controls/Camera, 3=Keybinds
+    FName PendingRebindAction = NAME_None;
+    float CurrentVoiceBaseVol = 1.0f;
+    float CurrentRadioStaticBaseVol = 0.f;
+    float CurrentRadioStationBaseVol = 0.f;
+    int32 LevelWarmupFramesRemaining = 0;
+    bool bLockFovForABCapture = false;
+    float KidSmoothedSmile[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+    float KidSmoothedTense[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
 };

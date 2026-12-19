@@ -24,12 +24,19 @@ Unreal® is a trademark or registered trademark of Epic Games, Inc. in the Unite
 
 自 `v2.1.0` 起，预编译成品包内包含的 2K 真实摄影扫描 PBR 贴图与高精度工业/生活 3D 模型（共 7 套 PBR 材质组、12 套 3D 模型）来自开源资产平台 **Poly Haven**，均采用 **CC0 1.0 Universal（公有领域奉献）** 许可协议；窗外三层 3D 轨道地球所使用的卫星地表、旋涡云层与高光掩码纹理来自 **NASA Visible Earth（Blue Marble: Next Generation）**，属于美国国家航空航天局（NASA）公有领域影像素材。上述二进制纹理与模型资产存放于 `.gitignore` 忽略目录，未提交至本源码仓库，可由 `Scripts/26_cc0_photoreal_overhaul.py` 自动化装配。
 
-## 4. 内置中文字体（Apache License 2.0）
+## 4. 内置开源字体（SIL OFL 1.1 / Apache License 2.0）
 
-游戏成品包内嵌的中文字体文件 `AftertoneCJK.ttf` 来源为 Google 的 Droid Sans Fallback。
+自 `v3.2` 起，游戏成品包内嵌三层商用安全开源字体，严格不打包任何操作系统私有字体：
 
-- Copyright: Digitized data copyright Google Corporation © 2006
-- License: Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
+1. **思源黑体简体中文 / Source Han Sans SC**（`SourceHanSansSC-Regular.otf`、`SourceHanSansSC-Bold.otf`）：
+   - Copyright: © 2014–2021 Adobe (https://github.com/adobe-fonts/source-han-sans)
+   - License: SIL Open Font License 1.1 (https://openfontlicense.org/)
+2. **JetBrains Mono**（`JetBrainsMono-Regular.ttf`、`JetBrainsMono-SemiBold.ttf`，用于工业遥测数字、频率与代码标签）：
+   - Copyright: © 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+   - License: SIL Open Font License 1.1 (https://openfontlicense.org/)
+3. **Droid Sans Fallback**（`AftertoneCJK.ttf`，保留作兼容兜底字形）：
+   - Copyright: Digitized data copyright Google Corporation © 2006
+   - License: Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
 
 ## 5. 配音与环境背景音乐（本地生成）
 

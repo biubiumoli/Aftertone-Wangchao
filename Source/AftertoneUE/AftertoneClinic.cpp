@@ -227,19 +227,22 @@ void AAftertoneClinicCharacter::BeginPlay()
     Super::BeginPlay();
     DoorThresholdCooldown = 2.5f;
 
-    // Restore persisted 4-tier graphics quality preset once per process startup (avoid stutter on level travel!)
+    // Load persisted v3.2 user preferences (strictly decoupled from Save v5 aftertone_save.json!)
+    FAftertoneUserSettingsStore::Load(UserPrefs);
+    if (Eyes)
+    {
+        Eyes->SetFieldOfView(UserPrefs.WorldFovDeg);
+        // Preserve native FP viewmodel FOV invariant (58.0 deg) so hands/sleeves never distort with world FOV slider!
+        Eyes->bEnableFirstPersonFieldOfView = true;
+        Eyes->FirstPersonFieldOfView = 58.0f;
+    }
+
+    // Restore persisted 4-tier graphics quality preset once per process startup (uses IConsoleManager -> works in Shipping!)
     static bool bAppliedStartupGraphicsPreset = false;
     if (!bAppliedStartupGraphicsPreset)
     {
         bAppliedStartupGraphicsPreset = true;
-        if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
-        {
-            const int32 SavedLevel = Settings->GetOverallScalabilityLevel();
-            if (SavedLevel >= 0 && SavedLevel <= 3)
-            {
-                SetGraphicsQualityPreset(SavedLevel, false);
-            }
-        }
+        SetGraphicsQualityPreset(UserPrefs.GraphicsPreset, false);
     }
 
     const FString MapName = GetWorld() ? GetWorld()->GetMapName() : FString();
@@ -511,7 +514,7 @@ void AAftertoneClinicCharacter::BeginPlay()
     if (USoundBase* RadioSnd = GetCachedSound(RadioPath))
     {
         RadioAudio->SetSound(RadioSnd);
-        RadioAudio->SetVolumeMultiplier(0.14f);
+        RadioAudio->SetVolumeMultiplier(0.14f * GetEffectiveSfxGain());
         RadioAudio->Play();
     }
     if (USoundBase* HbSnd = GetCachedSound(TEXT("/Game/Audio/SFX/sfx_contact_heartbeat")))
@@ -698,7 +701,7 @@ void AAftertoneClinicCharacter::BeginPlay()
                     bIntroFilmPlaying = false;
                     bPauseMenuOpen = false;
                     if (RadioAudio) RadioAudio->SetVolumeMultiplier(0.f);
-                    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(0.35f);
+                    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(0.35f * GetEffectiveSfxGain());
                 }
                 else
                 {
@@ -708,7 +711,7 @@ void AAftertoneClinicCharacter::BeginPlay()
         }
         else
         {
-            if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(1.0f);
+            if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(1.0f * GetEffectiveSfxGain());
         }
 
         if (USoundBase* BuoySnd = GetCachedSound(TEXT("/Game/Audio/Radio/buoy_loop")))
@@ -717,7 +720,7 @@ void AAftertoneClinicCharacter::BeginPlay()
             BuoyLoopAudio->SetSound(BuoySnd);
             const bool bMuted = bTitleScreenActive || bIntroFilmPlaying
                 || (Story && (Story->GetDuplexState().bMuted || Story->HasFlag(TEXT("duplex"))));
-            BuoyLoopAudio->SetVolumeMultiplier(bMuted ? 0.f : 0.35f);
+            BuoyLoopAudio->SetVolumeMultiplier(bMuted ? 0.f : (0.35f * GetEffectiveSfxGain()));
             BuoyLoopAudio->Play();
         }
     }
@@ -768,7 +771,7 @@ void AAftertoneClinicCharacter::BeginPlay()
         {
             HydHissAudio->SetWorldLocation(FVector(-600.f, 295.f, 145.f));
             HydHissAudio->SetSound(HissSnd);
-            HydHissAudio->SetVolumeMultiplier(0.28f);
+            HydHissAudio->SetVolumeMultiplier(0.28f * GetEffectiveSfxGain());
             HydHissAudio->Play();
         }
         if (USoundBase* LeftPipeSnd = GetCachedSound(TEXT("/Game/Audio/M3/SFX/sfx_pipe_cough_wrench")))
@@ -1025,9 +1028,10 @@ void AAftertoneClinicCharacter::BeginPlay()
     }
     else if (Story && Story->HasDismissedTitleScreen() && !Story->IsWalkthroughActive() && !bTitleScreenActive)
     {
-        // Smooth physical airlock arrival reveal when transitioning from another station module
+        // Smooth physical airlock arrival reveal & 3-frame VSM/Lumen warmup behind black curtain (~0.35s fade-in)
         bAirlockTransitionIn = true;
         AirlockFadeAlpha = 1.0f;
+        LevelWarmupFramesRemaining = 3;
         AirlockStatusText = FString::Printf(TEXT("舱压平衡完成 · 抵达 %s"), *Story->GetCurrentRoomDisplayName());
         PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_airlock_open"), 0.72f);
         AddCameraShake(0.20f);
@@ -1052,7 +1056,7 @@ void AAftertoneClinicCharacter::BeginPlay()
 void AAftertoneClinicCharacter::BeginDockGameplayAfterTitle()
 {
     if (!bIsAct1Level || !Story) return;
-    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(1.0f);
+    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(1.0f * GetEffectiveSfxGain());
     if (RadioAudio && !RadioAudio->IsPlaying()) RadioAudio->Play();
     if (BuoyLoopAudio && !BuoyLoopAudio->IsPlaying()) BuoyLoopAudio->Play();
 
@@ -1085,7 +1089,7 @@ void AAftertoneClinicCharacter::StartNewGameWithIntro()
     if (VoiceAudio && VoiceAudio->IsPlaying()) VoiceAudio->Stop();
     if (RadioAudio) RadioAudio->SetVolumeMultiplier(0.f);
     if (BuoyLoopAudio) BuoyLoopAudio->SetVolumeMultiplier(0.f);
-    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(0.04f);
+    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(0.04f * GetEffectiveSfxGain());
 
     const FString IntroPath = FPaths::ConvertRelativePathToFull(
         FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Movies"), TEXT("intro.mp4")));
@@ -1182,77 +1186,264 @@ void AAftertoneClinicCharacter::QuitGameFromUI()
 
 int32 AAftertoneClinicCharacter::GetGraphicsQualityPreset() const
 {
-    if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
-    {
-        const int32 Level = Settings->GetOverallScalabilityLevel();
-        if (Level >= 0 && Level <= 3)
-        {
-            return Level;
-        }
-    }
-    return 2; // Default: High (Recommended)
+    return FMath::Clamp(UserPrefs.GraphicsPreset, 0, 3);
 }
 
 void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool bShowToast)
 {
     const int32 Idx = FMath::Clamp(PresetIndex, 0, 3);
+    UserPrefs.GraphicsPreset = Idx;
+
     if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
     {
         Settings->SetOverallScalabilityLevel(Idx);
-        Settings->ApplySettings(false);
+        // Strictly apply scalability/non-resolution settings so changing quality presets NEVER hijacks
+        // window mode or CLI -windowed -ResX/-ResY viewport dimensions!
+        Settings->ApplyNonResolutionSettings();
         if (bShowToast)
         {
             Settings->SaveSettings();
         }
     }
 
-    if (GEngine && GetWorld())
+    // Strictly drive CVars through IConsoleManager (ECVF_SetByGameOverride) so changes execute identically in Shipping!
+    FAftertoneUserSettingsStore::ApplyGraphicsPresetCVars(Idx);
+    if (bShowToast)
     {
-        if (Idx == 0)
-        {
-            // Low: disable Lumen GI/reflections & contact shadows for maximum FPS on fanless / base M1 Macs
-            GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 0"));
-            GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 2"));
-            GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 75"));
-            GEngine->Exec(GetWorld(), TEXT("r.ContactShadows 0"));
-        }
-        else if (Idx == 1)
-        {
-            // Medium: balanced Lumen GI with 85% TSR scaling
-            GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 1"));
-            GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 1"));
-            GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 85"));
-            GEngine->Exec(GetWorld(), TEXT("r.ContactShadows 1"));
-        }
-        else if (Idx == 2)
-        {
-            // High (Recommended): full dynamic Lumen GI & reflections at 100% scale
-            GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 1"));
-            GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 1"));
-            GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 100"));
-            GEngine->Exec(GetWorld(), TEXT("r.ContactShadows 1"));
-        }
-        else
-        {
-            // Cinematic: full Lumen GI + reflections + maximum contact shadow fidelity
-            GEngine->Exec(GetWorld(), TEXT("r.DynamicGlobalIlluminationMethod 1"));
-            GEngine->Exec(GetWorld(), TEXT("r.ReflectionMethod 1"));
-            GEngine->Exec(GetWorld(), TEXT("r.ScreenPercentage 100"));
-            GEngine->Exec(GetWorld(), TEXT("r.ContactShadows 1"));
-        }
+        FAftertoneUserSettingsStore::Save(UserPrefs);
     }
 
     if (bShowToast && HudWidget.IsValid())
     {
         static const TCHAR* Labels[4] = {
-            TEXT("低 · 流畅模式（关闭 Lumen 以优先高帧率）"),
-            TEXT("中 · 均衡模式（Lumen 光照 + 85% 渲染缩放）"),
-            TEXT("高 · 推荐模式（全动态 Lumen 光照与虚拟阴影）"),
-            TEXT("影视 · 极致模式（最高级 Lumen 与精细接触阴影）")
+            TEXT("低 · 流畅模式（关闭 Lumen · 1000MB 显存池 · 发片回退）"),
+            TEXT("中 · 均衡模式（Lumen · 85% 缩放 · 1800MB 显存池）"),
+            TEXT("高 · 推荐模式（全动态 Lumen · 2600MB 显存池 · 真发丝）"),
+            TEXT("影视 · 极致模式（最高级 Lumen · 3500MB 显存池 · 3584 VSM 页）")
         };
         HudWidget->PushToast(FString::Printf(TEXT("画质预设已切换：%s"), Labels[Idx]));
         HudWidget->RebuildDynamicSections();
     }
+}
+
+void AAftertoneClinicCharacter::OpenSettingsMenu(int32 TabIdx)
+{
+    bSettingsMenuOpen = true;
+    SettingsActiveTab = FMath::Clamp(TabIdx, 0, 3);
+    PendingRebindAction = NAME_None;
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+    UpdateCursorMode();
+}
+
+void AAftertoneClinicCharacter::CloseSettingsMenu()
+{
+    if (!bSettingsMenuOpen) return;
+    bSettingsMenuOpen = false;
+    PendingRebindAction = NAME_None;
+    FAftertoneUserSettingsStore::Save(UserPrefs);
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+    UpdateCursorMode();
+}
+
+void AAftertoneClinicCharacter::SetSettingsActiveTab(int32 TabIdx)
+{
+    SettingsActiveTab = FMath::Clamp(TabIdx, 0, 3);
+    PendingRebindAction = NAME_None;
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+}
+
+void AAftertoneClinicCharacter::SaveUserPrefsToDisk()
+{
+    FAftertoneUserSettingsStore::Save(UserPrefs);
+}
+
+void AAftertoneClinicCharacter::SetMouseSensitivity(float Val, bool bSaveNow)
+{
+    UserPrefs.MouseSensitivity = FMath::Clamp(Val, 0.30f, 2.50f);
+    if (bSaveNow)
+    {
+        FAftertoneUserSettingsStore::Save(UserPrefs);
+    }
+}
+
+void AAftertoneClinicCharacter::SetInvertY(bool bInvert)
+{
+    UserPrefs.bInvertY = bInvert;
+    FAftertoneUserSettingsStore::Save(UserPrefs);
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+}
+
+void AAftertoneClinicCharacter::SetWorldFovDeg(float Deg, bool bSaveNow)
+{
+    UserPrefs.WorldFovDeg = FMath::Clamp(Deg, 75.0f, 100.0f);
+    if (Eyes)
+    {
+        if (!bLockFovForABCapture && !IsInspectingProp() && !bZoomInspect)
+        {
+            Eyes->SetFieldOfView(UserPrefs.WorldFovDeg);
+        }
+        // Hard invariant: keep first-person arms/hands FOV locked at 58.0 deg!
+        Eyes->bEnableFirstPersonFieldOfView = true;
+        Eyes->FirstPersonFieldOfView = 58.0f;
+    }
+    if (bSaveNow)
+    {
+        FAftertoneUserSettingsStore::Save(UserPrefs);
+    }
+}
+
+void AAftertoneClinicCharacter::SetAudioVolumeChannel(int32 ChannelIdx, float Val, bool bSaveNow)
+{
+    const float Clamped = FMath::Clamp(Val, 0.0f, 1.0f);
+    if (ChannelIdx == 0) UserPrefs.MasterVolume = Clamped;
+    else if (ChannelIdx == 1) UserPrefs.BgmVolume = Clamped;
+    else if (ChannelIdx == 2) UserPrefs.VoiceVolume = Clamped;
+    else if (ChannelIdx == 3) UserPrefs.SfxVolume = Clamped;
+    ApplyAudioVolumesNow();
+    if (bSaveNow)
+    {
+        FAftertoneUserSettingsStore::Save(UserPrefs);
+    }
+}
+
+void AAftertoneClinicCharacter::ApplyAudioVolumesNow()
+{
+    const float BgmGain = GetEffectiveBgmGain();
+    const float VoiceGain = GetEffectiveVoiceGain();
+    const float SfxGain = GetEffectiveSfxGain();
+    if (BgmAudio) BgmAudio->SetVolumeMultiplier(CurrentBgmVol * BgmGain);
+    if (VoiceAudio) VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * VoiceGain);
+    if (EndingMediaSound)
+    {
+        EndingMediaSound->SetVolumeMultiplier(UserPrefs.MasterVolume * FMath::Max(UserPrefs.VoiceVolume, UserPrefs.BgmVolume));
+    }
+    if (UAudioComponent* StatAC = RadioStaticAudio.Get())
+    {
+        StatAC->SetVolumeMultiplier(CurrentRadioStaticBaseVol * SfxGain);
+    }
+    if (UAudioComponent* StaAC = RadioStationAudio.Get())
+    {
+        StaAC->SetVolumeMultiplier(CurrentRadioStationBaseVol * VoiceGain);
+    }
+    if (SfxGain <= 0.001f)
+    {
+        if (UAudioComponent* AC = AmbientVentAudio.Get()) AC->SetVolumeMultiplier(0.f);
+        if (RadioAudio) RadioAudio->SetVolumeMultiplier(0.f);
+        if (ContactHeartbeatAudio) ContactHeartbeatAudio->SetVolumeMultiplier(0.f);
+        if (BuoyLoopAudio) BuoyLoopAudio->SetVolumeMultiplier(0.f);
+        if (HydHissAudio) HydHissAudio->SetVolumeMultiplier(0.f);
+        if (PipeLeftAudio) PipeLeftAudio->SetVolumeMultiplier(0.f);
+        if (PipeRightAudio) PipeRightAudio->SetVolumeMultiplier(0.f);
+    }
+}
+
+void AAftertoneClinicCharacter::SetDisplayConfig(int32 WindowModeIdx, int32 ResX, int32 ResY, bool bApplyNow)
+{
+    UserPrefs.WindowMode = FMath::Clamp(WindowModeIdx, 0, 2);
+    UserPrefs.ResolutionX = FMath::Clamp(ResX, 1280, 3840);
+    UserPrefs.ResolutionY = FMath::Clamp(ResY, 720, 2160);
+    FAftertoneUserSettingsStore::Save(UserPrefs);
+    if (bApplyNow)
+    {
+        FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(UserPrefs.WindowMode, UserPrefs.ResolutionX, UserPrefs.ResolutionY);
+    }
+    if (HudWidget.IsValid())
+    {
+        HudWidget->PushToast(FString::Printf(TEXT("显示设置已应用：%dx%d"), UserPrefs.ResolutionX, UserPrefs.ResolutionY));
+        HudWidget->RebuildDynamicSections();
+    }
+}
+
+void AAftertoneClinicCharacter::SetSubtitleSizeMode(int32 ModeIdx)
+{
+    UserPrefs.SubtitleSizeMode = FMath::Clamp(ModeIdx, 0, 1);
+    FAftertoneUserSettingsStore::Save(UserPrefs);
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+}
+
+bool AAftertoneClinicCharacter::SetCustomActionKey(FName ActionId, FKey NewKey)
+{
+    if (!UserPrefs.SetBoundKey(ActionId, NewKey))
+    {
+        if (HudWidget.IsValid())
+        {
+            HudWidget->PushToast(TEXT("该按键为系统保留键（WASD/Esc/空格/1-5/F5/F9/鼠标左右键），请选择其他按键"));
+        }
+        return false;
+    }
+    PendingRebindAction = NAME_None;
+    FAftertoneUserSettingsStore::Save(UserPrefs);
+    if (HudWidget.IsValid())
+    {
+        HudWidget->PushToast(FString::Printf(TEXT("键位已更新：[%s]"), *UserPrefs.GetActionKeyShortLabel(ActionId)));
+        HudWidget->RebuildDynamicSections();
+    }
+    return true;
+}
+
+void AAftertoneClinicCharacter::BeginListeningForKeyRebind(FName ActionId)
+{
+    PendingRebindAction = ActionId;
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+}
+
+void AAftertoneClinicCharacter::CancelListeningForKeyRebind()
+{
+    PendingRebindAction = NAME_None;
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+}
+
+bool AAftertoneClinicCharacter::HandleSettingsRebindKeyPress(const FKey& PressedKey)
+{
+    if (!bSettingsMenuOpen || PendingRebindAction.IsNone()) return false;
+    if (PressedKey == EKeys::Escape)
+    {
+        CancelListeningForKeyRebind();
+        return true;
+    }
+    SetCustomActionKey(PendingRebindAction, PressedKey);
+    return true;
+}
+
+void AAftertoneClinicCharacter::ResetAllUserPrefsToDefaults()
+{
+    PendingRebindAction = NAME_None;
+    UserPrefs.ResetDefaults();
+    SetGraphicsQualityPreset(UserPrefs.GraphicsPreset, false);
+    SetWorldFovDeg(UserPrefs.WorldFovDeg, false);
+    ApplyAudioVolumesNow();
+    FAftertoneUserSettingsStore::Save(UserPrefs);
+    if (HudWidget.IsValid())
+    {
+        HudWidget->PushToast(TEXT("全部设置已恢复默认推荐值"));
+        HudWidget->RebuildDynamicSections();
+    }
+}
+
+void AAftertoneClinicCharacter::ResetKeyBindingsToDefaults()
+{
+    UserPrefs.ResetKeyBindingsOnly();
+    PendingRebindAction = NAME_None;
+    FAftertoneUserSettingsStore::Save(UserPrefs);
+    if (HudWidget.IsValid())
+    {
+        HudWidget->PushToast(TEXT("所有自定义键位已恢复默认"));
+        HudWidget->RebuildDynamicSections();
+    }
+}
+
+void AAftertoneClinicCharacter::ReloadUserPrefsFromDisk()
+{
+    FAftertoneUserSettingsStore::Load(UserPrefs);
+    FAftertoneUserSettingsStore::ApplyGraphicsPresetCVars(UserPrefs.GraphicsPreset);
+    if (Eyes && !bLockFovForABCapture)
+    {
+        Eyes->SetFieldOfView(UserPrefs.WorldFovDeg);
+        Eyes->bEnableFirstPersonFieldOfView = true;
+        Eyes->FirstPersonFieldOfView = 58.0f;
+    }
+    ApplyAudioVolumesNow();
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
 }
 
 void AAftertoneClinicCharacter::TriggerOpeningHullKnock()
@@ -1336,23 +1527,11 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
     Input->BindAxis("WalkRight", this, &AAftertoneClinicCharacter::Strafe);
     Input->BindAxis("Turn", this, &AAftertoneClinicCharacter::TurnInput);
     Input->BindAxis("Look", this, &AAftertoneClinicCharacter::LookInput);
-    Input->BindAction("LeanLow", IE_Pressed, this, &AAftertoneClinicCharacter::Lower);
-    Input->BindAction("LeanLow", IE_Released, this, &AAftertoneClinicCharacter::Rise);
-    Input->BindAction("Inspect", IE_Pressed, this, &AAftertoneClinicCharacter::InspectOn);
-    Input->BindAction("Inspect", IE_Released, this, &AAftertoneClinicCharacter::InspectOff);
-    Input->BindAction("CallCenYao", IE_Pressed, this, &AAftertoneClinicCharacter::HandlePrimaryInteract);
-    Input->BindAction("CallCenYao", IE_Released, this, &AAftertoneClinicCharacter::HandlePrimaryInteractReleased);
 
-    Input->BindKey(EKeys::Q, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleEarpiece);
+    // Permanent ergonomic mouse / trackpad / system bindings
     Input->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleEarpiece);
-    Input->BindKey(EKeys::F, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleFlashlight);
-    Input->BindKey(EKeys::V, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleUvLamp);
     Input->BindKey(EKeys::MouseScrollUp, IE_Pressed, this, &AAftertoneClinicCharacter::HandleMouseWheelUp);
     Input->BindKey(EKeys::MouseScrollDown, IE_Pressed, this, &AAftertoneClinicCharacter::HandleMouseWheelDown);
-    Input->BindKey(EKeys::R, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleRecLamp);
-    Input->BindKey(EKeys::G, IE_Pressed, this, &AAftertoneClinicCharacter::HandleTogglePassInspect);
-    Input->BindKey(EKeys::Tab, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleJournal);
-    Input->BindKey(EKeys::H, IE_Pressed, this, &AAftertoneClinicCharacter::HandleToggleMinimalHud);
     Input->BindKey(EKeys::Escape, IE_Pressed, this, &AAftertoneClinicCharacter::HandleEscapePressed);
     Input->BindKey(EKeys::SpaceBar, IE_Pressed, this, &AAftertoneClinicCharacter::HandleSpacePressed);
     Input->BindKey(EKeys::SpaceBar, IE_Released, this, &AAftertoneClinicCharacter::HandleSpaceReleased);
@@ -1365,6 +1544,40 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
     Input->BindKey(EKeys::LeftMouseButton, IE_Released, this, &AAftertoneClinicCharacter::HandleLeftMouseReleased);
     Input->BindKey(EKeys::F5, IE_Pressed, this, &AAftertoneClinicCharacter::HandleQuickSave);
     Input->BindKey(EKeys::F9, IE_Pressed, this, &AAftertoneClinicCharacter::HandleQuickLoad);
+
+    // Dynamic persisted keybind dispatch (Interact, Earpiece, Flashlight, UvLamp, RecLamp, PassInspect, Journal, MinimalHud, Crouch, Zoom)
+    FInputKeyBinding& AnyPress = Input->BindKey(EKeys::AnyKey, IE_Pressed, this, &AAftertoneClinicCharacter::HandleDynamicKeyPressed);
+    AnyPress.bConsumeInput = false;
+    FInputKeyBinding& AnyRelease = Input->BindKey(EKeys::AnyKey, IE_Released, this, &AAftertoneClinicCharacter::HandleDynamicKeyReleased);
+    AnyRelease.bConsumeInput = false;
+}
+
+void AAftertoneClinicCharacter::HandleDynamicKeyPressed(FKey Key)
+{
+    if (!Key.IsValid()) return;
+    if (bSettingsMenuOpen && !PendingRebindAction.IsNone())
+    {
+        HandleSettingsRebindKeyPress(Key);
+        return;
+    }
+    if (Key == UserPrefs.GetBoundKey(TEXT("Interact"))) HandlePrimaryInteract();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("Earpiece"))) HandleToggleEarpiece();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("Flashlight"))) HandleToggleFlashlight();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("UvLamp"))) HandleToggleUvLamp();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("RecLamp"))) HandleToggleRecLamp();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("PassInspect"))) HandleTogglePassInspect();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("Journal"))) HandleToggleJournal();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("MinimalHud"))) HandleToggleMinimalHud();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("Crouch"))) Lower();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("Zoom"))) InspectOn();
+}
+
+void AAftertoneClinicCharacter::HandleDynamicKeyReleased(FKey Key)
+{
+    if (!Key.IsValid()) return;
+    if (Key == UserPrefs.GetBoundKey(TEXT("Interact"))) HandlePrimaryInteractReleased();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("Crouch"))) Rise();
+    else if (Key == UserPrefs.GetBoundKey(TEXT("Zoom"))) InspectOff();
 }
 
 bool AAftertoneClinicCharacter::CanSubmitDialogueInput() const
@@ -1492,24 +1705,25 @@ void AAftertoneClinicCharacter::TurnInput(float Value)
 {
     if (!bQAInjectingInput && (bV23PreviewMode || (Story && Story->IsWalkthroughActive()))) return;
     if (IsSystemOverlayActive() || IsTravelLocked()) return;
-    if (FMath::Abs(Value) > 0.12f)
+    const float ScaledVal = bQAInjectingInput ? Value : (Value * UserPrefs.MouseSensitivity);
+    if (FMath::Abs(ScaledVal) > 0.12f)
     {
         bSoftCameraAimActive = false;
     }
     if (IsInspectingProp())
     {
-        InspectTargetRot.Yaw += Value * 4.5f;
-        if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal && FMath::Abs(Value) > 0.04f)
+        InspectTargetRot.Yaw += ScaledVal * 4.5f;
+        if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal && FMath::Abs(ScaledVal) > 0.04f)
         {
-            ApplyCopperRubDelta(FMath::Abs(Value) * 0.018f);
+            ApplyCopperRubDelta(FMath::Abs(ScaledVal) * 0.018f);
         }
         return;
     }
     const bool bModal = bJournalOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive()));
     if (!bModal)
     {
-        AddControllerYawInput(Value);
-        FPSwayOffset.X = FMath::Clamp(FPSwayOffset.X - Value * 0.55f, -3.2f, 3.2f);
+        AddControllerYawInput(ScaledVal);
+        FPSwayOffset.X = FMath::Clamp(FPSwayOffset.X - ScaledVal * 0.55f, -3.2f, 3.2f);
     }
 }
 
@@ -1517,20 +1731,22 @@ void AAftertoneClinicCharacter::LookInput(float Value)
 {
     if (bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
     if (IsSystemOverlayActive() || IsTravelLocked()) return;
-    if (FMath::Abs(Value) > 0.12f)
+    const float InvSign = UserPrefs.bInvertY ? -1.f : 1.f;
+    const float ScaledVal = Value * UserPrefs.MouseSensitivity * InvSign;
+    if (FMath::Abs(ScaledVal) > 0.12f)
     {
         bSoftCameraAimActive = false;
     }
     if (IsInspectingProp())
     {
-        InspectTargetRot.Pitch = FMath::Clamp(InspectTargetRot.Pitch + Value * 3.8f, -68.f, 68.f);
+        InspectTargetRot.Pitch = FMath::Clamp(InspectTargetRot.Pitch + ScaledVal * 3.8f, -68.f, 68.f);
         return;
     }
     const bool bModal = bJournalOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive()));
     if (!bModal)
     {
-        AddControllerPitchInput(Value);
-        FPSwayOffset.Y = FMath::Clamp(FPSwayOffset.Y + Value * 0.45f, -2.4f, 2.4f);
+        AddControllerPitchInput(ScaledVal);
+        FPSwayOffset.Y = FMath::Clamp(FPSwayOffset.Y + ScaledVal * 0.45f, -2.4f, 2.4f);
     }
 }
 
@@ -1883,7 +2099,8 @@ void AAftertoneClinicCharacter::PlayCenYaoVoiceAndLipSync(const FString& VoiceAs
         {
             if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
             VoiceAudio->SetSound(Voice);
-            VoiceAudio->SetVolumeMultiplier(1.0f);
+            CurrentVoiceBaseVol = 1.0f;
+            VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * GetEffectiveVoiceGain());
             VoiceAudio->Play();
         }
     }
@@ -2049,7 +2266,7 @@ void AAftertoneClinicCharacter::OnEndingStarted(const FAftertoneEndingReport& Re
     if (HydHissAudio && HydHissAudio->IsPlaying()) HydHissAudio->Stop();
     if (PipeLeftAudio && PipeLeftAudio->IsPlaying()) PipeLeftAudio->Stop();
     if (PipeRightAudio && PipeRightAudio->IsPlaying()) PipeRightAudio->Stop();
-    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(0.15f);
+    if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(0.15f * GetEffectiveSfxGain());
 
     if (Story && Story->IsWalkthroughActive())
     {
@@ -2096,7 +2313,8 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
         {
             if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
             VoiceAudio->SetSound(CinemaWav);
-            VoiceAudio->SetVolumeMultiplier(1.0f);
+            CurrentVoiceBaseVol = 1.0f;
+            VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * GetEffectiveVoiceGain());
             VoiceAudio->Play();
         }
         PendingCinemaAudioPath.Empty();
@@ -2222,14 +2440,14 @@ void AAftertoneClinicCharacter::HandleToggleMinimalHud()
     if (HudWidget.IsValid())
     {
         HudWidget->PushToast(bMinimalHud
-            ? TEXT("极简电影界面：已开启（按 [H] 恢复完整战术界面）")
+            ? FString::Printf(TEXT("极简电影界面：已开启（按 [%s] 恢复完整战术界面）"), *GetActionKeyLabel(TEXT("MinimalHud")))
             : TEXT("完整战术界面：已恢复"));
     }
 }
 
 void AAftertoneClinicCharacter::HandleSpacePressed()
 {
-    if (bTitleScreenActive || bPauseMenuOpen || IsTravelLocked()) return;
+    if (bTitleScreenActive || bPauseMenuOpen || bSettingsMenuOpen || IsTravelLocked()) return;
     if (bIntroFilmPlaying)
     {
         SkipIntroFilm();
@@ -2308,7 +2526,9 @@ void AAftertoneClinicCharacter::HandleSpaceReleased()
         HoldInputSource = 0;
         if (HoldHud.Kind != EAftertoneHoldKind::WinchHoist && HoldHud.Progress < 0.98f)
         {
-            HoldHud.StatusHint = TEXT("已松手泄压——可继续按住 [E / 空格] 提交，或按 [Esc] 取消");
+            HoldHud.StatusHint = FString::Printf(
+                TEXT("已松手泄压——可继续按住 [%s / 空格] 提交，或按 [Esc] 取消"),
+                *GetActionKeyLabel(TEXT("Interact")));
         }
     }
     if (!Story) return;
@@ -2340,7 +2560,20 @@ void AAftertoneClinicCharacter::HandleSpaceReleased()
 
 void AAftertoneClinicCharacter::HandleEscapePressed()
 {
-    if (bTitleScreenActive || IsTravelLocked()) return;
+    if (IsTravelLocked()) return;
+    if (bSettingsMenuOpen)
+    {
+        if (!PendingRebindAction.IsNone())
+        {
+            CancelListeningForKeyRebind();
+        }
+        else
+        {
+            CloseSettingsMenu();
+        }
+        return;
+    }
+    if (bTitleScreenActive) return;
     if (bIntroFilmPlaying)
     {
         SkipIntroFilm();
@@ -2726,29 +2959,32 @@ FString AAftertoneClinicCharacter::GetInspectReadout() const
 
 FString AAftertoneClinicCharacter::GetInspectHintBar() const
 {
+    const FString KInt = GetActionKeyLabel(TEXT("Interact"));
+    const FString KPass = GetActionKeyLabel(TEXT("PassInspect"));
     switch (ActiveInspectProp)
     {
     case EAftertoneInspectProp::OldPass:
-        if (Story && Story->IsPassTapePressed()) return TEXT("[移动视角] 倾斜借冷光细看笔锋   ｜   [E / G / Esc] 收回胸前");
+        if (Story && Story->IsPassTapePressed())
+            return FString::Printf(TEXT("[移动视角] 倾斜借冷光细看笔锋   ｜   [%s / %s / Esc] 收回胸前"), *KInt, *KPass);
         return (FMath::Abs(FMath::UnwindDegrees(InspectTargetRot.Yaw)) >= 95.f)
-            ? TEXT("[鼠标左键] 用指腹压平卷起的胶带   ｜   [移动视角] 旋转   ｜   [E / G / Esc] 收起")
-            : TEXT("[鼠标左键] 翻至背面   ｜   [移动视角] 旋转检视   ｜   [E / G / Esc] 收起");
+            ? FString::Printf(TEXT("[鼠标左键] 用指腹压平卷起的胶带   ｜   [移动视角] 旋转   ｜   [%s / %s / Esc] 收起"), *KInt, *KPass)
+            : FString::Printf(TEXT("[鼠标左键] 翻至背面   ｜   [移动视角] 旋转检视   ｜   [%s / %s / Esc] 收起"), *KInt, *KPass);
     case EAftertoneInspectProp::MedicalChart:
         return (Story && Story->IsChartCarbonLifted())
-            ? TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [E / Esc] 放回")
-            : TEXT("[鼠标左键] 揭开首页查看蓝色复写底联   ｜   [移动视角] 旋转   ｜   [E / Esc] 放回");
+            ? FString::Printf(TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [%s / Esc] 放回"), *KInt)
+            : FString::Printf(TEXT("[鼠标左键] 揭开首页查看蓝色复写底联   ｜   [移动视角] 旋转   ｜   [%s / Esc] 放回"), *KInt);
     case EAftertoneInspectProp::Towline:
-        return TEXT("[移动视角] 旋转检查黄铜双锁与防滑缠带   ｜   [左键] 翻转 90°   ｜   [E / Esc] 收起");
+        return FString::Printf(TEXT("[移动视角] 旋转检查黄铜双锁与防滑缠带   ｜   [左键] 翻转 90°   ｜   [%s / Esc] 收起"), *KInt);
     case EAftertoneInspectProp::HeightRoster:
-        return TEXT("[移动视角] 旋转细看六名儿童身高刻度与声纹记录   ｜   [E / Esc] 放回书桌");
+        return FString::Printf(TEXT("[移动视角] 旋转细看六名儿童身高刻度与声纹记录   ｜   [%s / Esc] 放回书桌"), *KInt);
     case EAftertoneInspectProp::CargoManifest:
         return (Story && Story->IsManifestCarbonLifted())
-            ? TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [E / Esc] 放回")
-            : TEXT("[鼠标左键] 揭开货运票查看 00:17 蓝色复写底联   ｜   [移动视角] 旋转   ｜   [E / Esc] 放回");
+            ? FString::Printf(TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [%s / Esc] 放回"), *KInt)
+            : FString::Printf(TEXT("[鼠标左键] 揭开货运票查看 00:17 蓝色复写底联   ｜   [移动视角] 旋转   ｜   [%s / Esc] 放回"), *KInt);
     case EAftertoneInspectProp::CopperSeal:
         return (CopperRubProgress >= 0.995f)
-            ? TEXT("[移动视角] 细察 00:17 铅铜齿痕   ｜   [左键] 旋转 90°   ｜   [E / Esc] 收好拓片")
-            : TEXT("[左右往复滑移 / A·D / 空格] 石墨拓印搓满 100%   ｜   [左键] 旋转 90°   ｜   [E / Esc] 放回");
+            ? FString::Printf(TEXT("[移动视角] 细察 00:17 铅铜齿痕   ｜   [左键] 旋转 90°   ｜   [%s / Esc] 收好拓片"), *KInt)
+            : FString::Printf(TEXT("[左右往复滑移 / A·D / 空格] 石墨拓印搓满 100%%   ｜   [左键] 旋转 90°   ｜   [%s / Esc] 放回"), *KInt);
     default: return FString();
     }
 }
@@ -2858,23 +3094,24 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
     bWinchInSnag = false;
     WinchCooldownSec = 0.f;
 
+    const FString KInt = GetActionKeyLabel(TEXT("Interact"));
     if (Kind == EAftertoneHoldKind::PumpValve)
     {
         HoldHud.StageTotal = 3;
         HoldHud.ActionTitle = TEXT("拧紧高压漏汽手轮阀");
-        HoldHud.StatusHint = TEXT("持续按住 [E] 分三段拧死手轮（提前松手会被高压顶回）");
+        HoldHud.StatusHint = FString::Printf(TEXT("持续按住 [%s] 分三段拧死手轮（提前松手会被高压顶回）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::WinchHoist)
     {
         HoldHud.StageTotal = 3;
         HoldHud.ActionTitle = TEXT("井口绞盘 · 拉起保育员梁秋");
-        HoldHud.StatusHint = TEXT("按住 [E / 空格] 控载提拉（张力冲红时短暂松手 0.4s 泄力）");
+        HoldHud.StatusHint = FString::Printf(TEXT("按住 [%s / 空格] 控载提拉（张力冲红时短暂松手 0.4s 泄力）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::LiftBreaker)
     {
         HoldHud.StageTotal = 1;
         HoldHud.ActionTitle = TEXT("PWR/06 · 拉合 48V 实体主闸");
-        HoldHud.StatusHint = TEXT("按住 [E / 空格] 1.5s 合闸起升深井封存货台（松手取消）");
+        HoldHud.StatusHint = FString::Printf(TEXT("按住 [%s / 空格] 1.5s 合闸起升深井封存货台（松手取消）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::DistributorFuse)
     {
@@ -2882,7 +3119,7 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
         HoldHud.ActionTitle = (DecisionId == TEXT("medical"))
             ? TEXT("主配电台 · 接入 A 路复温岑遥（不可逆）")
             : TEXT("主配电台 · 接入 B 路启动升降井（不可逆）");
-        HoldHud.StatusHint = TEXT("长按 [E / 空格] 1.5s 推入电芯烧结保险片（松手中止，[Esc] 撤回）");
+        HoldHud.StatusHint = FString::Printf(TEXT("长按 [%s / 空格] 1.5s 推入电芯烧结保险片（松手中止，[Esc] 撤回）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::DiverterLever)
     {
@@ -2890,7 +3127,7 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
         HoldHud.ActionTitle = (DecisionId == TEXT("well"))
             ? TEXT("储气分流阀 · 扳向左路保住检修井（不可逆）")
             : TEXT("储气分流阀 · 扳向右路保住第七苗圃（不可逆）");
-        HoldHud.StatusHint = TEXT("长按 [E / 空格] 1.5s 扳落重型铅封拉杆（松手中止，[Esc] 撤回）");
+        HoldHud.StatusHint = FString::Printf(TEXT("长按 [%s / 空格] 1.5s 扳落重型铅封拉杆（松手中止，[Esc] 撤回）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::BeaconLever)
     {
@@ -2898,7 +3135,7 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
         HoldHud.ActionTitle = (DecisionId == TEXT("nurseryAim"))
             ? TEXT("外环引航信标 · 点亮左舷接应苗圃六童（不可逆）")
             : TEXT("外环引航信标 · 点亮右舷接应梁秋与老严（不可逆）");
-        HoldHud.StatusHint = TEXT("长按 [E / 空格] 1.5s 锁定潮汛号最终靠泊舷口（松手中止，[Esc] 撤回）");
+        HoldHud.StatusHint = FString::Printf(TEXT("长按 [%s / 空格] 1.5s 锁定潮汛号最终靠泊舷口（松手中止，[Esc] 撤回）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::DishBroadcast)
     {
@@ -2906,7 +3143,7 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
         HoldHud.ActionTitle = (DecisionId == TEXT("redact"))
             ? TEXT("高增益发报碟 · 推发脱敏护童复录带（死人开关）")
             : TEXT("高增益发报碟 · 推发完整事故母盘（不可撤回）");
-        HoldHud.StatusHint = TEXT("长按 [E / 空格] 2.5s 死人开关向十二座港口发射（松手即中止）");
+        HoldHud.StatusHint = FString::Printf(TEXT("长按 [%s / 空格] 2.5s 死人开关向十二座港口发射（松手即中止）"), *KInt);
     }
 
     BeginSoftCameraAim(AimTarget, 0.42f);
@@ -3379,8 +3616,13 @@ void AAftertoneClinicCharacter::OnAcousticEchoTriggered(const FString& Title, co
     {
         if (USoundBase* Sfx = GetCachedSound(SfxPath, !SfxPath.Contains(TEXT("/Voices/"))))
         {
-            // Play at haunted slightly lowered pitch for authentic spatial memory resonance!
-            UGameplayStatics::PlaySound2D(this, Sfx, 0.72f, 0.90f);
+            const float Gain = SfxPath.Contains(TEXT("/Voices/")) ? GetEffectiveVoiceGain() : GetEffectiveSfxGain();
+            const float Vol = 0.72f * Gain;
+            if (Vol > 0.001f)
+            {
+                // Play at haunted slightly lowered pitch for authentic spatial memory resonance!
+                UGameplayStatics::PlaySound2D(this, Sfx, Vol, 0.90f);
+            }
         }
     }
 }
@@ -3649,6 +3891,8 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     {
         ClosePropInspect();
     }
+    bSettingsMenuOpen = false;
+    PendingRebindAction = NAME_None;
     bZoomInspect = false;
     UnCrouch();
     if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
@@ -3811,7 +4055,7 @@ void AAftertoneClinicCharacter::ApplyRestoredWorldState(FName RestoredRoom)
     // Restart looping world/spatial audio that may have been stopped by an ending sequence
     if (AmbientVentAudio.IsValid())
     {
-        AmbientVentAudio->SetVolumeMultiplier(1.0f);
+        AmbientVentAudio->SetVolumeMultiplier(1.0f * GetEffectiveSfxGain());
         AmbientVentAudio->SetPitchMultiplier(1.0f);
         if (!AmbientVentAudio->IsPlaying()) AmbientVentAudio->Play();
     }
@@ -3958,7 +4202,7 @@ void AAftertoneClinicCharacter::RefreshRoomRadio(bool bForce)
 
 void AAftertoneClinicCharacter::HandleQuickSave()
 {
-    if (bTitleScreenActive || bIntroFilmPlaying || !Story || Story->IsEndingActive()) return;
+    if (bTitleScreenActive || bIntroFilmPlaying || bSettingsMenuOpen || !Story || Story->IsEndingActive()) return;
     if (IsTravelLocked())
     {
         if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("气闸泄压切图中，暂不可保存进度"));
@@ -3978,7 +4222,7 @@ void AAftertoneClinicCharacter::HandleQuickSave()
 
 void AAftertoneClinicCharacter::HandleQuickLoad()
 {
-    if (bIntroFilmPlaying || !Story) return;
+    if (bIntroFilmPlaying || bSettingsMenuOpen || !Story) return;
     if (IsTravelLocked())
     {
         if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("气闸泄压切图中，请等待抵达后再读取存档"));
@@ -4669,8 +4913,8 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
                 const float FacingOffset = 90.f;
                 const float DesiredActorYaw = LookYaw - FacingOffset;
                 const float DeltaFromBase = FMath::FindDeltaAngleDegrees(BaseYaw, DesiredActorYaw);
-                const float MaxBodyTurn = bIsLiang ? 28.f : 22.f;
-                if (FMath::Abs(DeltaFromBase) < 95.f)
+                const float MaxBodyTurn = bIsLiang ? 28.f : 34.f;
+                if (FMath::Abs(DeltaFromBase) < 105.f)
                 {
                     const float ClampedTurn = FMath::Clamp(DeltaFromBase, -MaxBodyTurn, MaxBodyTurn);
                     TargetYaw = BaseYaw + ClampedTurn;
@@ -4679,7 +4923,7 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
                 }
             }
             FRotator CurRot = A->GetActorRotation();
-            CurRot.Yaw = FMath::FixedTurn(CurRot.Yaw, TargetYaw, DeltaSeconds * (bIsLiang ? 38.f : 30.f));
+            CurRot.Yaw = FMath::FixedTurn(CurRot.Yaw, TargetYaw, DeltaSeconds * (bIsLiang ? 38.f : 36.f));
             A->SetActorRotation(CurRot);
         }
 
@@ -4754,9 +4998,16 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
         }
         else
         {
-            // All 6 children: verified ARKit + Viseme morph targets + live envelope articulation + Phase 2 A2 roll-call smile!
-            Sk->SetMorphTarget(TEXT("AK_09_EyeBlinkLeft"), Blink);
-            Sk->SetMorphTarget(TEXT("AK_10_EyeBlinkRight"), Blink);
+            // v3.2 All 6 Nursery/Pod children: asynchronous micro-blink + double-blink + contextual worried vs relieved expression!
+            const float DoubleBlinkPhase = FMath::Fmod(T + Seed * 2.41f, Period * 2.7f);
+            float ChildBlink = Blink;
+            if (DoubleBlinkPhase > 0.24f && DoubleBlinkPhase < 0.38f)
+            {
+                ChildBlink = FMath::Max(ChildBlink, FMath::Sin(((DoubleBlinkPhase - 0.24f) / 0.14f) * PI) * 0.92f);
+            }
+            Sk->SetMorphTarget(TEXT("AK_09_EyeBlinkLeft"), ChildBlink);
+            Sk->SetMorphTarget(TEXT("AK_10_EyeBlinkRight"), ChildBlink);
+
             int32 SmileIdx = -1;
             if (Entry.Tag == TEXT("Cast_XiaoSui_Garden")) SmileIdx = 0;
             else if (Entry.Tag == TEXT("Cast_Kid_Outer1")) SmileIdx = 1;
@@ -4764,17 +5015,34 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
             else if (Entry.Tag == TEXT("Cast_Kid_Inner1")) SmileIdx = 3;
             else if (Entry.Tag == TEXT("Cast_Kid_Inner2")) SmileIdx = 4;
             else if (Entry.Tag == TEXT("Cast_Kid_Inner3")) SmileIdx = 5;
-            float SmileAmt = bIsXiaoSui ? 0.16f : 0.f;
+
+            const bool bKidsRelieved = Story && (Story->HasFlag(TEXT("nursery")) || Story->HasFlag(TEXT("liangRescued")) || Story->HasFlag(TEXT("boarded")));
+            float TargetSmile = 0.f;
+            float TargetTense = 0.f;
+            if (bKidsRelieved)
+            {
+                const float BreathWave = 0.04f * FMath::Sin(T * 1.1f + Seed * 0.9f);
+                TargetSmile = bIsXiaoSui ? (0.28f + BreathWave) : (0.14f + (Seed % 3) * 0.04f + BreathWave);
+            }
+            else
+            {
+                // Subtle apprehensive/worried micro-expression before comfort & evacuation rescue
+                TargetTense = bIsXiaoSui ? 0.18f : (0.12f + (Seed % 3) * 0.04f);
+            }
             if (SmileIdx >= 0 && KidSmileTimers[SmileIdx] > 0.f)
             {
                 KidSmileTimers[SmileIdx] = FMath::Max(0.f, KidSmileTimers[SmileIdx] - DeltaSeconds);
                 const float Alpha = FMath::Clamp(KidSmileTimers[SmileIdx] / 0.8f, 0.f, 1.f);
-                SmileAmt = FMath::Max(SmileAmt, 0.64f * Alpha);
+                TargetSmile = FMath::Max(TargetSmile, 0.68f * Alpha);
+                TargetTense = 0.f;
             }
-            if (SmileAmt > 0.005f || bIsXiaoSui)
+            if (SmileIdx >= 0)
             {
-                Sk->SetMorphTarget(TEXT("AK_44_MouthSmileLeft"), SmileAmt);
-                Sk->SetMorphTarget(TEXT("AK_45_MouthSmileRight"), SmileAmt);
+                KidSmoothedSmile[SmileIdx] = FMath::FInterpTo(KidSmoothedSmile[SmileIdx], TargetSmile, DeltaSeconds, 4.5f);
+                KidSmoothedTense[SmileIdx] = FMath::FInterpTo(KidSmoothedTense[SmileIdx], TargetTense, DeltaSeconds, 4.5f);
+                Sk->SetMorphTarget(TEXT("AK_44_MouthSmileLeft"), KidSmoothedSmile[SmileIdx]);
+                Sk->SetMorphTarget(TEXT("AK_45_MouthSmileRight"), KidSmoothedSmile[SmileIdx]);
+                Sk->SetMorphTarget(TEXT("AK_38_MouthPucker"), bSpeaking ? 0.f : KidSmoothedTense[SmileIdx]);
             }
             Sk->SetMorphTarget(TEXT("AK_25_JawOpen"), JawAmt);
             Sk->SetMorphTarget(TEXT("AA_VI_10_aa"), JawAmt * 0.78f);
@@ -5099,8 +5367,12 @@ void AAftertoneClinicCharacter::PlaySurfaceFootstep(bool bInVent)
     }
     if (USoundBase* Sfx = GetCachedSound(Path))
     {
-        const float Pitch = FMath::FRandRange(0.95f, 1.05f);
-        UGameplayStatics::PlaySound2D(this, Sfx, BaseVol, Pitch);
+        const float EffectiveVol = BaseVol * GetEffectiveSfxGain();
+        if (EffectiveVol > 0.001f)
+        {
+            const float Pitch = FMath::FRandRange(0.95f, 1.05f);
+            UGameplayStatics::PlaySound2D(this, Sfx, EffectiveVol, Pitch);
+        }
     }
 }
 
@@ -5157,7 +5429,13 @@ void AAftertoneClinicCharacter::UpdateAirlockTransition(float DeltaSeconds)
     }
     else if (bAirlockTransitionIn)
     {
-        AirlockFadeAlpha = FMath::Clamp(AirlockFadeAlpha - DeltaSeconds * 1.35f, 0.f, 1.f);
+        if (LevelWarmupFramesRemaining > 0)
+        {
+            --LevelWarmupFramesRemaining;
+            AirlockFadeAlpha = 1.0f;
+            return;
+        }
+        AirlockFadeAlpha = FMath::Clamp(AirlockFadeAlpha - DeltaSeconds * 2.85f, 0.f, 1.f);
         if (AirlockFadeAlpha <= 0.01f)
         {
             AirlockFadeAlpha = 0.f;
@@ -5591,6 +5869,7 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
         AcousticReading.bLocked = false;
     }
 
+    const float SfxGain = GetEffectiveSfxGain();
     if (bTitleScreenActive || bIntroFilmPlaying)
     {
         if (RadioAudio) RadioAudio->SetVolumeMultiplier(FMath::FInterpTo(RadioAudio->VolumeMultiplier, 0.f, DeltaSeconds, 8.f));
@@ -5598,7 +5877,7 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
         if (ContactHeartbeatAudio) ContactHeartbeatAudio->SetVolumeMultiplier(FMath::FInterpTo(ContactHeartbeatAudio->VolumeMultiplier, 0.f, DeltaSeconds, 8.f));
         if (AmbientVentAudio.IsValid())
         {
-            AmbientVentAudio->SetVolumeMultiplier(FMath::FInterpTo(AmbientVentAudio->VolumeMultiplier, bIntroFilmPlaying ? 0.04f : 0.35f, DeltaSeconds, 5.f));
+            AmbientVentAudio->SetVolumeMultiplier(FMath::FInterpTo(AmbientVentAudio->VolumeMultiplier, (bIntroFilmPlaying ? 0.04f : 0.35f) * SfxGain, DeltaSeconds, 5.f));
         }
         return;
     }
@@ -5607,12 +5886,12 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
     const bool bStrongFocus = bContact && AcousticReading.Strength > 0.35f;
     if (RadioAudio && (!Story || !Story->IsEndingActive()))
     {
-        const float TargetRadioVol = bStrongFocus ? 0.008f : (bContact ? 0.015f : 0.14f);
+        const float TargetRadioVol = (bStrongFocus ? 0.008f : (bContact ? 0.015f : 0.14f)) * SfxGain;
         RadioAudio->SetVolumeMultiplier(FMath::FInterpTo(RadioAudio->VolumeMultiplier, TargetRadioVol, DeltaSeconds, 6.f));
     }
     if (ContactHeartbeatAudio)
     {
-        const float TargetHbVol = (bContact && !bIsMedicalLowerLevel) ? FMath::Clamp(BestRawSig * 0.92f, 0.08f, 0.92f) : 0.f;
+        const float TargetHbVol = ((bContact && !bIsMedicalLowerLevel) ? FMath::Clamp(BestRawSig * 0.92f, 0.08f, 0.92f) : 0.f) * SfxGain;
         ContactHeartbeatAudio->SetVolumeMultiplier(FMath::FInterpTo(ContactHeartbeatAudio->VolumeMultiplier, TargetHbVol, DeltaSeconds, 6.f));
     }
     if (AmbientVentAudio.IsValid() && (!Story || !Story->IsEndingActive()))
@@ -5655,26 +5934,26 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
         }
         const bool bVoiceActiveNow = (VoiceAudio && VoiceAudio->IsPlaying()) || HeroSpeechTimer > 0.f || bPlayingSpeechFace;
         if (bVoiceActiveNow && !bContact) TargetAmbVol *= 0.68f;
-        AmbientVentAudio->SetVolumeMultiplier(FMath::FInterpTo(AmbientVentAudio->VolumeMultiplier, TargetAmbVol, DeltaSeconds, 4.5f));
+        AmbientVentAudio->SetVolumeMultiplier(FMath::FInterpTo(AmbientVentAudio->VolumeMultiplier, TargetAmbVol * SfxGain, DeltaSeconds, 4.5f));
         AmbientVentAudio->SetPitchMultiplier(FMath::FInterpTo(AmbientVentAudio->PitchMultiplier, TargetPitch, DeltaSeconds, 2.8f));
     }
     if (BuoyLoopAudio && bIsAct1Level)
     {
         const bool bMuted = Story && (Story->GetDuplexState().bMuted || Story->HasFlag(TEXT("duplex")));
-        BuoyLoopAudio->SetVolumeMultiplier(FMath::FInterpTo(BuoyLoopAudio->VolumeMultiplier, bMuted ? 0.f : 0.32f, DeltaSeconds, 8.f));
+        BuoyLoopAudio->SetVolumeMultiplier(FMath::FInterpTo(BuoyLoopAudio->VolumeMultiplier, (bMuted ? 0.f : 0.32f) * SfxGain, DeltaSeconds, 8.f));
     }
     if (HydHissAudio && bIsMedicalLowerLevel)
     {
         const bool bLeaking = Story && (!Story->AreAllPumpLeaksFixed() || (Story->GetPressureState().bBypassLeakOpen && !Story->HasFlag(TEXT("pressure")))) && !Story->IsEndingActive();
-        HydHissAudio->SetVolumeMultiplier(FMath::FInterpTo(HydHissAudio->VolumeMultiplier, bLeaking ? 0.34f : 0.f, DeltaSeconds, 8.f));
+        HydHissAudio->SetVolumeMultiplier(FMath::FInterpTo(HydHissAudio->VolumeMultiplier, (bLeaking ? 0.34f : 0.f) * SfxGain, DeltaSeconds, 8.f));
     }
     if (PipeLeftAudio && bIsMedicalLowerLevel)
     {
-        PipeLeftAudio->SetVolumeMultiplier(FMath::FInterpTo(PipeLeftAudio->VolumeMultiplier, bContact ? FMath::Clamp(LeftPipeSig * 1.15f, 0.f, 0.95f) : 0.f, DeltaSeconds, 7.f));
+        PipeLeftAudio->SetVolumeMultiplier(FMath::FInterpTo(PipeLeftAudio->VolumeMultiplier, (bContact ? FMath::Clamp(LeftPipeSig * 1.15f, 0.f, 0.95f) : 0.f) * SfxGain, DeltaSeconds, 7.f));
     }
     if (PipeRightAudio && bIsMedicalLowerLevel)
     {
-        PipeRightAudio->SetVolumeMultiplier(FMath::FInterpTo(PipeRightAudio->VolumeMultiplier, bContact ? FMath::Clamp(RightPipeSig * 1.15f, 0.f, 0.95f) : 0.f, DeltaSeconds, 7.f));
+        PipeRightAudio->SetVolumeMultiplier(FMath::FInterpTo(PipeRightAudio->VolumeMultiplier, (bContact ? FMath::Clamp(RightPipeSig * 1.15f, 0.f, 0.95f) : 0.f) * SfxGain, DeltaSeconds, 7.f));
     }
 }
 
@@ -5747,13 +6026,14 @@ void AAftertoneClinicCharacter::UpdateAdaptiveBgm(float DeltaSeconds)
         TargetVol *= 0.14f;
     }
 
+    const float BgmGain = GetEffectiveBgmGain();
     // Smooth crossfade when switching BGM theme
     if (!DesiredPath.IsEmpty() && DesiredPath != ActiveBgmPath)
     {
         if (bBgmPlaybackActive && CurrentBgmVol > 0.015f)
         {
             CurrentBgmVol = FMath::FInterpTo(CurrentBgmVol, 0.f, DeltaSeconds, 3.6f);
-            BgmAudio->SetVolumeMultiplier(CurrentBgmVol);
+            BgmAudio->SetVolumeMultiplier(CurrentBgmVol * BgmGain);
             return;
         }
         if (BaseVol > 0.f)
@@ -5762,7 +6042,7 @@ void AAftertoneClinicCharacter::UpdateAdaptiveBgm(float DeltaSeconds)
             {
                 BgmAudio->Stop();
                 BgmAudio->SetSound(NewBgm);
-                BgmAudio->SetVolumeMultiplier(0.001f);
+                BgmAudio->SetVolumeMultiplier(0.001f * BgmGain);
                 BgmAudio->Play();
                 ActiveBgmPath = DesiredPath;
                 CurrentBgmVol = 0.001f;
@@ -5790,7 +6070,7 @@ void AAftertoneClinicCharacter::UpdateAdaptiveBgm(float DeltaSeconds)
         if (bNeedLogicalStart || bNeedNaturalRestart)
         {
             CurrentBgmVol = FMath::Max(CurrentBgmVol, 0.001f);
-            BgmAudio->SetVolumeMultiplier(CurrentBgmVol);
+            BgmAudio->SetVolumeMultiplier(CurrentBgmVol * BgmGain);
             BgmAudio->Play();
             bBgmPlaybackActive = true;
             bBgmDeviceObservedPlaying = BgmAudio->IsPlaying();
@@ -5804,7 +6084,7 @@ void AAftertoneClinicCharacter::UpdateAdaptiveBgm(float DeltaSeconds)
     // Staggered attack (6.2) vs cinematic release (1.45) for smooth voice/music ducking!
     const float BgmInterpRate = (TargetVol < CurrentBgmVol) ? 6.2f : 1.45f;
     CurrentBgmVol = FMath::FInterpTo(CurrentBgmVol, TargetVol, DeltaSeconds, BgmInterpRate);
-    BgmAudio->SetVolumeMultiplier(CurrentBgmVol);
+    BgmAudio->SetVolumeMultiplier(CurrentBgmVol * BgmGain);
     if (CurrentBgmVol < 0.004f && TargetVol <= 0.f && (bBgmPlaybackActive || BgmAudio->IsPlaying()))
     {
         if (BgmAudio->IsPlaying())
@@ -6054,11 +6334,16 @@ void AAftertoneClinicCharacter::PlayOneShotSfx(const TCHAR* AssetPath, float Vol
         {
             if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
             VoiceAudio->SetSound(Sfx);
-            VoiceAudio->SetVolumeMultiplier(Volume);
+            CurrentVoiceBaseVol = Volume;
+            VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * GetEffectiveVoiceGain());
             VoiceAudio->Play();
             return;
         }
-        UGameplayStatics::PlaySound2D(this, Sfx, Volume);
+        const float EffectiveSfx = Volume * GetEffectiveSfxGain();
+        if (EffectiveSfx > 0.001f)
+        {
+            UGameplayStatics::PlaySound2D(this, Sfx, EffectiveSfx);
+        }
     }
 }
 
@@ -6066,8 +6351,9 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
 {
     if (!Eyes) return;
 
+    const float BaseWorldFov = bLockFovForABCapture ? 67.f : UserPrefs.WorldFovDeg;
     const float TargetFov = IsInspectingProp() ? 50.f
-        : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 55.f : 67.f));
+        : (bZoomInspect ? 31.f : ((bConsoleOpen && !bWindowConsole) ? 55.f : BaseWorldFov));
     Eyes->SetFieldOfView(FMath::FInterpTo(Eyes->FieldOfView, TargetFov, DeltaSeconds, 7.5f));
 
     // Aspect-safe 2.39:1 cinematic letterbox during staged Cen Yao awakening & brief post-decision emotional climax beats!
@@ -6185,8 +6471,10 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
                     const bool bModal = bJournalOpen || (Story && (Story->IsPointerConsoleOpen() || Story->IsEndingActive()));
                     if (!bModal)
                     {
-                        AddControllerYawInput(KeyYaw * 38.f * DeltaSeconds);
-                        AddControllerPitchInput(KeyPitch * 26.f * DeltaSeconds);
+                        const float Sens = FMath::Clamp(UserPrefs.MouseSensitivity, 0.30f, 2.50f);
+                        const float InvertSign = UserPrefs.bInvertY ? -1.f : 1.f;
+                        AddControllerYawInput(KeyYaw * 38.f * Sens * DeltaSeconds);
+                        AddControllerPitchInput(KeyPitch * 26.f * Sens * InvertSign * DeltaSeconds);
                     }
                 }
             }

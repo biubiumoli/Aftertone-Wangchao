@@ -317,7 +317,9 @@ void AAftertoneClinicCharacter::HandleToggleUvLamp()
         PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_flashlight_on"), 0.72f);
         if (HudWidget.IsValid())
         {
-            HudWidget->PushToast(TEXT("365nm UV 紫外勘察灯已开启（[V] 关灯 · [F] 切回白光）"));
+            HudWidget->PushToast(FString::Printf(
+                TEXT("365nm UV 紫外勘察灯已开启（[%s] 关灯 · [%s] 切回白光）"),
+                *GetActionKeyLabel(TEXT("UvLamp")), *GetActionKeyLabel(TEXT("Flashlight"))));
         }
     }
     RefreshFPDeviceMaterials();
@@ -629,7 +631,8 @@ void AAftertoneClinicCharacter::OpenRadioTuner(int32 ToyIdx)
         if (USoundBase* S = GetCachedSound(TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss")))
         {
             StatAC->SetSound(S);
-            StatAC->SetVolumeMultiplier(0.18f);
+            CurrentRadioStaticBaseVol = 0.18f;
+            StatAC->SetVolumeMultiplier(CurrentRadioStaticBaseVol * GetEffectiveSfxGain());
             StatAC->Play();
         }
     }
@@ -679,7 +682,8 @@ void AAftertoneClinicCharacter::TuneRadio(float DeltaMHz)
 
     if (UAudioComponent* StatAC = RadioStaticAudio.Get())
     {
-        StatAC->SetVolumeMultiplier(FMath::Lerp(0.22f, 0.02f, BestSig));
+        CurrentRadioStaticBaseVol = FMath::Lerp(0.22f, 0.02f, BestSig);
+        StatAC->SetVolumeMultiplier(CurrentRadioStaticBaseVol * GetEffectiveSfxGain());
     }
 
     if (BestIdx >= 0 && FMath::Abs(RadioFreqMHz - GOrbitalStations[BestIdx].FreqMHz) <= 0.40f)
@@ -694,7 +698,8 @@ void AAftertoneClinicCharacter::TuneRadio(float DeltaMHz)
                 {
                     StaAC->Stop();
                     StaAC->SetSound(S);
-                    StaAC->SetVolumeMultiplier(0.55f);
+                    CurrentRadioStationBaseVol = 0.55f;
+                    StaAC->SetVolumeMultiplier(CurrentRadioStationBaseVol * GetEffectiveVoiceGain());
                     StaAC->Play();
                 }
             }
@@ -717,7 +722,8 @@ void AAftertoneClinicCharacter::TuneRadio(float DeltaMHz)
             : TEXT("沙沙电流噪声……（尝试在 91.4 / 96.8 / 101.2 / 106.6 MHz 附近搜台）");
         if (UAudioComponent* StaAC = RadioStationAudio.Get())
         {
-            StaAC->SetVolumeMultiplier(BestSig * 0.25f);
+            CurrentRadioStationBaseVol = BestSig * 0.25f;
+            StaAC->SetVolumeMultiplier(CurrentRadioStationBaseVol * GetEffectiveVoiceGain());
         }
     }
 }

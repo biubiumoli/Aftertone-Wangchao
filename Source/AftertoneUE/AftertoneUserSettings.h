@@ -1,0 +1,63 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "InputCoreTypes.h"
+
+struct FAftertoneKeybindEntry
+{
+    FName ActionId;
+    const TCHAR* DisplayLabel;
+    FKey DefaultKey;
+};
+
+struct FAftertoneUserPrefs
+{
+    int32 GraphicsPreset = 2;       // 0=Low, 1=Medium, 2=High (Recommended), 3=Cinematic
+    float MouseSensitivity = 1.0f;  // 0.30..2.50
+    bool bInvertY = false;
+    float WorldFovDeg = 82.0f;      // 75..100 (FirstPersonFieldOfView stays locked at 58.0!)
+
+    float MasterVolume = 1.0f;      // 0..1
+    float BgmVolume = 1.0f;         // 0..1
+    float VoiceVolume = 1.0f;       // 0..1
+    float SfxVolume = 1.0f;         // 0..1
+
+    int32 WindowMode = 1;           // 0=Fullscreen, 1=WindowedFullscreen, 2=Windowed
+    int32 ResolutionX = 1920;
+    int32 ResolutionY = 1080;
+
+    int32 SubtitleSizeMode = 0;     // 0=Standard (1.0x), 1=Large (1.22x)
+
+    TMap<FName, FKey> KeyBindings;
+
+    FAftertoneUserPrefs();
+    void ResetDefaults();
+    void ResetKeyBindingsOnly();
+    void ClampAll();
+
+    FKey GetBoundKey(FName ActionId) const;
+    bool SetBoundKey(FName ActionId, FKey NewKey);
+    FString GetActionKeyShortLabel(FName ActionId) const;
+
+    float GetEffectiveBgmGain() const { return FMath::Clamp(MasterVolume * BgmVolume, 0.f, 1.f); }
+    float GetEffectiveVoiceGain() const { return FMath::Clamp(MasterVolume * VoiceVolume, 0.f, 1.f); }
+    float GetEffectiveSfxGain() const { return FMath::Clamp(MasterVolume * SfxVolume, 0.f, 1.f); }
+    float GetSubtitleFontScale() const { return (SubtitleSizeMode == 1) ? 1.22f : 1.0f; }
+};
+
+class FAftertoneUserSettingsStore
+{
+public:
+    static FString GetPrefsFilePath();
+    static bool Load(FAftertoneUserPrefs& OutPrefs);
+    static bool Save(const FAftertoneUserPrefs& Prefs);
+
+    // Strictly uses IConsoleManager::FindConsoleVariable(...)->Set(..., ECVF_SetByGameOverride)
+    // so presets genuinely execute in BOTH Development Editor and Shipping binaries (never stripped like GEngine->Exec)!
+    static void ApplyGraphicsPresetCVars(int32 PresetIndex);
+    static void ApplyDisplayModeAndResolution(int32 WindowModeIdx, int32 ResX, int32 ResY);
+
+    static const TArray<FAftertoneKeybindEntry>& GetAllKeybindDefs();
+    static FString FormatKeyShortName(const FKey& Key);
+    static bool IsAllowedRebindKey(const FKey& Key);
+};

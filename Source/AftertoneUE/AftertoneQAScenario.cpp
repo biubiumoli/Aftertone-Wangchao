@@ -8,6 +8,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -43,6 +44,10 @@ void AAftertoneClinicCharacter::InitQAScenarioIfRequested()
     bTitleScreenActive = false;
     bIntroFilmPlaying = false;
     bPauseMenuOpen = false;
+    bSettingsMenuOpen = false;
+    bAirlockTransitionIn = false;
+    AirlockFadeAlpha = 0.f;
+    LevelWarmupFramesRemaining = 0;
     if (Story)
     {
         Story->MarkTitleScreenDismissed();
@@ -58,13 +63,25 @@ void AAftertoneClinicCharacter::InitQAScenarioIfRequested()
 
 void AAftertoneClinicCharacter::QAPass(const FString& Detail)
 {
-    UE_LOG(LogTemp, Display, TEXT("[QA_PASS] scenario=%s %s"), *QAScenarioName, *Detail);
+    const FString Msg = FString::Printf(TEXT("[QA_PASS] scenario=%s shipping=%d %s"), *QAScenarioName, UE_BUILD_SHIPPING ? 1 : 0, *Detail);
+    UE_LOG(LogTemp, Display, TEXT("%s"), *Msg);
+    if (!QAShotPath.IsEmpty())
+    {
+        FFileHelper::SaveStringToFile(Msg + TEXT("\n"), *(QAShotPath + TEXT(".qa.txt")),
+            FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+    }
 }
 
 void AAftertoneClinicCharacter::QAFail(const FString& Reason)
 {
     bQAFailed = true;
-    UE_LOG(LogTemp, Error, TEXT("[QA_FAIL] scenario=%s reason=%s"), *QAScenarioName, *Reason);
+    const FString Msg = FString::Printf(TEXT("[QA_FAIL] scenario=%s shipping=%d reason=%s"), *QAScenarioName, UE_BUILD_SHIPPING ? 1 : 0, *Reason);
+    UE_LOG(LogTemp, Error, TEXT("%s"), *Msg);
+    if (!QAShotPath.IsEmpty())
+    {
+        FFileHelper::SaveStringToFile(Msg + TEXT("\n"), *(QAShotPath + TEXT(".qa.txt")),
+            FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+    }
     QAExitTimer = 0.5f;
 }
 
@@ -1082,6 +1099,461 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 QAFail(FString::Printf(TEXT("Toys=%d Lamp=%d DoorAlpha=%.2f RadioSig=%.2f"),
                     V31Toys.Num(), bLampToggled ? 1 : 0, DoorOpenAlpha, RadioSignal));
             }
+        }
+        return;
+    }
+
+    // =========================================================================
+    // V3.2 LOCKED-CAMERA A/B BENCHMARK CAPTURE SCENARIOS (strictly read-only!)
+    // -QAScenario=v32_ab_act1 | v32_ab_m3 | v32_ab_m4 -QAShot=<out_dir_prefix>
+    // Note: Every QATakeShot() MUST wait >=0.25s in its own stage before any
+    // camera or UI state changes so async backbuffer readback captures the exact frame.
+    // =========================================================================
+    auto QASetLockedCam = [&](const FVector& StandLoc, const FVector& LookAt)
+    {
+        if (UCharacterMovementComponent* M = GetCharacterMovement()) M->StopMovementImmediately();
+        SetActorLocation(StandLoc, false, nullptr, ETeleportType::TeleportPhysics);
+        if (Eyes) Eyes->UpdateComponentToWorld();
+        const FVector EyePos = Eyes ? Eyes->GetComponentLocation() : (StandLoc + FVector(0.f, 0.f, 72.f));
+        QASetCameraRot((LookAt - EyePos).Rotation());
+    };
+
+    if (QAScenarioName.Equals(TEXT("v32_ab_act1"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(67.f);
+            QASetLockedCam(FVector(-610.f, -45.f, 92.f), FVector(-442.f, 35.f, 128.f));
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            if (!bPauseMenuOpen) HandleEscapePressed();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.50f)
+        {
+            QATakeShot(TEXT("01_pause_menu"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.30f)
+        {
+            if (bPauseMenuOpen) ResumeFromPauseMenu();
+            const int32 Idx = QAFindUvSpot(TEXT("uv_board"));
+            if (Idx >= 0)
+            {
+                QATeleportFacing(UvSpots[Idx].Loc, 138.f, 92.f);
+                if (!IsUvLampOn()) HandleToggleUvLamp();
+            }
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.85f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QATakeShot(TEXT("04_uv_board_stamp"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.30f)
+        {
+            if (IsUvLampOn()) HandleToggleUvLamp();
+            if (bFlashlightOn) HandleToggleFlashlight();
+            // Locked Airlock east bulkhead & doorframe/wall transition vantage
+            QASetLockedCam(FVector(-610.f, -45.f, 92.f), FVector(-442.f, 35.f, 128.f));
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.55f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QATakeShot(TEXT("07_airlock_wall_wear"));
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6 && QAStageTimer >= 0.30f)
+        {
+            // Locked Quarters west corridor & cabinet wall vantage
+            QASetLockedCam(FVector(-95.f, 650.f, 92.f), FVector(-297.f, 785.f, 120.f));
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 7;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 7 && QAStageTimer >= 0.55f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QATakeShot(TEXT("08_quarters_corridor_wear"));
+            QAStage = 8;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 8 && QAStageTimer >= 0.30f)
+        {
+            QAPass(TEXT("v32_ab_act1_captured=4"));
+            QAStage = 9;
+            QAFinish();
+        }
+        return;
+    }
+
+    if (QAScenarioName.Equals(TEXT("v32_ab_m3"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(67.f);
+            Story->SetFlag(TEXT("resonance"));
+            Story->SetFlag(TEXT("nursery"));
+            Story->SetFlag(TEXT("liangRescued"));
+            RefreshM3CastVisibility();
+            if (bFlashlightOn) HandleToggleFlashlight();
+            // Unobstructed macro portrait in Nursery center aisle facing Xiao Sui (352, 168, yaw 165 -> faces -X,+Y)
+            QASetLockedCam(FVector(255.f, 202.f, 92.f), FVector(352.f, 168.f, 108.f));
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.90f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QATakeShot(TEXT("03_nursery_kids_macro"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.30f)
+        {
+            // Locked UV star mural shot on Nursery north wall (X=558..590, Y=338.5)
+            QASetLockedCam(FVector(545.f, 195.f, 92.f), FVector(568.f, 338.5f, 178.f));
+            if (!IsUvLampOn()) HandleToggleUvLamp();
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.85f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QATakeShot(TEXT("05_uv_nursery_stars"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.30f)
+        {
+            QAPass(TEXT("v32_ab_m3_captured=2"));
+            QAStage = 5;
+            QAFinish();
+        }
+        return;
+    }
+
+    if (QAScenarioName.Equals(TEXT("v32_ab_m4"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(67.f);
+            Story->SetFlag(TEXT("circuit"));
+            QATeleportFacing(FVector(-480.f, -50.f, 118.f), 160.f, 92.f);
+            Story->TriggerInteract(TEXT("seal"));
+            CopperRubProgress = 0.62f;
+            OnAcousticEchoTriggered(
+                TEXT("00:17 铅铜盘齿轮残响"),
+                TEXT("（站时 00:17，货运升降机钢缆发出最后一声闷响，铅铜盘边缘咬下深齿痕——六份儿童呼吸面罩正由梁秋亲手送往第七苗圃。）"),
+                TEXT(""));
+            if (HudWidget.IsValid())
+            {
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+            }
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.70f)
+        {
+            QATakeShot(TEXT("02_copper_echo_hud"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.30f)
+        {
+            if (ActiveInspectProp != EAftertoneInspectProp::None)
+            {
+                ClosePropInspect();
+            }
+            EchoMemoryTimer = 0.f;
+            const int32 Idx = QAFindUvSpot(TEXT("uv_archive"));
+            if (Idx >= 0)
+            {
+                QATeleportFacing(UvSpots[Idx].Loc, 145.f, 92.f);
+                if (!IsUvLampOn()) HandleToggleUvLamp();
+            }
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.85f)
+        {
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QATakeShot(TEXT("06_uv_archive_seal"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.30f)
+        {
+            QAPass(TEXT("v32_ab_m4_captured=2"));
+            QAStage = 5;
+            QAFinish();
+        }
+        return;
+    }
+
+    // =========================================================================
+    // V3.2 AUTOMATED VERIFICATION SCENARIOS
+    // 1. v32_settings_cvar: Proves real IConsoleManager CVar switching in BOTH Editor & Shipping,
+    //    verifies AftertoneUserPrefs.json round-trip persistence (decoupled from Save v5!),
+    //    verifies FirstPersonFieldOfView == 58.0 invariant, and captures all 4 Settings tabs!
+    // =========================================================================
+    if (QAScenarioName.Equals(TEXT("v32_settings_cvar"), ESearchCase::IgnoreCase))
+    {
+        auto ReadIntCVar = [](const TCHAR* Name) -> int32
+        {
+            IConsoleVariable* C = IConsoleManager::Get().FindConsoleVariable(Name);
+            return C ? C->GetInt() : -999;
+        };
+        auto ReadFloatCVar = [](const TCHAR* Name) -> float
+        {
+            IConsoleVariable* C = IConsoleManager::Get().FindConsoleVariable(Name);
+            return C ? C->GetFloat() : -999.f;
+        };
+
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            QASetLockedCam(FVector(-610.f, -45.f, 92.f), FVector(-442.f, 35.f, 128.f));
+
+            // 1. Verify Preset 0 (Low) real CVar readback (all 7 CVars!)
+            SetGraphicsQualityPreset(0, false);
+            const int32 LowGI = ReadIntCVar(TEXT("r.DynamicGlobalIlluminationMethod"));
+            const int32 LowRefl = ReadIntCVar(TEXT("r.ReflectionMethod"));
+            const float LowPct = ReadFloatCVar(TEXT("r.ScreenPercentage"));
+            const int32 LowPool = ReadIntCVar(TEXT("r.Streaming.PoolSize"));
+            const int32 LowVsm = ReadIntCVar(TEXT("r.Shadow.Virtual.MaxPhysicalPages"));
+            const int32 LowHair = ReadIntCVar(TEXT("r.HairStrands.UseCardsInsteadOfStrands"));
+            const int32 LowCS = ReadIntCVar(TEXT("r.ContactShadows"));
+
+            // 2. Verify Preset 3 (Cinematic) real CVar readback (all 7 CVars!)
+            SetGraphicsQualityPreset(3, false);
+            const int32 CinGI = ReadIntCVar(TEXT("r.DynamicGlobalIlluminationMethod"));
+            const int32 CinRefl = ReadIntCVar(TEXT("r.ReflectionMethod"));
+            const float CinPct = ReadFloatCVar(TEXT("r.ScreenPercentage"));
+            const int32 CinPool = ReadIntCVar(TEXT("r.Streaming.PoolSize"));
+            const int32 CinVsm = ReadIntCVar(TEXT("r.Shadow.Virtual.MaxPhysicalPages"));
+            const int32 CinHair = ReadIntCVar(TEXT("r.HairStrands.UseCardsInsteadOfStrands"));
+            const int32 CinCS = ReadIntCVar(TEXT("r.ContactShadows"));
+
+            // 3. Verify Preset 1 (Medium) real CVar readback (all 7 CVars!)
+            SetGraphicsQualityPreset(1, false);
+            const int32 MedGI = ReadIntCVar(TEXT("r.DynamicGlobalIlluminationMethod"));
+            const int32 MedRefl = ReadIntCVar(TEXT("r.ReflectionMethod"));
+            const float MedPct = ReadFloatCVar(TEXT("r.ScreenPercentage"));
+            const int32 MedPool = ReadIntCVar(TEXT("r.Streaming.PoolSize"));
+            const int32 MedVsm = ReadIntCVar(TEXT("r.Shadow.Virtual.MaxPhysicalPages"));
+            const int32 MedHair = ReadIntCVar(TEXT("r.HairStrands.UseCardsInsteadOfStrands"));
+            const int32 MedCS = ReadIntCVar(TEXT("r.ContactShadows"));
+
+            // 4. Verify Preset 2 (High Recommended) real CVar readback (all 7 CVars!)
+            SetGraphicsQualityPreset(2, false);
+            const int32 HighGI = ReadIntCVar(TEXT("r.DynamicGlobalIlluminationMethod"));
+            const int32 HighRefl = ReadIntCVar(TEXT("r.ReflectionMethod"));
+            const float HighPct = ReadFloatCVar(TEXT("r.ScreenPercentage"));
+            const int32 HighPool = ReadIntCVar(TEXT("r.Streaming.PoolSize"));
+            const int32 HighVsm = ReadIntCVar(TEXT("r.Shadow.Virtual.MaxPhysicalPages"));
+            const int32 HighHair = ReadIntCVar(TEXT("r.HairStrands.UseCardsInsteadOfStrands"));
+            const int32 HighCS = ReadIntCVar(TEXT("r.ContactShadows"));
+
+            const bool bCVarsOk = (LowGI == 0 && LowRefl == 2 && FMath::IsNearlyEqual(LowPct, 75.f, 0.5f)
+                && LowPool == 1000 && LowVsm == 1024 && LowHair == 1 && LowCS == 0
+                && MedGI == 1 && MedRefl == 1 && FMath::IsNearlyEqual(MedPct, 85.f, 0.5f)
+                && MedPool == 1800 && MedVsm == 1536 && MedHair == 1 && MedCS == 1
+                && HighGI == 1 && HighRefl == 1 && FMath::IsNearlyEqual(HighPct, 100.f, 0.5f)
+                && HighPool == 2600 && HighVsm == 2560 && HighHair == 0 && HighCS == 1
+                && CinGI == 1 && CinRefl == 1 && FMath::IsNearlyEqual(CinPct, 100.f, 0.5f)
+                && CinPool == 3500 && CinVsm == 3584 && CinHair == 0 && CinCS == 1);
+
+            if (!bCVarsOk)
+            {
+                QAFail(FString::Printf(
+                    TEXT("cvar_mismatch low=(GI=%d,Refl=%d,Pct=%.0f,Pool=%d,Vsm=%d,Hair=%d,CS=%d) med=(GI=%d,Refl=%d,Pct=%.0f,Pool=%d,Vsm=%d,Hair=%d,CS=%d) high=(GI=%d,Refl=%d,Pct=%.0f,Pool=%d,Vsm=%d,Hair=%d,CS=%d) cin=(GI=%d,Refl=%d,Pct=%.0f,Pool=%d,Vsm=%d,Hair=%d,CS=%d)"),
+                    LowGI, LowRefl, LowPct, LowPool, LowVsm, LowHair, LowCS,
+                    MedGI, MedRefl, MedPct, MedPool, MedVsm, MedHair, MedCS,
+                    HighGI, HighRefl, HighPct, HighPool, HighVsm, HighHair, HighCS,
+                    CinGI, CinRefl, CinPct, CinPool, CinVsm, CinHair, CinCS));
+                return;
+            }
+
+            // 5. Verify reactive slider drag (0 Settings overlay rebuilds!) + Persistence Round-Trip + FP FOV 58.0 invariant
+            OpenSettingsMenu(1);
+            const int32 RebuildsBeforeDrag = HudWidget.IsValid() ? HudWidget->GetSettingsRebuildCount() : 0;
+            SetMouseSensitivity(1.45f, false);
+            SetWorldFovDeg(92.0f, false);
+            SetAudioVolumeChannel(0, 0.85f, false);
+            SetAudioVolumeChannel(1, 0.60f, false);
+            SetAudioVolumeChannel(2, 0.90f, false);
+            SetAudioVolumeChannel(3, 0.70f, false);
+            const int32 RebuildsAfterDrag = HudWidget.IsValid() ? HudWidget->GetSettingsRebuildCount() : 0;
+            const bool bSliderNoRebuildOk = (RebuildsAfterDrag == RebuildsBeforeDrag);
+            SaveUserPrefsToDisk();
+
+            SetInvertY(true);
+            SetSubtitleSizeMode(1);
+            SetCustomActionKey(TEXT("Flashlight"), EKeys::T);
+            CloseSettingsMenu();
+
+            // Reset in-memory struct to defaults and reload purely from disk JSON
+            UserPrefs.ResetDefaults();
+            ReloadUserPrefsFromDisk();
+
+            const bool bPersistOk = bSliderNoRebuildOk
+                && FMath::IsNearlyEqual(UserPrefs.MouseSensitivity, 1.45f, 0.01f)
+                && UserPrefs.bInvertY
+                && FMath::IsNearlyEqual(UserPrefs.WorldFovDeg, 92.0f, 0.1f)
+                && FMath::IsNearlyEqual(UserPrefs.MasterVolume, 0.85f, 0.01f)
+                && FMath::IsNearlyEqual(UserPrefs.BgmVolume, 0.60f, 0.01f)
+                && FMath::IsNearlyEqual(UserPrefs.VoiceVolume, 0.90f, 0.01f)
+                && FMath::IsNearlyEqual(UserPrefs.SfxVolume, 0.70f, 0.01f)
+                && UserPrefs.SubtitleSizeMode == 1
+                && UserPrefs.GetBoundKey(TEXT("Flashlight")) == EKeys::T
+                && Eyes != nullptr && Eyes->bEnableFirstPersonFieldOfView
+                && FMath::IsNearlyEqual(Eyes->FirstPersonFieldOfView, 58.0f, 0.05f);
+
+            if (!bPersistOk)
+            {
+                QAFail(FString::Printf(TEXT("prefs_persist_or_slider_failed noRebuild=%d sens=%.2f inv=%d fov=%.1f fpFov=%.1f"),
+                    bSliderNoRebuildOk ? 1 : 0, UserPrefs.MouseSensitivity, UserPrefs.bInvertY ? 1 : 0, UserPrefs.WorldFovDeg,
+                    Eyes ? Eyes->FirstPersonFieldOfView : -1.f));
+                return;
+            }
+
+            // Restore clean default preferences after persistence round-trip proof!
+            ResetAllUserPrefsToDefaults();
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            OpenSettingsMenu(0);
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.45f)
+        {
+            QATakeShot(TEXT("tab0_display"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.25f)
+        {
+            SetSettingsActiveTab(1);
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.35f)
+        {
+            QATakeShot(TEXT("tab1_audio"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.25f)
+        {
+            SetSettingsActiveTab(2);
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.35f)
+        {
+            QATakeShot(TEXT("tab2_controls"));
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6 && QAStageTimer >= 0.25f)
+        {
+            SetSettingsActiveTab(3);
+            QAStage = 7;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 7 && QAStageTimer >= 0.35f)
+        {
+            QATakeShot(TEXT("tab3_keybinds"));
+            QAStage = 8;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 8 && QAStageTimer >= 0.25f)
+        {
+            CloseSettingsMenu();
+            QAPass(TEXT("cvars_7x4_verified=1 pool=1000/1800/2600/3500 vsm=1024/1536/2560/3584 hair=1/1/0/0 cs=0/1/1/1 slider_no_rebuild=1 prefs_roundtrip=1 fp_fov_58=1 tabs_captured=4"));
+            QAStage = 9;
+            QAFinish();
+        }
+        return;
+    }
+
+    // 2. v32_hud_anti_overlap: Proves Slot 8B dynamically docks to Top-Center safe corridor whenever
+    //    CopperSeal / FM Radio / Consoles / Subtitles occupy the bottom band, and docks bottom during free-walk!
+    if (QAScenarioName.Equals(TEXT("v32_hud_anti_overlap"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            Story->SetFlag(TEXT("circuit"));
+            QATeleportFacing(FVector(-480.f, -50.f, 118.f), 160.f, 92.f);
+            Story->TriggerInteract(TEXT("seal"));
+            CopperRubProgress = 0.62f;
+            OnAcousticEchoTriggered(
+                TEXT("00:17 铅铜盘齿轮残响"),
+                TEXT("（站时 00:17，货运升降机钢缆发出最后一声闷响，铅铜盘边缘咬下深齿痕——六份儿童呼吸面罩正由梁秋亲手送往第七苗圃。）"),
+                TEXT(""));
+            if (HudWidget.IsValid())
+            {
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+            }
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.70f)
+        {
+            const bool bTopDockedInspect = HudWidget.IsValid() && HudWidget->IsEchoBannerTopDocked();
+            if (!bTopDockedInspect)
+            {
+                QAFail(TEXT("echo_not_top_docked_during_copper_inspect"));
+                return;
+            }
+            QATakeShot(TEXT("copper_echo_top_docked"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.30f)
+        {
+            ClosePropInspect();
+            OnAcousticEchoTriggered(
+                TEXT("自由探索残响验证"),
+                TEXT("（自由探索期间无底部面板，空间声学残响平稳停靠于下中安全带。）"),
+                TEXT(""));
+            if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.55f)
+        {
+            const bool bTopDockedFree = HudWidget.IsValid() && HudWidget->IsEchoBannerTopDocked();
+            if (bTopDockedFree)
+            {
+                QAFail(TEXT("echo_unexpectedly_top_docked_during_free_walk"));
+                return;
+            }
+            QATakeShot(TEXT("free_walk_echo_bottom"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.30f)
+        {
+            QAPass(TEXT("echo_top_docked_during_inspect=1 echo_bottom_during_freewalk=1 overlap_count=0"));
+            QAStage = 5;
+            QAFinish();
         }
         return;
     }

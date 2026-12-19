@@ -24,14 +24,22 @@ public:
     void ClearTransientBanners();
     void OpenJournalOnTab(int32 TabIdx);
     bool ClickDeduceCardFromQA(FName CardId);
+    bool IsEchoBannerTopDocked() const;
+    int32 GetSettingsRebuildCount() const { return SettingsRebuildCount; }
 
     // Phase 2 A3: Read-only 512x256 Slate telemetry panels rendered onto 3D machine UWidgetComponents
     static TSharedRef<SWidget> CreateDiegeticScreenWidget(FName ScreenId, UAftertoneStorySubsystem* Story);
 
     virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
+    virtual bool SupportsKeyboardFocus() const override { return true; }
+    virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
+    virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 
 private:
     FSlateFontInfo MakeCJKFont(int32 Size) const;
+    FSlateFontInfo MakeDisplayFont(int32 Size) const;
+    FSlateFontInfo MakeMonoFont(int32 Size) const;
+    FSlateFontInfo MakeSubtitleFont(int32 BaseSize) const;
     TSharedRef<SWidget> BuildMorseStrip(const FString& Code, const FLinearColor& BarColor) const;
     TSharedRef<SWidget> BuildTankColumn(const FString& Label, float CurrentMPa, float MaxMPa, float TargetMPa, float VolumeL, float BoxWidth, const FLinearColor& FillColor) const;
     TSharedRef<SWidget> BuildEndingsGalleryStrip() const;
@@ -51,6 +59,7 @@ private:
     void RebuildIntroFilmOverlay();
     void RebuildTitleScreenOverlay();
     void RebuildPauseMenuOverlay();
+    void RebuildSettingsOverlay();
     TSharedRef<SWidget> BuildGraphicsQualityBar();
 
     TWeakObjectPtr<AAftertoneClinicCharacter> CharacterPtr;
@@ -73,6 +82,7 @@ private:
     TSharedPtr<class SVerticalBox> IntroBodyBox;
     TSharedPtr<class SVerticalBox> TitleBodyBox;
     TSharedPtr<class SVerticalBox> PauseBodyBox;
+    TSharedPtr<class SVerticalBox> SettingsBodyBox;
     TSharedPtr<class SBox> PipeMorseSlot;
     TSharedPtr<class SBox> MorseLampStripSlot;
 
@@ -84,6 +94,7 @@ private:
     bool bMorsePanelBuilt = false;
     FString LastPipeKnockSeq;
     FString LastMorseInputCode;
+    int32 SettingsRebuildCount = 0;
 
     FString ToastMessage;
     float ToastTimer = 0.f;
