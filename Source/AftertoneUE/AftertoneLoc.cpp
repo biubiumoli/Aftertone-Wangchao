@@ -585,7 +585,7 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
             if (!TcObj->TryGetNumberField(TEXT("start_sec"), TcStart)
                 || !TcObj->TryGetNumberField(TEXT("end_sec"), TcEnd)
                 || !FMath::IsFinite(TcStart) || !FMath::IsFinite(TcEnd)
-                || TcStart < 0.0 || TcEnd <= TcStart || TcEnd > DurationVal + 0.5)
+                || TcStart < 0.0 || TcEnd <= TcStart || TcEnd > DurationVal + 0.25)
             {
                 return FailCinemaJson(FString::Printf(TEXT("film '%s' title_card has invalid start_sec/end_sec"), *Pair.Key));
             }
@@ -622,7 +622,7 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
             if (!CueObj->TryGetNumberField(TEXT("start_sec"), CueStart)
                 || !CueObj->TryGetNumberField(TEXT("end_sec"), CueEnd)
                 || !FMath::IsFinite(CueStart) || !FMath::IsFinite(CueEnd)
-                || CueStart < 0.0 || CueEnd <= CueStart || CueEnd > DurationVal + 0.5)
+                || CueStart < 0.0 || CueEnd <= CueStart || CueEnd > DurationVal + 0.25)
             {
                 return FailCinemaJson(FString::Printf(TEXT("film '%s' cue[%d] has invalid start_sec/end_sec"), *Pair.Key, CueIdx));
             }
@@ -631,6 +631,7 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
             Cue.EndSec = static_cast<float>(CueEnd);
             if (!CueObj->TryGetStringField(TEXT("style"), Cue.Style)
                 || !CueObj->TryGetStringField(TEXT("text"), Cue.Text)
+                || Cue.Style.TrimStartAndEnd().IsEmpty()
                 || Cue.Text.IsEmpty())
             {
                 return FailCinemaJson(FString::Printf(TEXT("film '%s' cue[%d] missing required style/text"), *Pair.Key, CueIdx));

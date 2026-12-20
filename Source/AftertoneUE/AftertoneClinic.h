@@ -58,6 +58,7 @@ public:
     bool IsInspectingProp() const { return ActiveInspectProp != EAftertoneInspectProp::None; }
     bool IsJournalOpen() const { return bJournalOpen; }
     bool IsMinimalHud() const { return bMinimalHud; }
+    bool IsPhotoCaptureMode() const { return bLockFovForABCapture; }
     float GetCinemaLetterboxAlpha() const { return CinemaLetterboxAlpha; }
     bool IsTitleScreenActive() const { return bTitleScreenActive; }
     bool IsIntroFilmPlaying() const { return bIntroFilmPlaying; }
@@ -87,6 +88,7 @@ public:
     bool IsCinemaPaused() const { return bCinemaPaused; }
     void SetCinemaPaused(bool bPaused);
     bool AreCinemaSplitTracksBoundAndPlaying(const FString& ExpectedFilmId, FString& OutDetail) const;
+    bool AreCinemaBackendsPaused(FString& OutDetail) const;
     bool AreAllCinemaAudioStopped(FString& OutDetail, bool bRequireVoiceIdle = false) const;
     void StartNewGameWithIntro();
     void StartNewGameSkipIntro();
@@ -318,7 +320,7 @@ private:
     void OpenCinemaMovieWithFallback(const FString& MoviePath, const FString& FilmId, float PlaybackFallbackSec, bool bIsIntro);
     void StopAndResetCinemaPlayback();
     bool ShouldPauseCinemaPlayback() const;
-    void SyncCinemaPauseState(bool bShouldPause);
+    void SyncCinemaPauseState(bool bShouldPause, bool bForceApply = false);
     void HandleCinemaOpenWatchdogTimeout(uint32 ExpectedSeq);
     void HandleApplicationActivationChanged(bool bIsActive);
     uint32 GetEffectivePsoPrecompilesRemaining() const;

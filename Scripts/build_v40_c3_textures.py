@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Generate v4.0 C3 photoreal PBR textures for:
+  1. CryoPod desaturated cold medical slate-grey-blue quilted mattress (2K BC/N/R)
+  2. Pale warm-grey medical thermal recovery blanket & pillow linen (2K BC/N/R)
+  3. All 6 Nursery children upgraded head textures (zero collarbone black bleed, zero blond wisps,
+     soft natural East Asian child skin, crisp dark limbal-ring espresso eyes)
+  4. Chunky ribbed-knit beanie normal/roughness, directional combed hair strands normal,
+     woven garment/rug micro-normal & soft grounded contact AO decal mask.
+"""
+import math
+from pathlib import Path
+import numpy as np
+from PIL import Image
+
+ROOT = Path("/Users/luolingrui/codex_project/AftertoneUE")
+OUT = ROOT / "RawAssets/V40/C3/Textures"
+OUT.mkdir(parents=True, exist_ok=True)
+V22_HEADS = ROOT / "RawAssets/CC0_Overhaul/Textures/V22_KidFaces"
+
+KIDS = [
+    ("Kid01_XiaoSui", "girl"),
+    ("Kid02_XiaoNan", "boy"),
+    ("Kid03_YanYan", "girl"),
+    ("Kid04_DouZi", "boy"),
+    ("Kid05_XiaMi", "girl"),
+    ("Kid06_AZhao", "boy"),
+]
+
+
+def save_rgb(arr_f, path: Path):
+    u8 = np.clip(arr_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    Image.fromarray(u8, mode="RGB").save(path, optimize=True)
+
+
+def save_rgba(arr_f, path: Path):
+    u8 = np.clip(arr_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    Image.fromarray(u8, mode="RGBA").save(path, optimize=True)
+
+
+def save_gray(arr_f, path: Path):
+    u8 = np.clip(arr_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    Image.fromarray(u8, mode="L").save(path, optimize=True)
+
+
+def height_to_normal(h: np.ndarray, strength: float = 2.0) -> np.ndarray:
+    gx = (np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1)) * 0.5 * strength
+    gy = (np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0)) * 0.5 * strength
+    nx = -gx
+    ny = -gy
+    nz = np.ones_like(h)
+    inv = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + 1e-8)
+    return np.stack([nx * inv * 0.5 + 0.5, ny * inv * 0.5 + 0.5, nz * inv * 0.5 + 0.5], axis=-1)
+
+
+def fbm_tileable(size: int, seed: int = 42, octaves=(4, 8, 16, 32, 64)) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    acc = np.zeros((size, size), dtype=np.float32)
+    amp = 0.5
+    tot = 0.0
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+    for freq in octaves:
+        grid = rng.random((freq, freq), dtype=np.float32)
+        fx = xx * freq
+        fy = yy * freq
+        x0 = np.floor(fx).astype(np.int32) % freq
+        y0 = np.floor(fy).astype(np.int32) % freq
+        x1 = (x0 + 1) % freq
+        y1 = (y0 + 1) % freq
+        tx = fx - np.floor(fx)
+        ty = fy - np.floor(fy)
+        sx = tx * tx * (3.0 - 2.0 * tx)
+        sy = ty * ty * (3.0 - 2.0 * ty)
+        c00 = grid[y0, x0]
+        c10 = grid[y0, x1]
+        c01 = grid[y1, x0]
+        c11 = grid[y1, x1]
+        v = (c00 * (1 - sx) + c10 * sx) * (1 - sy) + (c01 * (1 - sx) + c11 * sx) * sy
+        acc += v * amp
+        tot += amp
+        amp *= 0.52
+    return acc / max(tot, 1e-6)
+
+
+def build_cryo_mattress():
+    """2K desaturated cold medical slate-grey-blue quilted antimicrobial pad (ZERO neon blue!)."""
+    sz = 1024
+    yy, xx = np.mgrid[0:sz, 0:sz].astype(np.float32) / float(sz)
+
+    # Subtle diamond medical quilting + horizontal stabilization channels
+    u_d = (xx + yy) * 14.0
+    v_d = (xx - yy) * 14.0
+    du = np.abs(np.sin(math.pi * u_d))
+    dv = np.abs(np.sin(math.pi * v_d))
+    # Smooth puffed quilt pillow cells with indented stitch grooves
+    quilt_h = (du ** 0.42) * (dv ** 0.42)
+    stitch_groove = np.exp(-((np.minimum(du, dv) / 0.065) ** 2))
+
+    # Fine antimicrobial ripstop medical textile weave
+    weave = (
+        0.5 * np.sin(xx * 2.0 * math.pi * 192.0) * np.cos(yy * 2.0 * math.pi * 192.0)
+        + 0.3 * np.sin(xx * 2.0 * math.pi * 64.0)
+        + 0.2 * np.cos(yy * 2.0 * math.pi * 64.0)
+    )
+    wear = fbm_tileable(sz, seed=107, octaves=(4, 8, 16, 32))
+
+    # Cold dark surgical titanium-slate base (strictly muted: sRGB ~ (48, 56, 63)!)
+    base_r = np.full((sz, sz), 0.188, dtype=np.float32)
+    base_g = np.full((sz, sz), 0.218, dtype=np.float32)
+    base_b = np.full((sz, sz), 0.246, dtype=np.float32)
+
+    # Subtle organic wear / body-weight creases & stitch groove AO
+    shade = (0.88 + 0.14 * wear + 0.04 * weave) * (1.0 - 0.22 * stitch_groove)
+    bc = np.stack([
+        np.clip(base_r * shade, 0.04, 0.45),
+        np.clip(base_g * shade, 0.05, 0.50),
+        np.clip(base_b * shade, 0.06, 0.55),
+    ], axis=-1)
+
+    height = quilt_h * 0.72 + wear * 0.16 + weave * 0.05 - stitch_groove * 0.28
+    norm = height_to_normal(height, strength=4.2)
+    rough = np.clip(0.80 + 0.10 * stitch_groove + 0.07 * (1.0 - wear) + 0.02 * weave, 0.72, 0.96)
+
+    save_rgb(bc, OUT / "T_V40_CryoMattress_BC.png")
+    save_rgb(norm, OUT / "T_V40_CryoMattress_N.png")
+    save_gray(rough, OUT / "T_V40_CryoMattress_R.png")
+    print("[TEX] CryoMattress OK")
+
+
+def build_thermal_blanket():
+    """2K pale warm-grey quilted medical thermal recovery blanket with subtle slate border stripes."""
+    sz = 1024
+    yy, xx = np.mgrid[0:sz, 0:sz].astype(np.float32) / float(sz)
+
+    # Soft medical waffle-grid weave + light diagonal channel quilting
+    waffle = 0.5 * (np.sin(xx * 2.0 * math.pi * 128.0) ** 2 + np.sin(yy * 2.0 * math.pi * 128.0) ** 2)
+    fine_cotton = np.sin(xx * 2.0 * math.pi * 320.0) * np.sin(yy * 2.0 * math.pi * 320.0) * 0.25
+    folds = fbm_tileable(sz, seed=211, octaves=(3, 6, 12, 24))
+
+    # Subtle stitched medical stripe bands near UV borders (y near 0.08 and 0.92)
+    stripe = (
+        np.exp(-(((yy - 0.085) / 0.012) ** 2))
+        + np.exp(-(((yy - 0.118) / 0.005) ** 2))
+        + np.exp(-(((yy - 0.915) / 0.012) ** 2))
+        + np.exp(-(((yy - 0.882) / 0.005) ** 2))
+    )
+    stripe = np.clip(stripe, 0.0, 1.0)
+    # Muted cool charcoal-slate medical recovery blanket (sRGB ~ 102, 109, 115) with darker steel-teal stripe hem
+    shade = 0.86 + 0.17 * folds - 0.06 * waffle
+    r = (0.40 * (1.0 - 0.52 * stripe) + 0.14 * stripe * 0.52) * shade
+    g = (0.43 * (1.0 - 0.44 * stripe) + 0.20 * stripe * 0.44) * shade
+    b = (0.45 * (1.0 - 0.38 * stripe) + 0.24 * stripe * 0.38) * shade
+    bc = np.stack([np.clip(r, 0.04, 0.65), np.clip(g, 0.04, 0.66), np.clip(b, 0.05, 0.68)], axis=-1)
+
+    height = waffle * 0.30 + folds * 0.55 + fine_cotton * 0.08 - stripe * 0.06
+    norm = height_to_normal(height, strength=3.6)
+    rough = np.clip(0.86 + 0.07 * (1.0 - folds) + 0.04 * waffle, 0.80, 0.97)
+
+    save_rgb(bc, OUT / "T_V40_ThermalBlanket_BC.png")
+    save_rgb(norm, OUT / "T_V40_ThermalBlanket_N.png")
+    save_gray(rough, OUT / "T_V40_ThermalBlanket_R.png")
+    print("[TEX] ThermalBlanket OK")
+
+
+def build_knit_and_hair_normals():
+    """Generate chunky ribbed-knit beanie N/R, directional combed hair strands N, cloth weave N/R, & Contact AO."""
+    sz = 1024
+    yy, xx = np.mgrid[0:sz, 0:sz].astype(np.float32) / float(sz)
+
+    # 1. Chunky vertical ribbed wool knit (authentic V-stitch knit loops!)
+    ribs = np.sin(xx * 2.0 * math.pi * 24.0)  # 24 vertical ribs around hat circumference
+    stitch_v = np.cos((yy * 72.0 + 0.35 * np.abs(np.sin(xx * math.pi * 48.0))) * 2.0 * math.pi)
+    wool_fuzz = fbm_tileable(sz, seed=307, octaves=(8, 16, 32, 64))
+    knit_h = ribs * 0.48 + stitch_v * 0.28 + wool_fuzz * 0.24
+    save_rgb(height_to_normal(knit_h, strength=5.0), OUT / "T_V40_KnitBeanie_N.png")
+    save_gray(np.clip(0.86 + 0.08 * wool_fuzz - 0.04 * ribs, 0.78, 0.97), OUT / "T_V40_KnitBeanie_R.png")
+
+    # 2. Directional combed fine hair strands normal (vertical along V -> root-to-tip!)
+    rng = np.random.default_rng(409)
+    # Build smooth multi-frequency vertical strand strips
+    x_idx = (xx * sz).astype(np.float32)
+    strand_h = np.zeros((sz, sz), dtype=np.float32)
+    for freq, amp in ((64, 0.42), (140, 0.32), (280, 0.18), (420, 0.08)):
+        phases = rng.uniform(0, 2 * math.pi, size=1)[0]
+        # Subtle vertical wave modulation along V so strands look organic
+        wave = 0.012 * np.sin(yy * 2.0 * math.pi * 3.0 + phases)
+        strand_h += np.sin((xx + wave) * 2.0 * math.pi * freq + phases) * amp
+    strand_h += fbm_tileable(sz, seed=419, octaves=(4, 16, 64)) * 0.25
+    save_rgb(height_to_normal(strand_h, strength=3.4), OUT / "T_V40_HairStrands_N.png")
+
+    # 3. Fine woven cotton / jersey / rug weave N & R
+    cw_h = (
+        0.40 * np.sin(xx * 2.0 * math.pi * 160.0) * np.cos(yy * 2.0 * math.pi * 160.0)
+        + 0.25 * np.sin((xx + yy) * 2.0 * math.pi * 80.0)
+        + 0.35 * fbm_tileable(sz, seed=521, octaves=(6, 16, 48))
+    )
+    save_rgb(height_to_normal(cw_h, strength=3.2), OUT / "T_V40_ClothWeave_N.png")
+    save_gray(np.clip(0.84 + 0.10 * fbm_tileable(sz, seed=523, octaves=(4, 12, 32)), 0.76, 0.96), OUT / "T_V40_ClothWeave_R.png")
+
+    # 4. Soft radial Contact AO decal mask (512x512, RGB=dark brown-black, A=smooth Gaussian falloff)
+    s2 = 512
+    ay, ax = np.mgrid[0:s2, 0:s2].astype(np.float32) / float(s2)
+    r2 = ((ax - 0.5) * 2.0) ** 2 + ((ay - 0.5) * 2.0) ** 2
+    alpha = np.clip(np.exp(-r2 * 2.8) * (1.0 - np.clip((r2 - 0.72) / 0.28, 0.0, 1.0)), 0.0, 1.0)
+    ao_rgba = np.zeros((s2, s2, 4), dtype=np.float32)
+    ao_rgba[:, :, 0] = 0.025
+    ao_rgba[:, :, 1] = 0.022
+    ao_rgba[:, :, 2] = 0.020
+    ao_rgba[:, :, 3] = alpha
+    save_rgba(ao_rgba, OUT / "T_V40_ContactAO.png")
+    print("[TEX] KnitBeanie, HairStrands, ClothWeave & ContactAO OK")
+
+
+def upgrade_kid_head_texture(kid_id: str, layout: str):
+    """Eliminate collarbone black UV-margin bleed, remove remaining blond hair wisps,
+    refine East Asian child skin tone, and paint crisp dark limbal-ring espresso eyes."""
+    src = V22_HEADS / f"T_V22_{kid_id}_Head.png"
+    if not src.is_file():
+        raise FileNotFoundError(f"Missing {src}")
+    img = Image.open(src).convert("RGB")
+    arr = np.asarray(img, dtype=np.float32) / 255.0
+    h, w, _ = arr.shape
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    u = xx / float(w)
+    v = yy / float(h)
+
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+
+    # 1. COLLARBONE BLACK SEAM FIX:
+    # Iterative morphological UV padding dilation across the neck & lower-skin UV border!
+    # Note: Hair material (M_V40_KidHair) uses dedicated pure espresso-black shading without
+    # sampling Head texture, so ONLY protect mouth/teeth (u < 0.185, v > 0.58) & eyeballs (u in 0.165..0.375, v >= 0.81).
+    # Crucially, collarbone neck faces sit at u in 0.48..0.85, v_img in 0.58..0.80 -> MUST be dilated cleanly!
+    mouth_zone = (u < 0.185) & (v > 0.58)
+    eye_zone = (u >= 0.165) & (u <= 0.375) & (v >= 0.81)
+    protected = mouth_zone | eye_zone
+
+    # Identify valid skin pixels in the neck/face region (v in 0.36..0.84, warm skin chroma)
+    is_skin_seed = (
+        (~protected)
+        & (v >= 0.38) & (v <= 0.86)
+        & (luma > 0.16)
+        & (r > b + 0.035)
+    )
+    # Identify dark/black void & painted dark collar pixels across entire neck & collarbone UV band (v in 0.50..0.92)
+    dilate_region = (~protected) & (v >= 0.50) & (v <= 0.92)
+    valid = is_skin_seed.copy()
+    out = arr.copy()
+    for _ in range(96):
+        # 4-neighbor average of valid skin pixels into adjacent dark border pixels
+        up_v = np.roll(valid, 1, axis=0)
+        dn_v = np.roll(valid, -1, axis=0)
+        lf_v = np.roll(valid, 1, axis=1)
+        rt_v = np.roll(valid, -1, axis=1)
+        cnt = up_v.astype(np.float32) + dn_v.astype(np.float32) + lf_v.astype(np.float32) + rt_v.astype(np.float32)
+        target = dilate_region & (~valid) & (cnt > 0)
+        if not np.any(target):
+            break
+        sum_rgb = (
+            np.roll(out, 1, axis=0) * up_v[:, :, None]
+            + np.roll(out, -1, axis=0) * dn_v[:, :, None]
+            + np.roll(out, 1, axis=1) * lf_v[:, :, None]
+            + np.roll(out, -1, axis=1) * rt_v[:, :, None]
+        )
+        out[target] = sum_rgb[target] / cnt[target, None]
+        valid[target] = True
+
+    # Final fallback fill for any deep interior dark pixels remaining in neck/collarbone UV zone (zero dark V-tip dot!)
+    neck_seed = is_skin_seed & (u >= 0.34) & (u <= 0.66) & (v >= 0.50) & (v <= 0.68)
+    if np.any(neck_seed):
+        med_neck = np.median(out[neck_seed], axis=0)
+        rem_dark = dilate_region & (u >= 0.18) & (u <= 0.86) & (v >= 0.56) & (v <= 0.88) & (~valid)
+        out[rem_dark] = med_neck
+
+    # 2. Keep forehead & neck skin 100% clean & smooth!
+    # NOTE: M_V40_KidHair uses pure dark espresso-black base color + HairStrands normal (never samples Head texture),
+    # so DO NOT darken u > 0.54, v in 0.61..0.85 (which overlaps the girls' right collarbone neck skin UV island!).
+    r, g, b = out[:, :, 0], out[:, :, 1], out[:, :, 2]
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+
+    # 3. NATURAL SOFT EAST ASIAN CHILD SKIN GRADING (warm matte porcelain, zero specular/white blowout)
+    skin_mask = (~protected) & (v >= 0.16) & (v <= 0.88) & (r > b + 0.04) & (luma > 0.18)
+    out[skin_mask, 0] = np.clip(out[skin_mask, 0] * 0.875, 0.0, 0.86)
+    out[skin_mask, 1] = np.clip(out[skin_mask, 1] * 0.895, 0.0, 0.86)
+    out[skin_mask, 2] = np.clip(out[skin_mask, 2] * 0.945, 0.0, 0.86)
+
+    # 4. PHOTOREALISTIC EYES: Crisp dark limbal ring + warm espresso iris radial fibers + clean sclera
+    # Eyeball UV island center verified on T_V22_Kid01_XiaoSui_Head.png: u0=0.265, v0=0.925, eyeball radius ~0.075
+    eu0, ev0 = 0.265, 0.925
+    dx = (u - eu0)
+    dy = (v - ev0)
+    er = np.hypot(dx, dy)
+    ang = np.arctan2(dy, dx)
+    in_eye = er < 0.076
+
+    # Clean off-white sclera with soft upper ambient shadow
+    sclera_grad = 0.86 - 0.08 * np.clip((er / 0.076) ** 2, 0.0, 1.0)
+    sclera = np.stack([sclera_grad * 0.98, sclera_grad * 0.96, sclera_grad * 0.95], axis=-1)
+
+    # Iris geometry (radius ~0.029, dark limbal ring 0.024..0.029, pupil < 0.011)
+    iris_r = 0.0295
+    pupil_r = 0.0112
+    fiber = 0.5 + 0.5 * (
+        0.55 * np.sin(ang * 28.0 + er * 260.0)
+        + 0.30 * np.cos(ang * 54.0 - er * 180.0)
+        + 0.15 * np.sin(ang * 13.0)
+    )
+    # Warm rich chestnut-espresso iris (slightly lighter lower-inner crescent, dark limbal rim!)
+    inner_glow = np.clip(1.0 - np.abs(er - 0.018) / 0.010, 0.0, 1.0)
+    limbal = np.clip((er - 0.022) / 0.007, 0.0, 1.0)
+    iris_col = np.stack([
+        0.13 + 0.09 * fiber * inner_glow - 0.10 * limbal,
+        0.075 + 0.055 * fiber * inner_glow - 0.06 * limbal,
+        0.045 + 0.032 * fiber * inner_glow - 0.035 * limbal,
+    ], axis=-1)
+    iris_col = np.clip(iris_col, 0.015, 0.26)
+
+    pupil_col = np.array([0.014, 0.012, 0.012], dtype=np.float32)
+
+    # Smooth anti-aliased blending: sclera -> iris (with crisp dark limbal ring) -> pupil
+    w_iris = np.clip((iris_r - er) / 0.0022, 0.0, 1.0)
+    w_pupil = np.clip((pupil_r - er) / 0.0018, 0.0, 1.0)
+    eye_rgb = sclera * (1.0 - w_iris[:, :, None]) + iris_col * w_iris[:, :, None]
+    eye_rgb = eye_rgb * (1.0 - w_pupil[:, :, None]) + pupil_col[None, None, :] * w_pupil[:, :, None]
+
+    eye_blend = np.clip((0.076 - er) / 0.004, 0.0, 1.0)
+    out = out * (1.0 - eye_blend[:, :, None]) + eye_rgb * eye_blend[:, :, None]
+
+    dst = OUT / f"T_V40_{kid_id}_Head.png"
+    save_rgb(out, dst)
+    print(f"[TEX] {dst.name} OK")
+
+
+def main():
+    build_cryo_mattress()
+    build_thermal_blanket()
+    build_knit_and_hair_normals()
+    for kid_id, layout in KIDS:
+        upgrade_kid_head_texture(kid_id, layout)
+    print("V40_C3_TEXTURES_ALL_OK")
+
+
+if __name__ == "__main__":
+    main()

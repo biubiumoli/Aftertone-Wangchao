@@ -2584,6 +2584,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                 const bool bFreeLook = !CharacterPtr->IsSystemOverlayActive() && !CharacterPtr->IsInspectingProp()
                     && !CharacterPtr->IsJournalOpen() && !bDialogue && !bModal;
                 if (!bFreeLook) return EVisibility::Collapsed;
+                if (CharacterPtr->IsPhotoCaptureMode() && CharacterPtr->IsMinimalHud() && !bHold && !bDirect3D) return EVisibility::Collapsed;
                 const bool bHideIdleReticle = CharacterPtr->IsMinimalHud() || CharacterPtr->GetCinemaLetterboxAlpha() > 0.35f;
                 if (bHideIdleReticle && !bHold && !bDirect3D && CharacterPtr->GetFocusedPrompt().IsEmpty()) return EVisibility::Collapsed;
                 return EVisibility::HitTestInvisible;
@@ -3377,6 +3378,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             .Padding(0.f)
             .Visibility_Lambda([this]()
             {
+                if (DialogueFadeAlpha <= 0.01f) return EVisibility::Collapsed;
                 const bool bShow = StoryPtr.IsValid() && StoryPtr->IsBlockingDialogueActive()
                     && !StoryPtr->IsAnyConsoleOpen() && !StoryPtr->IsEndingActive()
                     && (!CharacterPtr.IsValid() || (!CharacterPtr->IsInspectingProp() && !CharacterPtr->IsJournalOpen() && !CharacterPtr->IsSystemOverlayActive()));
@@ -3455,6 +3457,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             .Padding(0.f)
             .Visibility_Lambda([this]()
             {
+                if (DialogueFadeAlpha <= 0.01f) return EVisibility::Collapsed;
                 const bool bShow = StoryPtr.IsValid() && StoryPtr->IsNonBlockingDialogueActive()
                     && !StoryPtr->IsAnyConsoleOpen() && !StoryPtr->IsEndingActive()
                     && (!CharacterPtr.IsValid() || (!CharacterPtr->IsInspectingProp() && !CharacterPtr->IsJournalOpen()

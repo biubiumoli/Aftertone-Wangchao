@@ -4,8 +4,10 @@
 #include "AftertoneInteractable.h"
 #include "AftertoneStorySubsystem.h"
 #include "SAftertoneHUD.h"
+#include "Animation/AnimationAsset.h"
 #include "Camera/CameraComponent.h"
 #include "Components/LocalLightComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -3710,14 +3712,33 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         else if (QAStage == 13 && QAStageTimer >= 0.30f)
         {
             const float PausedT = GetActiveCinemaPlaybackTimeSec();
-            if (!IsCinemaPaused() || FMath::Abs(PausedT - QAAuxF2) > 0.08f)
+            FString PauseDetail;
+            if (!AreCinemaBackendsPaused(PauseDetail) || FMath::Abs(PausedT - QAAuxF2) > 0.08f)
             {
-                QAFail(FString::Printf(TEXT("intro_pause_freeze_failed paused=%d t0=%.3f t1=%.3f"),
-                    IsCinemaPaused() ? 1 : 0, QAAuxF2, PausedT));
+                QAFail(FString::Printf(TEXT("intro_pause_freeze_failed %s t0=%.3f t1=%.3f"),
+                    *PauseDetail, QAAuxF2, PausedT));
                 return;
             }
-            UE_LOG(LogTemp, Display, TEXT("[QA_C2_PAUSE] intro pause clock-freeze PASS (t0=%.3fs t1=%.3fs)"), QAAuxF2, PausedT);
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_PAUSE] intro pause backend+clock freeze PASS (%s t0=%.3fs t1=%.3fs)"),
+                *PauseDetail, QAAuxF2, PausedT);
+            QAAuxF2 = PausedT;
             SetCinemaPaused(false);
+            QAStage = 14;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 14 && QAStageTimer >= 0.32f)
+        {
+            const float PostResumeT = GetActiveCinemaPlaybackTimeSec();
+            FString ResumePlayDetail;
+            if (IsCinemaPaused() || !AreCinemaSplitTracksBoundAndPlaying(TEXT("intro"), ResumePlayDetail)
+                || PostResumeT <= QAAuxF2 + 0.05f)
+            {
+                QAFail(FString::Printf(TEXT("intro_resume_advance_failed paused=%d t_paused=%.3f t_resumed=%.3f %s"),
+                    IsCinemaPaused() ? 1 : 0, QAAuxF2, PostResumeT, *ResumePlayDetail));
+                return;
+            }
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_PAUSE] intro resume real-clock advance PASS (t_paused=%.3fs -> t_resumed=%.3fs, %s)"),
+                QAAuxF2, PostResumeT, *ResumePlayDetail);
 
             const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("intro"));
             const float CueT = (Meta && Meta->Cues.Num() >= 2) ? (Meta->Cues[1].StartSec + 0.6f) : 3.5f;
@@ -3884,7 +3905,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             QATakeShot(TEXT("08_c2_ending_public_arrival_en"));
             QAPass(FString::Printf(
-                TEXT("split_tracks=24/24 max_dur_delta=%.4fs real_isplaying=1 real_clock_sub=1 pause_freeze=1 skip_stop=1 explicit_widgets=1 iso_intro=1 iso_ending=1 overlap=0 oob=0 cjk_leaks=0 sub_hotswitch=1 titlecard_en_clean=1"),
+                TEXT("split_tracks=24/24 max_dur_delta=%.4fs real_isplaying=1 real_clock_sub=1 pause_backend_freeze=1 resume_advance=1 skip_stop=1 explicit_widgets=1 iso_intro=1 iso_ending=1 overlap=0 oob=0 cjk_leaks=0 sub_hotswitch=1 titlecard_en_clean=1"),
                 QAAuxF));
             QAStage = 11;
             QAStageTimer = 0.f;
@@ -3893,6 +3914,564 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         {
             QAFinish();
         }
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // V4.0 C3: Locked-Camera Character & Hero Shot Audit (Dev & Shipping!)
+    // Captures exact pixel-locked Before/After views of Clinic Cen Yao + Nursery Kids
+    // and audits grounding, skeletal animations, visibility & zero VSM overflow!
+    // -------------------------------------------------------------------------
+    if (QAScenarioName.Equals(TEXT("v40_c3_character_hero_audit"), ESearchCase::IgnoreCase))
+    {
+        if (!Story || !HudWidget.IsValid())
+        {
+            QAFail(TEXT("missing_story_or_hud"));
+            return;
+        }
+        if (QATotalTimer > 60.0f)
+        {
+            QAFail(FString::Printf(TEXT("c3_hero_audit_timeout_stage_%d"), QAStage));
+            return;
+        }
+        if (bIsAct1Level)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.35f)
+            {
+                bTitleScreenActive = false;
+                bIntroFilmPlaying = false;
+                Story->MarkTitleScreenDismissed();
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Clinic_Awakening")));
+            }
+            return;
+        }
+        if (bIsClinicLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.45f)
+            {
+                bLockFovForABCapture = true;
+                bMinimalHud = true;
+                if (bFlashlightOn) HandleToggleFlashlight();
+                GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
+                GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
+                EnterCenYaoSeatedIdle();
+                if (ActiveCenYaoPlayer)
+                {
+                    JumpMasterToRange(528, 624, true, false);
+                }
+                else
+                {
+                    QAFail(TEXT("clinic_missing_active_cenyao_player"));
+                    return;
+                }
+                if (Eyes) Eyes->SetFieldOfView(44.f);
+                QASetLockedCam(FVector(-76.f, 112.f, 92.f), FVector(0.f, 8.f, 134.f));
+                Story->DismissDialogue(true);
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 1.10f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("01_clinic_cenyao_closeup"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.25f)
+            {
+                if (Eyes) Eyes->SetFieldOfView(58.f);
+                QASetLockedCam(FVector(-108.f, 168.f, 92.f), FVector(4.f, 34.f, 108.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 0.85f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("02_clinic_cenyao_medium"));
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 4 && QAStageTimer >= 0.25f)
+            {
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Medical_Lower")));
+            }
+            return;
+        }
+        if (bIsMedicalLowerLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.55f)
+            {
+                bLockFovForABCapture = true;
+                bMinimalHud = true;
+                Story->SetFlag(TEXT("resonance"));
+                Story->SetFlag(TEXT("nursery"));
+                Story->SetFlag(TEXT("liangRescued"));
+                Story->DismissDialogue(true);
+                RefreshM3CastVisibility();
+                if (bFlashlightOn) HandleToggleFlashlight();
+
+                // Audit all 6 Nursery children + 6 Pod children exist, have valid SkeletalMesh + AnimSequence, and are grounded!
+                static const TCHAR* NurseryTags[6] = {
+                    TEXT("Cast_XiaoSui_Garden"), TEXT("Cast_Kid_Outer1"), TEXT("Cast_Kid_Outer2"),
+                    TEXT("Cast_Kid_Inner1"), TEXT("Cast_Kid_Inner2"), TEXT("Cast_Kid_Inner3")
+                };
+                static const TCHAR* PodTags[6] = {
+                    TEXT("Cast_Pod_Kid1"), TEXT("Cast_Pod_Kid2"), TEXT("Cast_Pod_Kid3"),
+                    TEXT("Cast_Pod_Kid4"), TEXT("Cast_Pod_Kid5"), TEXT("Cast_Pod_Kid6")
+                };
+                int32 NurseryOk = 0;
+                int32 PodOk = 0;
+                for (const TCHAR* Tag : NurseryTags)
+                {
+                    const int32* IdxPtr = M3CastTagToIndex.Find(FName(Tag));
+                    AActor* A = (IdxPtr && M3CastEntries.IsValidIndex(*IdxPtr)) ? M3CastEntries[*IdxPtr].Actor.Get() : nullptr;
+                    if (!A || A->IsHidden())
+                    {
+                        QAFail(FString::Printf(TEXT("nursery_child_missing_or_hidden_%s"), Tag));
+                        return;
+                    }
+                    const FVector Loc = A->GetActorLocation();
+                    if (Loc.Z < -1.0f || Loc.Z > 45.0f)
+                    {
+                        QAFail(FString::Printf(TEXT("nursery_child_ungrounded_%s z=%.2f"), Tag, Loc.Z));
+                        return;
+                    }
+                    USkeletalMeshComponent* Sk = A->FindComponentByClass<USkeletalMeshComponent>();
+                    if (!Sk || !Sk->GetSkeletalMeshAsset() || !Sk->AnimationData.AnimToPlay)
+                    {
+                        QAFail(FString::Printf(TEXT("nursery_child_missing_sk_or_anim_%s"), Tag));
+                        return;
+                    }
+                    UE_LOG(LogTemp, Display, TEXT("[QA_C3_CAST] %s loc=(%.1f,%.1f,%.1f) sk=%s anim=%s"),
+                        Tag, Loc.X, Loc.Y, Loc.Z, *Sk->GetSkeletalMeshAsset()->GetName(), *Sk->AnimationData.AnimToPlay->GetName());
+                    ++NurseryOk;
+                }
+                for (const TCHAR* Tag : PodTags)
+                {
+                    const int32* IdxPtr = M3CastTagToIndex.Find(FName(Tag));
+                    AActor* A = (IdxPtr && M3CastEntries.IsValidIndex(*IdxPtr)) ? M3CastEntries[*IdxPtr].Actor.Get() : nullptr;
+                    USkeletalMeshComponent* Sk = A ? A->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+                    if (!A || !Sk || !Sk->GetSkeletalMeshAsset() || !Sk->AnimationData.AnimToPlay)
+                    {
+                        QAFail(FString::Printf(TEXT("pod_child_missing_sk_or_anim_%s"), Tag));
+                        return;
+                    }
+                    ++PodOk;
+                }
+                QAAux = NurseryOk * 100 + PodOk;
+
+                if (Eyes) Eyes->SetFieldOfView(65.f);
+                QASetLockedCam(FVector(198.f, 152.f, 92.f), FVector(432.f, 72.f, 74.f));
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 1.00f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("03_nursery_kids_group"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.25f)
+            {
+                if (Eyes) Eyes->SetFieldOfView(58.f);
+                QASetLockedCam(FVector(255.f, 202.f, 92.f), FVector(352.f, 168.f, 108.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 0.90f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("04_nursery_xiaosui_macro"));
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 4 && QAStageTimer >= 0.30f)
+            {
+                // Verify Pod Bay seated children (Cast_Pod_Kid1..6) upgraded cleanly with zero bench clipping!
+                Story->EnsureStandaloneMedicalDefaults();
+                Story->SetFlag(TEXT("boarded"));
+                RefreshM3CastVisibility();
+                // Show all 6 Pod kids explicitly for visual bench check
+                for (int32 k = 1; k <= 6; ++k)
+                {
+                    const FName PTag(*FString::Printf(TEXT("Cast_Pod_Kid%d"), k));
+                    if (const int32* PIdx = M3CastTagToIndex.Find(PTag))
+                    {
+                        if (M3CastEntries.IsValidIndex(*PIdx) && M3CastEntries[*PIdx].Actor.IsValid())
+                        {
+                            M3CastEntries[*PIdx].Actor->SetActorHiddenInGame(false);
+                        }
+                    }
+                }
+                if (Eyes) Eyes->SetFieldOfView(62.f);
+                QASetLockedCam(FVector(1035.f, 55.f, 118.f), FVector(1310.f, -145.f, 82.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 5;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 5 && QAStageTimer >= 0.85f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("05_pod_bay_kids_seated"));
+                QAPass(FString::Printf(TEXT("hero_shots=5 nursery_cast=%d/6 pod_cast=%d/6"), QAAux / 100, QAAux % 100));
+                QAStage = 6;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 6 && QAStageTimer >= 0.30f)
+            {
+                QAFinish();
+            }
+            return;
+        }
+        QAFail(TEXT("c3_hero_audit_unexpected_level"));
+        return;
+    }
+
+    // =========================================================================
+    // v4.0 C3: Bilingual Commercial Store Screenshot Pack (10 curated 1600x900 shots,
+    // works identically for -Lang=zh-CN and -Lang=en in Dev & Shipping!)
+    // =========================================================================
+    if (QAScenarioName.Equals(TEXT("v40_c3_store_screenshots"), ESearchCase::IgnoreCase))
+    {
+        if (!Story || !HudWidget.IsValid())
+        {
+            QAFail(TEXT("missing_story_or_hud"));
+            return;
+        }
+        if (QATotalTimer > 90.0f)
+        {
+            QAFail(FString::Printf(TEXT("c3_store_timeout_stage_%d"), QAStage));
+            return;
+        }
+
+        FString LangParam = TEXT("zh-CN");
+        FParse::Value(FCommandLine::Get(), TEXT("Lang="), LangParam);
+        const bool bTargetEn = LangParam.StartsWith(TEXT("en"), ESearchCase::IgnoreCase);
+        const FString TargetLang = bTargetEn ? TEXT("en") : TEXT("zh-CN");
+
+        auto AuditStoreUiShot = [&](const TCHAR* Tag) -> bool
+        {
+            const FAftertoneHudRectAuditResult Ov = HudWidget->AuditVisibleHudOverlaps();
+            if (Ov.OverlapCount > 0 || Ov.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("store_overlap_%s ov=%d oob=%d %s"), Tag, Ov.OverlapCount, Ov.OutOfBoundsCount, *Ov.Summary));
+                return false;
+            }
+            if (bTargetEn)
+            {
+                const FAftertoneCjkAuditResult Cjk = HudWidget->AuditVisibleCjkLeaks();
+                if (Cjk.LeakedCount > 0)
+                {
+                    QAFail(FString::Printf(TEXT("store_cjk_leak_%s %s"), Tag, *Cjk.Summary));
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        // ---- MAP 1: L_Act1_Wangchao (Shots 03, 10, 04, 08, 09) ----
+        // CRITICAL: Every QATakeShot() queues an async end-of-frame capture, so NEVER mutate camera/UI/level
+        // in the same tick as QATakeShot() — always transition to a dedicated >=0.30s settle stage first!
+        if (bIsAct1Level)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.40f)
+            {
+                SetLanguage(TargetLang, false);
+                SetSubtitleSizeMode(0);
+                StartNewGameWithIntro();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && (QAStageTimer >= 1.25f || (GetCinemaLoadedSplitTrackMask() == 7 && QAStageTimer >= 0.50f)))
+            {
+                const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("intro"));
+                const float CueT = (Meta && Meta->Cues.Num() >= 2) ? (Meta->Cues[1].StartSec + 0.6f) : 3.5f;
+                SetCinemaDebugTimeOverride(CueT);
+                HudWidget->RebuildDynamicSections();
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.45f)
+            {
+                if (!AuditStoreUiShot(TEXT("03_cinema_bilingual_intro"))) return;
+                QATakeShot(TEXT("03_cinema_bilingual_intro"));
+                QAStage = 20;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 20 && QAStageTimer >= 0.30f)
+            {
+                ClearCinemaDebugTimeOverride();
+                SkipIntroFilm();
+                bTitleScreenActive = false;
+                Story->MarkTitleScreenDismissed();
+                Story->DismissDialogue(true);
+                OpenSettingsMenu(0);
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 0.50f)
+            {
+                if (!AuditStoreUiShot(TEXT("10_commercial_settings_ui"))) return;
+                QATakeShot(TEXT("10_commercial_settings_ui"));
+                QAStage = 30;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 30 && QAStageTimer >= 0.30f)
+            {
+                CloseSettingsMenu();
+                bLockFovForABCapture = false;
+                bMinimalHud = false;
+                Story->SetFlag(TEXT("cell"));
+                Story->SetCurrentRoom(TEXT("quarters"));
+                if (Eyes) Eyes->SetFieldOfView(66.f);
+                QASetLockedCam(FVector(135.f, 760.f, 108.f), FVector(235.f, 835.f, 90.f));
+                Story->VoiceprintSampleBroadcast();
+                Story->OpenVoiceprintConsole();
+                Story->VoiceprintSetOffset(-180.f, true);
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 4 && QAStageTimer >= 0.60f)
+            {
+                if (!AuditStoreUiShot(TEXT("04_voiceprint_tape_deck"))) return;
+                QATakeShot(TEXT("04_voiceprint_tape_deck"));
+                QAStage = 40;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 40 && QAStageTimer >= 0.30f)
+            {
+                Story->CloseVoiceprintConsole();
+                Story->SetCurrentRoom(TEXT("commons"));
+                if (Eyes) Eyes->SetFieldOfView(68.f);
+                QASetLockedCam(FVector(-115.f, -295.f, 92.f), FVector(-115.f, -435.f, 125.f));
+                if (Story->GetEarpieceMode() != EAftertoneEarpieceMode::ContactMic) Story->ToggleEarpieceMode();
+                TriggerContactMicWallPing();
+                OnAcousticEchoTriggered(
+                    TEXT("通风管格栅下方 · 检修井深处"),
+                    TEXT("（脚下格栅渗出一点暖黄应急灯微光，井底传来扳手轻敲管壁的三短一长：去吧，先救那六个小的，别回头。）"),
+                    TEXT(""));
+                HudWidget->RebuildDynamicSections();
+                QAStage = 5;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 5 && QAStageTimer >= 0.65f)
+            {
+                if (!AuditStoreUiShot(TEXT("08_bulkhead_acoustic_echo"))) return;
+                QATakeShot(TEXT("08_bulkhead_acoustic_echo"));
+                QAStage = 50;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 50 && QAStageTimer >= 0.30f)
+            {
+                EchoMemoryTimer = 0.f;
+                if (Story->GetEarpieceMode() == EAftertoneEarpieceMode::ContactMic) Story->ToggleEarpieceMode();
+                bLockFovForABCapture = true;
+                if (Eyes) Eyes->SetFieldOfView(76.f);
+                Story->SetFlag(TEXT("cell"));
+                Story->SetFlag(TEXT("duplex"));
+                QASetLockedCam(FVector(-130.f, 20.f, 128.f), FVector(260.f, 20.f, 118.f));
+                BeginArmedPhysicalHold(EAftertoneHoldKind::DistributorFuse, TEXT("distributor"), TEXT("medical"), FVector(128.f, 20.f, 148.f));
+                CommitCompletedPhysicalHold();
+                Story->DismissDialogue(true);
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 6;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 6 && QAStageTimer >= 0.90f)
+            {
+                EmotionalBreathTimer = 0.f;
+                CinemaLetterboxAlpha = 0.f;
+                QASetLockedCam(FVector(-130.f, 20.f, 128.f), FVector(260.f, 20.f, 118.f));
+                HudWidget->ClearTransientBanners();
+                if (!AuditStoreUiShot(TEXT("09_act1_single_cell_blackout"))) return;
+                QATakeShot(TEXT("09_act1_single_cell_blackout"));
+                QAStage = 60;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 60 && QAStageTimer >= 0.30f)
+            {
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Clinic_Awakening")));
+            }
+            return;
+        }
+
+        // ---- MAP 2: L_Clinic_Awakening (Shot 01: Cen Yao Hero Shot) ----
+        if (bIsClinicLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.45f)
+            {
+                SetLanguage(TargetLang, false);
+                bLockFovForABCapture = true;
+                bMinimalHud = true;
+                if (bFlashlightOn) HandleToggleFlashlight();
+                GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
+                GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
+                EnterCenYaoSeatedIdle();
+                if (ActiveCenYaoPlayer)
+                {
+                    JumpMasterToRange(528, 624, true, false);
+                }
+                if (Eyes) Eyes->SetFieldOfView(54.f);
+                QASetLockedCam(FVector(-104.f, 162.f, 92.f), FVector(4.f, 30.f, 110.f));
+                Story->DismissDialogue(true);
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 1.05f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("01_cryo_clinic_cenyao"));
+                QAStage = 10;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 10 && QAStageTimer >= 0.30f)
+            {
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Medical_Lower")));
+            }
+            return;
+        }
+
+        // ---- MAP 3: L_Medical_Lower (Shots 02: Nursery Kids, 07: UV Forensics, 05: HYD/04 Cylinders) ----
+        if (bIsMedicalLowerLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.55f)
+            {
+                SetLanguage(TargetLang, false);
+                bLockFovForABCapture = true;
+                bMinimalHud = true;
+                Story->SetFlag(TEXT("resonance"));
+                Story->SetFlag(TEXT("nursery"));
+                Story->SetFlag(TEXT("liangRescued"));
+                Story->DismissDialogue(true);
+                RefreshM3CastVisibility();
+                if (bFlashlightOn) HandleToggleFlashlight();
+                if (Eyes) Eyes->SetFieldOfView(65.f);
+                QASetLockedCam(FVector(198.f, 152.f, 92.f), FVector(432.f, 72.f, 74.f));
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 1.00f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("02_nursery_kids_group"));
+                QAStage = 10;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 10 && QAStageTimer >= 0.30f)
+            {
+                bMinimalHud = false;
+                bLockFovForABCapture = false;
+                if (Eyes) Eyes->SetFieldOfView(64.f);
+                QASetLockedCam(FVector(545.f, 195.f, 92.f), FVector(568.f, 338.5f, 178.f));
+                if (!IsUvLampOn()) HandleToggleUvLamp();
+                UvScanTitle = UAftertoneStorySubsystem::GetUvClueTitle(TEXT("uv_nursery"));
+                UvScanTimer = 0.62f;
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.85f)
+            {
+                if (!AuditStoreUiShot(TEXT("07_uv_forensics_nursery"))) return;
+                QATakeShot(TEXT("07_uv_forensics_nursery"));
+                QAStage = 20;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 20 && QAStageTimer >= 0.30f)
+            {
+                if (IsUvLampOn()) HandleToggleUvLamp();
+                UvScanTimer = 0.f;
+                UvScanTitle.Empty();
+                Story->EnsureStandaloneMedicalDefaults();
+                Story->InteractPumpValve(0);
+                Story->InteractPumpValve(2);
+                if (Eyes) Eyes->SetFieldOfView(66.f);
+                QASetLockedCam(FVector(-600.f, 155.f, 128.f), FVector(-600.f, 305.f, 146.f));
+                Story->OpenPressureConsole();
+                Story->PressureToggleBypassValve();
+                Story->PressureRecoverBypass();
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 0.65f)
+            {
+                if (!AuditStoreUiShot(TEXT("05_hyd04_twin_cylinders"))) return;
+                QATakeShot(TEXT("05_hyd04_twin_cylinders"));
+                QAStage = 30;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 30 && QAStageTimer >= 0.30f)
+            {
+                Story->ClosePressureConsole();
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Relay_Upper")));
+            }
+            return;
+        }
+
+        // ---- MAP 4: L_Relay_Upper (Shot 06: PWR/06 500V Flashover Arc) ----
+        if (bIsRelayUpperLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.55f)
+            {
+                SetLanguage(TargetLang, false);
+                bLockFovForABCapture = false;
+                bMinimalHud = false;
+                Story->EnsureStandaloneRelayDefaults();
+                if (Eyes) Eyes->SetFieldOfView(74.f);
+                QASetLockedCam(FVector(-620.f, 148.f, 92.f), FVector(-620.f, 268.f, 150.f));
+                Story->OpenCircuitConsole();
+                Story->CircuitProbeFeed(2); // Live 0.2 MOhm 500V DC carbonized tracking flashover arc!
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 0.55f)
+            {
+                if (!AuditStoreUiShot(TEXT("06_pwr06_flashover_arc"))) return;
+                QATakeShot(TEXT("06_pwr06_flashover_arc"));
+                QAStage = 10;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 10 && QAStageTimer >= 0.30f)
+            {
+                Story->CloseCircuitConsole();
+                QAPass(FString::Printf(TEXT("store_shots=10 lang=%s"), *TargetLang));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.30f)
+            {
+                QAFinish();
+            }
+            return;
+        }
+
+        QAFail(TEXT("c3_store_unexpected_level"));
         return;
     }
 

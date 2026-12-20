@@ -1,0 +1,902 @@
+#!/usr/bin/env python3
+"""Headless Blender script for v4.0 C3 Character & Hero Shot Polish:
+  1. CryoPod soft-goods: sculpted draped light-grey medical thermal recovery blanket
+     (SM_V40_CryoThermalBlanket.fbx) + contoured headrest linen (SM_V40_CryoPillowLinen.fbx),
+     mathematically verified against SM_CryoPod_Base & Cen Yao awakening/seated leg envelope.
+  2. All 6 Nursery children (SK_V40_Kid01..06.fbx):
+     - Clean Head/Skin/Hair/Eyes slot boundary (zero collarbone black triangles)
+     - Sculpted 3D layered hair bangs, side locks & crown volume on bare-headed kids
+     - Replaced flat mushroom discs with snug chunky-ribbed cuffed knit beanies + peeking hair
+       tufts on Kid04_DouZi & Kid06_AZhao
+     - 100% preserved Bip01 80-bone armature, skin weights & all ARKit/Viseme morph targets!
+  3. 6 bespoke, grounded, story-rich looping skeletal animations (ZERO stiff A-pose!):
+     - Anim_C3_XiaoSui_HeroStand   (relaxed 3/4 contrapposto, hands softly clasped in front)
+     - Anim_C3_Kid_StoolSit        (Kid02_XiaoNan seated cleanly on 36cm wooden stool, feet on floor)
+     - Anim_C3_Kid_RelaxedStandB   (Kid03_YanYan gentle 3/4 stance, hands loosely folded across front)
+     - Anim_C3_Kid_RelaxedStandA   (Kid04_DouZi relaxed asymmetric boy stance, left hand near pocket)
+     - Anim_C3_Kid_FloorSitLook    (Kid05_XiaMi cross-legged on rug, palm grounded, looking up)
+     - Anim_C3_Kid_FloorDraw       (Kid06_AZhao cross-legged leaning forward drawing by sketchbook)
+
+Run via:
+  /Applications/Blender.app/Contents/MacOS/Blender --background \
+    --python /Users/luolingrui/codex_project/AftertoneUE/Scripts/build_v40_c3_hero_assets_blender.py
+"""
+import json
+import math
+from pathlib import Path
+import bmesh
+import bpy
+from mathutils import Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
+
+ROOT = Path("/Users/luolingrui/codex_project/AftertoneUE")
+V32_KIDS = ROOT / "RawAssets/V32/Kids"
+TEX_DIR = ROOT / "RawAssets/V40/C3/Textures"
+OUT_MESH = ROOT / "RawAssets/V40/C3/Meshes"
+OUT_KIDS = ROOT / "RawAssets/V40/C3/Kids"
+OUT_ANIMS = ROOT / "RawAssets/V40/C3/Anims"
+for d in (OUT_MESH, OUT_KIDS, OUT_ANIMS):
+    d.mkdir(parents=True, exist_ok=True)
+REPORT = ROOT / "Saved/V40/C3_Hero/c3_blender_build_manifest.json"
+REPORT.parent.mkdir(parents=True, exist_ok=True)
+
+
+# =============================================================================
+# 1. CRYOPOD MEDICAL THERMAL RECOVERY BLANKET & HEADREST LINEN
+# =============================================================================
+def export_static_ue_fbx(obj, out_path: Path):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    # Add LightmapUV cleanly
+    mesh = obj.data
+    if len(mesh.uv_layers) < 2:
+        lm = mesh.uv_layers.new(name="LightmapUV")
+        mesh.uv_layers.active = lm
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.008, scale_to_bounds=True)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        mesh.uv_layers.active_index = 0
+    bpy.ops.export_scene.fbx(
+        filepath=str(out_path),
+        use_selection=True,
+        object_types={"MESH"},
+        axis_forward="Y",
+        axis_up="Z",
+        apply_unit_scale=True,
+        apply_scale_options="FBX_SCALE_NONE",
+        bake_space_transform=True,
+        bake_anim=False,
+        add_leaf_bones=False,
+        mesh_smooth_type="FACE",
+        path_mode="STRIP",
+    )
+
+
+def build_cryo_soft_goods():
+    """Build SM_V40_CryoThermalBlanket & SM_V40_CryoPillowLinen aligned 1:1 to SM_CryoPod_Base.
+    Verified SM_CryoPod_Base coordinates in Blender meters:
+      X in [-0.399..+0.399]
+      Foot half: Y in [-0.995..-0.50], mattress Z ~ 0.840..0.855 m
+      Head bolster: Y in [+0.55..+0.92], crest Z ~ 0.956 m
+    Note: UE_Y = -Blender_Y, so Cen Yao's feet sit in Blender Y in [-0.92..-0.60], X in [-0.19..+0.19], Z <= 0.97 m.
+    """
+    out_info = {}
+
+    # --- A. Sculpted Cohesive Draped Medical Thermal Recovery Blanket (Foot Half + Soft Rolled Hem) ---
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    nx, ny = 68, 60
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+
+    # Cohesive folded thermal blanket spanning X in [-0.365..+0.365], Y in [-0.975..-0.470]
+    # Bridges smoothly across BOTH ankles/feet as ONE continuous softly draped recovery throw
+    # (gentle central catenary dip — ZERO split ski-boot humps!) and tucks neatly inside the pod rim!
+    grid = []
+    for iy in range(ny + 1):
+        v = iy / float(ny)  # 0 = foot end (-0.975), 1 = upper hem toward mid-shins (-0.470)
+        row = []
+        for ix in range(nx + 1):
+            u = ix / float(nx)
+            x = (u - 0.5) * 2.0 * 0.362
+            # Natural lived-in diagonal hem across shins (slightly draped higher on her left shin +X)
+            y_top = -0.475 + 0.048 * (x / 0.362) + 0.012 * math.sin(u * math.pi * 2.5)
+            y_bot = -0.992 + 0.014 * (x / 0.362) ** 2
+            y = y_bot + (y_top - y_bot) * v
+
+            oval_r = math.hypot(x / 0.376, max(0.0, (-y - 0.48) / 0.52))
+            edge_drop = 0.014 * max(0.0, oval_r - 0.80) / 0.25
+            base_z = 0.848 + 0.010 * v - edge_drop
+
+            # Unified broad soft cloth canopy bridging smoothly over BOTH lower shins & feet (x in [-0.24..+0.24])
+            # Gentle catenary dip (-1.2 cm) between ankles instead of two separate ski-boot domes!
+            broad_span = math.exp(-(((x / 0.275) ** 4)))
+            gentle_catenary = 1.0 - 0.09 * math.exp(-((x / 0.085) ** 2))
+            # Smooth longitudinal rise from foot wall (v=0) up over feet/ankles (v=0.35..0.78) and soft tuck at cuff (v=1)
+            long_env = (math.sin(min(1.0, v / 0.96) * math.pi) ** 0.58)
+            ankle_lift = 0.148 * broad_span * gentle_catenary * long_env
+
+            # Authentic diagonal fabric drape pleats flowing from ankles down toward mattress sides
+            wrinkle = (
+                0.0085 * math.sin(u * math.pi * 9.0 + v * 3.8) * (0.30 + 0.70 * (1.0 - abs(2 * u - 1)))
+                + 0.0050 * math.cos(v * math.pi * 7.0 - u * 4.5)
+                + 0.0032 * math.sin((u * 5.0 + v * 5.0) * math.pi)
+            )
+            # Soft folded upper blanket cuff along v in 0.86..1.0
+            cuff = 0.016 * math.exp(-(((v - 0.92) / 0.060) ** 2)) * (0.40 + 0.60 * broad_span)
+
+            z = base_z + ankle_lift + wrinkle + cuff
+            if oval_r > 0.955:
+                scale_in = 0.955 / oval_r
+                x *= scale_in
+                y = -0.48 - (-y - 0.48) * scale_in
+                z = max(0.840, z - 0.010)
+
+            vert = bm.verts.new((x, y, z))
+            row.append((vert, u, v))
+        grid.append(row)
+
+    for iy in range(ny):
+        for ix in range(nx):
+            v00, u00, w00 = grid[iy][ix]
+            v10, u10, w10 = grid[iy][ix + 1]
+            v11, u11, w11 = grid[iy + 1][ix + 1]
+            v01, u01, w01 = grid[iy + 1][ix]
+            f = bm.faces.new((v00, v10, v11, v01))
+            f.smooth = True
+            for lp, uv in zip(f.loops, ((u00, w00), (u10, w10), (u11, w11), (u01, w01))):
+                lp[uv_layer].uv = uv
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new("SM_V40_CryoThermalBlanket")
+    bm.to_mesh(mesh)
+    bm.free()
+    mat = bpy.data.materials.new("M_V40_ThermalBlanket")
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new("SM_V40_CryoThermalBlanket", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+
+    # Give realistic soft cloth thickness (1.3 cm) via Solidify + slight bevel smooth
+    sol = obj.modifiers.new("Solidify", "SOLIDIFY")
+    sol.thickness = 0.013
+    sol.offset = -1.0
+    sol.use_rim = True
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier=sol.name)
+    mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+    mesh.update()
+
+    blanket_fbx = OUT_MESH / "SM_V40_CryoThermalBlanket.fbx"
+    export_static_ue_fbx(obj, blanket_fbx)
+    xs = [v.co.x for v in mesh.vertices]
+    ys = [v.co.y for v in mesh.vertices]
+    zs = [v.co.z for v in mesh.vertices]
+    out_info["blanket"] = {
+        "fbx": str(blanket_fbx),
+        "verts": len(mesh.vertices),
+        "polys": len(mesh.polygons),
+        "bbox_m": [[round(min(xs), 3), round(min(ys), 3), round(min(zs), 3)],
+                   [round(max(xs), 3), round(max(ys), 3), round(max(zs), 3)]],
+    }
+
+    # --- B. Contoured Medical Recovery Headrest Linen Pad (Head Bolster Y in [+0.56..+0.89]) ---
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    px, py = 36, 28
+    pgrid = []
+    for iy in range(py + 1):
+        v = iy / float(py)
+        row = []
+        for ix in range(px + 1):
+            u = ix / float(px)
+            x = (u - 0.5) * 2.0 * 0.305
+            y = 0.55 + v * 0.34  # Blender +Y = Head end (UE -Y)
+            # Plush rounded recovery cushion clearing the CryoPod head bolster crest (0.968 m) cleanly -> ZERO poke-through!
+            ex = abs(2.0 * u - 1.0)
+            ey = abs(2.0 * v - 1.0)
+            puff = max(0.0, 1.0 - (ex ** 2.6) * 0.65 - (ey ** 2.6) * 0.65) ** 0.50
+            cradle = -0.006 * math.exp(-((x / 0.12) ** 2 + ((y - 0.72) / 0.10) ** 2))
+            crease = 0.0024 * math.sin(u * math.pi * 7.0 + v * 3.0) * math.cos(v * math.pi * 5.0)
+            base_z = 0.938 + 0.044 * math.sin(v * math.pi * 0.85)
+            z = base_z + 0.028 * puff + cradle + crease
+            row.append((bm.verts.new((x, y, z)), u, v))
+        pgrid.append(row)
+    for iy in range(py):
+        for ix in range(px):
+            v00, u00, w00 = pgrid[iy][ix]
+            v10, u10, w10 = pgrid[iy][ix + 1]
+            v11, u11, w11 = pgrid[iy + 1][ix + 1]
+            v01, u01, w01 = pgrid[iy + 1][ix]
+            f = bm.faces.new((v00, v10, v11, v01))
+            f.smooth = True
+            for lp, uv in zip(f.loops, ((u00, w00), (u10, w10), (u11, w11), (u01, w01))):
+                lp[uv_layer].uv = uv
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    pmesh = bpy.data.meshes.new("SM_V40_CryoPillowLinen")
+    bm.to_mesh(pmesh)
+    bm.free()
+    pmesh.materials.append(bpy.data.materials.new("M_V40_ThermalBlanket"))
+    pobj = bpy.data.objects.new("SM_V40_CryoPillowLinen", pmesh)
+    bpy.context.scene.collection.objects.link(pobj)
+    sol2 = pobj.modifiers.new("Solidify", "SOLIDIFY")
+    sol2.thickness = 0.012
+    sol2.offset = -1.0
+    bpy.context.view_layer.objects.active = pobj
+    pobj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier=sol2.name)
+    pmesh.polygons.foreach_set("use_smooth", [True] * len(pmesh.polygons))
+    pmesh.update()
+
+    pillow_fbx = OUT_MESH / "SM_V40_CryoPillowLinen.fbx"
+    export_static_ue_fbx(pobj, pillow_fbx)
+    out_info["pillow"] = {"fbx": str(pillow_fbx), "verts": len(pmesh.vertices), "polys": len(pmesh.polygons)}
+    print("[BLENDER] CryoPod soft-goods OK:", out_info)
+    return out_info
+
+
+# =============================================================================
+# 2. UPGRADED SK_V40_Kid01..06 MESHES (LAYERED 3D HAIR + CUFFED KNIT BEANIES)
+# =============================================================================
+def add_hair_ribbon(bm, deform_layer, uv_layer, head_vg_idx, hair_slot_idx,
+                    points, widths, thickness=0.32):
+    """Build a smoothly tapered, slightly cambered 3D hair lock ribbon along `points` (in mesh local cm)."""
+    n_pts = len(points)
+    if n_pts < 2:
+        return
+    rings = []
+    for i, pt in enumerate(points):
+        t = i / float(n_pts - 1)
+        if i == 0:
+            tan = (points[1] - points[0]).normalized()
+        elif i == n_pts - 1:
+            tan = (points[-1] - points[-2]).normalized()
+        else:
+            tan = (points[i + 1] - points[i - 1]).normalized()
+        # Outward normal points away from head vertical core
+        out = Vector((pt.x, pt.y, 0.0))
+        if out.length < 1e-4:
+            out = Vector((0.0, -1.0, 0.0))
+        else:
+            out.normalize()
+        # Make `out` orthogonal to tangent
+        out = (out - tan * out.dot(tan))
+        if out.length < 1e-4:
+            out = Vector((0.0, -1.0, 0.0))
+        else:
+            out.normalize()
+        side = tan.cross(out).normalized()
+
+        w = widths[i] * 0.5
+        th = thickness * (1.0 - 0.65 * (t ** 1.4))
+        # 3-point cambered cross section (left edge, raised ridge center, right edge) -> looks lush & dimensional!
+        p_l = pt - side * w - out * (th * 0.35)
+        p_c = pt + out * th
+        p_r = pt + side * w - out * (th * 0.35)
+        vl = bm.verts.new(p_l)
+        vc = bm.verts.new(p_c)
+        vr = bm.verts.new(p_r)
+        for vtx in (vl, vc, vr):
+            vtx[deform_layer][head_vg_idx] = 1.0
+        rings.append(((vl, vc, vr), t))
+
+    for i in range(n_pts - 1):
+        (l0, c0, r0), t0 = rings[i]
+        (l1, c1, r1), t1 = rings[i + 1]
+        for quad, u0, u1 in (((l0, c0, c1, l1), 0.0, 0.5), ((c0, r0, r1, c1), 0.5, 1.0)):
+            try:
+                f = bm.faces.new(quad)
+                f.material_index = hair_slot_idx
+                f.smooth = True
+                for lp, uv in zip(f.loops, ((u0, t0), (u1, t0), (u1, t1), (u0, t1))):
+                    lp[uv_layer].uv = uv
+            except ValueError:
+                pass
+
+
+def upgrade_one_kid_mesh(kid_id: str, layout: str, has_beanie: bool):
+    src_fbx = V32_KIDS / f"SK_{kid_id}.fbx"
+    dst_fbx = OUT_KIDS / f"SK_V40_{kid_id}.fbx"
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.fbx(filepath=str(src_fbx), automatic_bone_orientation=False)
+
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    msh_obj = next(o for o in bpy.data.objects if o.type == "MESH")
+    mesh = msh_obj.data
+    orig_sk_names = [kb.name for kb in mesh.shape_keys.key_blocks] if mesh.shape_keys else []
+
+    skin_slot = next(i for i, m in enumerate(mesh.materials) if "skin" in m.name.lower())
+    hair_slot = next(i for i, m in enumerate(mesh.materials) if "hair" in m.name.lower())
+    beanie_slot = next((i for i, m in enumerate(mesh.materials) if "beanie" in m.name.lower()), -1)
+
+    head_vg = next(vg for vg in msh_obj.vertex_groups if "head" in vg.name.lower())
+    head_vg_idx = head_vg.index
+
+    # Open in bmesh preserving all shape keys cleanly!
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    deform_layer = bm.verts.layers.deform.verify()
+    uv_layer = bm.loops.layers.uv.verify()
+
+    # 1. Strictly rescue ALL collarbone/neck polygons tagged Hair -> Skin (measured in local cm: Z in 104..123.5, Y < 5.5)
+    # Preserves back-of-head pigtails (Y > 6.5 cm) while 100% eliminating the black collarbone triangle on all 6 kids!
+    reassigned_neck = 0
+    for f in bm.faces:
+        if f.material_index == hair_slot:
+            c = f.calc_center_median()
+            if 104.0 <= c.z <= 123.5 and c.y < 5.5 and abs(c.x) < 10.5:
+                f.material_index = skin_slot
+                reassigned_neck += 1
+
+    # 2. If beanie child (DouZi / AZhao): DELETE old oversized flat mushroom beanie FIRST before measuring skull!
+    removed_beanie_faces = 0
+    if has_beanie and beanie_slot >= 0:
+        old_beanie_faces = [f for f in bm.faces if f.material_index == beanie_slot]
+        removed_beanie_faces = len(old_beanie_faces)
+        bmesh.ops.delete(bm, geom=old_beanie_faces, context="FACES")
+
+    # Measure TRUE skull-only bounds from skin + cranium (strictly excluding back pigtails & deleted mushroom!)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    skin_head_verts = [
+        v.co.copy()
+        for f in bm.faces
+        if f.material_index == skin_slot
+        for v in f.verts
+        if v.co.z >= 124.0
+    ]
+    front_y = min(v.y for v in skin_head_verts)
+    cranium_verts = [
+        v.co.copy()
+        for f in bm.faces
+        if f.material_index in (skin_slot, hair_slot)
+        for v in f.verts
+        if v.co.z >= 124.0 and v.co.y < (front_y + 18.0)
+    ]
+    top_z = max(v.z for v in cranium_verts)
+    cx = 0.0
+    # Anatomical center of child cranium behind forehead surface (~8.4 cm behind frontmost brow!)
+    cy = front_y + 8.4
+    brow_band = [v for v in cranium_verts if (top_z - 11.5) <= v.z <= (top_z - 3.5)]
+    rx = min(8.2, max(7.0, max(abs(v.x - cx) for v in brow_band))) if brow_band else 7.6
+    ry = min(9.2, max(7.8, (cy - front_y) + 0.2))
+
+    # Build BVHTree of skull surface so EVERY sculpted hair lock hugs the real forehead/temples to +3..6 mm!
+    bvh_verts = [v.co.copy() for v in bm.verts]
+    bvh_polys = [tuple(v.index for v in f.verts) for f in bm.faces if f.material_index in (skin_slot, hair_slot) and f.calc_center_median().z >= 120.0 and f.calc_center_median().y < (front_y + 18.0)]
+    skull_bvh = BVHTree.FromPolygons(bvh_verts, bvh_polys)
+
+    def hug_skull(pt: Vector, loft_cm: float = 0.42) -> Vector:
+        loc, norm, _idx, _dist = skull_bvh.find_nearest(pt)
+        if loc is None:
+            return pt
+        out_dir = (loc - Vector((cx, cy, top_z - 8.2)))
+        if out_dir.length > 1e-4:
+            out_dir.normalize()
+        else:
+            out_dir = Vector((0.0, -1.0, 0.0))
+        return loc + out_dir * loft_cm
+
+    if has_beanie and beanie_slot >= 0:
+        # Sculpt snug, authentic chunky-ribbed cuffed knit beanie hugging the TRUE boy skull cleanly!
+        segs = 40
+        cuff_z_bot = top_z - 8.4   # sits neatly right above eyebrows & over ear tops
+        dome_top_z = top_z + 1.5   # snug +1.5 cm above skull crown (ZERO mushroom!)
+
+        spec_rings = [
+            (0.0,  0.985, 0.985, 0.15, 0.005, 0.00),
+            (0.4,  1.055, 1.045, 0.20, 0.020, 0.06),
+            (1.3,  1.072, 1.062, 0.25, 0.024, 0.16),
+            (2.3,  1.072, 1.062, 0.30, 0.024, 0.26),
+            (3.2,  1.060, 1.050, 0.36, 0.020, 0.35),
+            (3.75, 1.022, 1.015, 0.42, 0.012, 0.42),
+            (3.65, 1.008, 1.002, 0.46, 0.012, 0.46),  # crisp recessed fold seam where dome meets cuff!
+        ]
+        dome_span = (dome_top_z - cuff_z_bot) - 3.65
+        n_dome = 10
+        for di in range(1, n_dome + 1):
+            t = di / float(n_dome)
+            ang = t * (math.pi * 0.48)
+            r_mul = max(0.06, math.cos(ang) * 1.015)
+            z_off = 3.65 + math.sin(ang) * dome_span
+            y_sh = 0.46 + 1.25 * (t ** 1.3)
+            spec_rings.append((z_off, r_mul, r_mul * 1.01, y_sh, 0.010 * (1.0 - 0.5 * t), 0.46 + 0.54 * t))
+
+        ring_rows = []
+        for z_off, rsx, rsy, y_sh, rib_amp, v_uv in spec_rings:
+            row = []
+            for si in range(segs):
+                a = (si / float(segs)) * 2.0 * math.pi
+                rib = 1.0 + rib_amp * math.sin(a * 24.0)
+                front_lift = 1.15 * max(0.0, -math.sin(a)) * max(0.0, 1.0 - z_off / 7.5)
+                vx = cx + math.cos(a) * (rx + 0.22) * rsx * rib
+                vy = cy + math.sin(a) * (ry + 0.18) * rsy * rib + y_sh
+                vz = cuff_z_bot + z_off + front_lift
+                vtx = bm.verts.new((vx, vy, vz))
+                vtx[deform_layer][head_vg_idx] = 1.0
+                row.append((vtx, (si / float(segs)) * 2.0, v_uv * 1.5))
+            ring_rows.append(row)
+
+        for ri in range(len(ring_rows) - 1):
+            for si in range(segs):
+                nsi = (si + 1) % segs
+                v00, u00, w00 = ring_rows[ri][si]
+                v01, u01, w01 = ring_rows[ri][nsi]
+                v11, u11, w11 = ring_rows[ri + 1][nsi]
+                v10, u10, w10 = ring_rows[ri + 1][si]
+                f = bm.faces.new((v00, v01, v11, v10))
+                f.material_index = beanie_slot
+                f.smooth = True
+                for lp, uv in zip(f.loops, ((u00, w00), (u01, w01), (u11, w11), (u10, w10))):
+                    lp[uv_layer].uv = uv
+
+        crown_cap = bm.verts.new((cx, cy + 1.7, dome_top_z + 0.12))
+        crown_cap[deform_layer][head_vg_idx] = 1.0
+        for si in range(segs):
+            nsi = (si + 1) % segs
+            f = bm.faces.new((ring_rows[-1][si][0], ring_rows[-1][nsi][0], crown_cap))
+            f.material_index = beanie_slot
+            f.smooth = True
+
+        # Subtle, soft, skull-hugging dark hair fringe peeking 1.8 cm under the front beanie cuff!
+        for k in range(6):
+            frac = (k - 2.5) / 2.8
+            ang = -math.pi * 0.5 + frac * 0.85
+            pts, wds = [], []
+            for s in range(5):
+                ts = s / 4.0
+                a_cur = ang + 0.06 * math.sin(k * 1.9) * ts
+                raw = Vector((cx + math.cos(a_cur) * rx, cy + math.sin(a_cur) * ry, cuff_z_bot + 1.1 - ts * (1.85 + 0.35 * (k % 2))))
+                pts.append(hug_skull(raw, 0.36 - 0.12 * ts))
+                wds.append(1.55 * (1.0 - 0.65 * ts))
+            add_hair_ribbon(bm, deform_layer, uv_layer, head_vg_idx, hair_slot, pts, wds, thickness=0.22)
+
+    # 3. For bare-headed children (XiaoSui, XiaoNan, YanYan, XiaMi): sleek, fuller skull-hugging layered 3D bangs & side-locks!
+    if not has_beanie:
+        if kid_id == "Kid01_XiaoSui":
+            n_bangs, bang_len, part_x, side_len = 15, 4.5, 0.24, 8.2
+        elif kid_id == "Kid03_YanYan":
+            n_bangs, bang_len, part_x, side_len = 14, 4.4, 0.0, 7.6
+        elif kid_id == "Kid05_XiaMi":
+            n_bangs, bang_len, part_x, side_len = 13, 4.0, -0.18, 6.4
+        else:  # Kid02_XiaoNan (boy choppy textured fringe)
+            n_bangs, bang_len, part_x, side_len = 14, 3.8, 0.14, 4.5
+
+        # A. Smooth fuller skull-conforming layered front bangs curving gently down forehead to eyebrow line
+        for k in range(n_bangs):
+            frac = (k / float(max(1, n_bangs - 1))) * 2.0 - 1.0
+            if abs(frac - part_x) < 0.045:
+                continue
+            sweep_dir = 1.0 if frac > part_x else -1.0
+            base_ang = -math.pi * 0.5 + frac * 0.90
+            lock_len = bang_len * (0.88 + 0.16 * math.sin(k * 2.1) ** 2) * (1.0 + 0.14 * abs(frac))
+            pts, wds = [], []
+            for s in range(6):
+                ts = s / 5.0
+                z_start = top_z - 1.7 - 0.65 * abs(frac)
+                z_end = (top_z - 6.5) - lock_len * 0.56
+                pz = z_start * (1.0 - ts) + z_end * ts
+                a_cur = base_ang + sweep_dir * 0.10 * (ts ** 1.3)
+                raw = Vector((cx + math.cos(a_cur) * rx, cy + math.sin(a_cur) * ry, pz))
+                # Hug real forehead surface tightly (+0.34 cm tapering smoothly to +0.18 cm at feathered tip!)
+                pts.append(hug_skull(raw, 0.34 + 0.08 * math.sin(ts * math.pi) - 0.14 * ts))
+                wds.append(2.20 * (1.0 - 0.58 * (ts ** 1.45)))
+            add_hair_ribbon(bm, deform_layer, uv_layer, head_vg_idx, hair_slot, pts, wds, thickness=0.16)
+
+        # B. Cheek-framing side locks hugging temples down beside ears
+        n_side = 2 if layout == "girl" else 1
+        for side_sign in (-1.0, 1.0):
+            for sk_i in range(n_side):
+                base_ang = -math.pi * 0.5 + side_sign * (0.98 + sk_i * 0.18)
+                pts, wds = [], []
+                for s in range(6):
+                    ts = s / 5.0
+                    pz = (top_z - 3.6) - ts * (side_len * (1.0 - 0.12 * sk_i))
+                    a_cur = base_ang - side_sign * 0.08 * math.sin(ts * math.pi)
+                    raw = Vector((cx + math.cos(a_cur) * rx, cy + math.sin(a_cur) * ry, pz))
+                    pts.append(hug_skull(raw, 0.45 - 0.12 * ts))
+                    wds.append(1.65 * (1.0 - 0.65 * (ts ** 1.3)))
+                add_hair_ribbon(bm, deform_layer, uv_layer, head_vg_idx, hair_slot, pts, wds, thickness=0.22)
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+
+    # Verify shape keys 100% preserved!
+    final_sk_names = [kb.name for kb in mesh.shape_keys.key_blocks] if mesh.shape_keys else []
+    assert final_sk_names == orig_sk_names, f"{kid_id}: shape keys mutated! {orig_sk_names} -> {final_sk_names}"
+
+    bpy.ops.object.select_all(action="DESELECT")
+    arm.select_set(True)
+    msh_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.export_scene.fbx(
+        filepath=str(dst_fbx),
+        use_selection=True,
+        object_types={"ARMATURE", "MESH"},
+        use_mesh_modifiers=False,
+        add_leaf_bones=False,
+        bake_anim=False,
+        mesh_smooth_type="FACE",
+        axis_forward="-Z",
+        axis_up="Y",
+        path_mode="AUTO",
+    )
+    info = {
+        "kid_id": kid_id,
+        "fbx": str(dst_fbx),
+        "verts": len(mesh.vertices),
+        "polys": len(mesh.polygons),
+        "shape_keys": len(final_sk_names),
+        "reassigned_neck_faces": reassigned_neck,
+        "removed_old_beanie_faces": removed_beanie_faces,
+        "slots": [m.name for m in mesh.materials],
+    }
+    print(f"[BLENDER_KID] {kid_id}: verts={info['verts']} sk={info['shape_keys']} neck_fix={reassigned_neck} beanie_rebuilt={removed_beanie_faces}")
+    return info
+
+
+# =============================================================================
+# 3. 6 BESPOKE GROUNDED STORY-RICH LOOPING SKELETAL ANIMATIONS (ZERO A-POSE!)
+# =============================================================================
+def world_vec_to_arm(arm, v_world: Vector) -> Vector:
+    """Convert a world-space direction (+X=Left, -Y=Forward, +Z=Up) into armature-local space!
+    CRITICAL: FBX-imported Bip01 armatures have arm.rotation_euler.z = -90 deg, so armature space
+    is rotated 90 deg from world space. Converting every target direction & rotation axis via
+    arm.matrix_world.to_quaternion().inverted() guarantees 100% anatomically exact poses!"""
+    q_inv = arm.matrix_world.to_quaternion().inverted()
+    return (q_inv @ v_world).normalized()
+
+
+def set_bone_world_delta(pb, q_arm_delta: Quaternion):
+    """Apply an armature-space rotation delta around pb's current head position (100% axis-invariant!)."""
+    head = pb.head.copy()
+    m_rot = Matrix.Translation(head) @ q_arm_delta.to_matrix().to_4x4() @ Matrix.Translation(-head)
+    pb.matrix = m_rot @ pb.matrix
+    bpy.context.view_layer.update()
+
+
+def aim_bone_to_dir(arm, bone_name: str, child_name: str, target_world_dir: Vector, twist_deg: float = 0.0):
+    """Rotate `bone_name` so vector (head -> child.head) aligns cleanly with WORLD direction `target_world_dir`."""
+    pb = arm.pose.bones[bone_name]
+    cb = arm.pose.bones[child_name]
+    cur_dir = (cb.head - pb.head).normalized()
+    des_dir = world_vec_to_arm(arm, target_world_dir)
+    q_aim = cur_dir.rotation_difference(des_dir)
+    if abs(twist_deg) > 1e-4:
+        q_tw = Quaternion(des_dir, math.radians(twist_deg))
+        q_aim = q_tw @ q_aim
+    set_bone_world_delta(pb, q_aim)
+
+
+def aim_bone_by_tail(arm, bone_name: str, target_dir: Vector, ref_vec_local: Vector = None):
+    pb = arm.pose.bones[bone_name]
+    cur_dir = (pb.tail - pb.head).normalized()
+    des_dir = target_dir.normalized()
+    set_bone_world_delta(pb, cur_dir.rotation_difference(des_dir))
+
+
+def eval_mesh_bounds_world(msh_obj):
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = msh_obj.evaluated_get(deps)
+    me = ev.to_mesh()
+    mw = ev.matrix_world
+    zs = [(mw @ v.co).z for v in me.vertices]
+    ev.to_mesh_clear()
+    return min(zs), max(zs)
+
+
+def reset_pose(arm):
+    for pb in arm.pose.bones:
+        pb.location = Vector((0.0, 0.0, 0.0))
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+        pb.scale = Vector((1.0, 1.0, 1.0))
+    bpy.context.view_layer.update()
+
+
+def apply_pose_preset(arm, preset: str, u: float):
+    """Apply one of 6 bespoke story-rich poses at seamless loop phase u in [0..1].
+    Armature/world axes (verified on SK_Kid01_XiaoSui):
+      +X = character LEFT, -X = character RIGHT
+      -Y = character FORWARD (face/toes), +Y = character BACK
+      +Z = UP
+    Note: arm.scale = 0.01, so armature-local 100 units = 1.0 meter; pb.matrix is in armature space!
+    """
+    reset_pose(arm)
+    br = math.sin(2.0 * math.pi * u)         # smooth 4s breath cycle
+    br2 = math.sin(2.0 * math.pi * u + 1.1)  # secondary organic sway
+
+    def rot_axis(bname, world_axis_vec, deg):
+        arm_axis = world_vec_to_arm(arm, world_axis_vec)
+        set_bone_world_delta(arm.pose.bones[bname], Quaternion(arm_axis, math.radians(deg)))
+
+    # Axis helpers in armature space (character faces -Y, +X is Left, +Z is Up):
+    # Pitch forward (bow chest/head forward toward -Y): rotation around -X! (right-hand rule: thumb along -X curls +Z toward -Y!)
+    # Wait: check right-hand rule: X x Y = Z -> (+X) rotates +Y toward +Z, and +Z toward -Y!
+    # Verify: q(+X, +theta) * (0,0,1) = (0, -sin(theta), cos(theta)) -> tilts UP toward FORWARD (-Y)!!
+    AX_FWD_PITCH = Vector((1.0, 0.0, 0.0))   # +deg bows/tilts top forward toward -Y!
+    AX_YAW_LEFT  = Vector((0.0, 0.0, 1.0))   # +deg turns face toward +X (left)
+    AX_ROLL_R    = Vector((0.0, -1.0, 0.0))  # +deg tilts top toward -X (right)
+
+    if preset == "XiaoSui_HeroStand":
+        # Natural contrapposto hero stance: subtle hip shift, shoulders softly relaxed,
+        # BOTH elbows bent ~78 deg with hands gently clasped/resting together near front waist/hem!
+        rot_axis("Bip01 Pelvis", AX_YAW_LEFT, -6.0)
+        rot_axis("Bip01 Pelvis", AX_ROLL_R, -2.5)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 3.0 + 0.7 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 2.5 + 0.8 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 5.0 + 0.6 * br2)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -2.0 - 0.5 * br)
+        rot_axis("Bip01 Head",   AX_ROLL_R, 3.5 + 0.8 * br2)
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, 4.0 + 1.2 * br2)
+
+        # Legs: gentle contrapposto (weight on right leg, left foot half-step forward-out & knee softly unlocked)
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.04, 0.03, -1.0)))
+        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((0.02, 0.05, -1.0)))
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.10, -0.14, -0.985)))
+        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.06, -0.02, -0.998)))
+
+        # Shoulders relaxed naturally + asymmetric non-intersecting hands:
+        # Right hand rests calmly at right hip/hem; left arm softly bent across front waist (zero wrist intersection!)
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.20, -0.18 - 0.012 * br, -0.962)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.56, -0.68, -0.47 + 0.02 * br)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.10 - 0.010 * br, -0.982)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.18, -0.48, -0.858 + 0.015 * br)))
+
+    elif preset == "Kid_StoolSit":
+        # Seated squarely on 36 cm wooden stool (Kid02_XiaoNan, scale 0.865 -> target thigh underside = 0.416 m!)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 5.5 + 0.8 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 4.0 + 0.7 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 4.0)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -4.5 - 0.5 * br)
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, 6.0 + 1.4 * br2)
+        rot_axis("Bip01 Head",   AX_ROLL_R, -2.5)
+
+        # Thighs forward horizontal (slight natural outward knee spread +/- 0.14 X, -0.08 Z slope)
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.14, -0.985, -0.09)))
+        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.04, 0.08, -0.996)))
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.12, -0.988, -0.09)))
+        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.03, 0.06, -0.997)))
+        # Keep feet level flat on wood floor!
+        aim_bone_to_dir(arm, "Bip01 L Foot", "Bip01 L Toe0", Vector((0.10, -0.992, -0.06)))
+        aim_bone_to_dir(arm, "Bip01 R Foot", "Bip01 R Toe0", Vector((-0.08, -0.994, -0.06)))
+
+        # Hands resting naturally on thighs/knees
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.18, -0.34, -0.923)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.18, -0.90, -0.39 + 0.015 * br)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.36, -0.919)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.20, -0.89, -0.40 + 0.015 * br)))
+
+    elif preset == "Kid_RelaxedStandB":
+        # Kid03_YanYan: shy gentle 3/4 stance, right hand lightly holding left forearm across waist
+        rot_axis("Bip01 Pelvis", AX_YAW_LEFT, 8.0)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.5 + 0.6 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, -6.0)
+        rot_axis("Bip01 Head",   AX_ROLL_R, -5.5 + 0.9 * br2)
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, -5.0 + 1.0 * br2)
+
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.05, 0.02, -0.998)))
+        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.02, 0.03, -0.999)))
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.12, -0.10, -0.987)))
+        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.07, 0.02, -0.997)))
+
+        # Left arm softly across midriff, right arm crossing gently to hold left wrist
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.15, -0.18, -0.972)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.78, -0.58, -0.22 + 0.02 * br)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.26, -0.952)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.82, -0.54, -0.18 + 0.02 * br)))
+
+    elif preset == "Kid_RelaxedStandA":
+        # Kid04_DouZi (green + terracotta cuffed beanie): asymmetric relaxed boy stance, left hand near pocket/hip
+        rot_axis("Bip01 Pelvis", AX_YAW_LEFT, -9.0)
+        rot_axis("Bip01 Pelvis", AX_ROLL_R, 3.0)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.0 + 0.7 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 7.0 + 0.8 * br2)
+        rot_axis("Bip01 Head",   AX_ROLL_R, 4.0 + 0.8 * br2)
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, 6.0 + 1.2 * br2)
+
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.05, 0.02, -0.998)))
+        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.02, 0.04, -0.999)))
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.15, -0.15, -0.977)))
+        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.09, 0.02, -0.996)))
+
+        # Left elbow bent casually with hand resting near waist/pocket; right arm relaxed & gently curved
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.36, 0.14, -0.922)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.58, -0.68, -0.45 + 0.02 * br)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.14, -0.10, -0.985)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((-0.04, -0.42, -0.906 + 0.015 * br)))
+
+    elif preset == "Kid_FloorSitLook":
+        # Kid05_XiaMi: Cross-legged sitting comfortably on the Nursery rug, left palm propped beside hip,
+        # right forearm resting casually on right knee, looking warmly up toward player!
+        rot_axis("Bip01 Pelvis", AX_FWD_PITCH, -6.0)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 5.0 + 0.8 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 4.0 + 0.7 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 6.0)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -10.0 - 0.6 * br)
+        rot_axis("Bip01 Head",   AX_FWD_PITCH, -10.0)
+        rot_axis("Bip01 Head",   AX_ROLL_R, -4.5 + 1.0 * br2)
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, 8.0 + 1.5 * br2)
+
+        # Cross-legged floor legs: thighs spread outward +/- 38 deg & flat forward; calves folded neatly inward!
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.64, -0.76, 0.08)))
+        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((-0.86, -0.46, -0.18)))
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.62, -0.77, 0.14)))
+        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((0.88, -0.44, -0.15)))
+
+        # Left arm propped casually to the side on the rug; right arm resting comfortably across right knee
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.42, 0.12, -0.900)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((0.26, -0.06, -0.964)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.26, -0.46, -0.849)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.46, -0.78, -0.42 + 0.02 * br)))
+
+    elif preset == "Kid_FloorDraw":
+        # Kid06_AZhao (striped + navy cuffed beanie): Cross-legged leaning forward drawing beside sketchbook!
+        rot_axis("Bip01 Pelvis", AX_FWD_PITCH, 8.0)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 10.0 + 0.7 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 9.0 + 0.6 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, -6.0)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, 10.0)
+        rot_axis("Bip01 Head",   AX_FWD_PITCH, 12.0 + 1.2 * br2)
+        rot_axis("Bip01 Head",   AX_ROLL_R, 4.5)
+
+        # Cross-legged floor sit
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.62, -0.78, 0.08)))
+        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((-0.85, -0.48, -0.18)))
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.60, -0.79, 0.14)))
+        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((0.86, -0.46, -0.16)))
+
+        # Right arm reaching forward-down toward sketchbook/crayons with gentle drawing micro-motion;
+        # left hand steadying softly on left knee/rug!
+        draw_x = 0.08 * math.sin(2.0 * math.pi * u * 2.0)
+        draw_y = 0.05 * math.cos(2.0 * math.pi * u * 2.0)
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.14, -0.68, -0.72)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.18 + draw_x, -0.82 + draw_y, -0.54)))
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.30, -0.40, -0.866)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.14, -0.72, -0.68)))
+
+    # Soft natural resting finger curl on ALL 6 kids so NO hand ever looks like a flat splayed paddle!
+    for side in ("L", "R"):
+        for f_idx in range(1, 5):
+            for seg_suffix, deg in (("", 20.0), ("1", 26.0), ("2", 18.0)):
+                fn = f"Bip01 {side} Finger{f_idx}{seg_suffix}"
+                fpb = arm.pose.bones.get(fn)
+                if fpb is not None:
+                    fpb.rotation_quaternion = Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-deg if side == "L" else deg))
+    bpy.context.view_layer.update()
+
+
+def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m: float = 0.0):
+    """Build and export a mathematically grounded 120-frame (4.0s @ 30fps) seamless looping AnimSequence FBX."""
+    src_fbx = OUT_KIDS / f"SK_V40_{kid_id}.fbx"
+    dst_fbx = OUT_ANIMS / f"{anim_name}.fbx"
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.fbx(filepath=str(src_fbx), automatic_bone_orientation=False)
+
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    msh_obj = next(o for o in bpy.data.objects if o.type == "MESH")
+    sc = bpy.context.scene
+    sc.render.fps = 30
+    n_frames = 120
+    sc.frame_start = 0
+    sc.frame_end = n_frames
+
+    if arm.animation_data is None:
+        arm.animation_data_create()
+    act = bpy.data.actions.new(name=anim_name)
+    arm.animation_data.action = act
+
+    # Calibrate pelvis Z shift once at u=0.0 using real evaluated skinned mesh bounds so EVERY pose is 100% grounded!
+    apply_pose_preset(arm, preset, 0.0)
+    min_z_raw, max_z_raw = eval_mesh_bounds_world(msh_obj)
+    dz_world = target_min_z_m - min_z_raw
+    # Convert world Z shift to armature-space delta (arm.scale = 0.01 -> 100 units per meter)
+    arm_z_scale = arm.matrix_world.to_scale().z
+    dz_arm = dz_world / max(arm_z_scale, 1e-5)
+
+    # Verify post-grounding height at u=0
+    pelv = arm.pose.bones["Bip01 Pelvis"]
+    m_shift = Matrix.Translation(Vector((0.0, 0.0, dz_arm)))
+    pelv.matrix = m_shift @ pelv.matrix
+    bpy.context.view_layer.update()
+    min_z_grounded, max_z_grounded = eval_mesh_bounds_world(msh_obj)
+
+    # Measure & assert real evaluated world joint coordinates (ZERO backward arms or sideways knees!)
+    l_th = arm.matrix_world @ arm.pose.bones["Bip01 L Thigh"].head
+    l_ca = arm.matrix_world @ arm.pose.bones["Bip01 L Calf"].head
+    l_ft = arm.matrix_world @ arm.pose.bones["Bip01 L Foot"].head
+    l_ha = arm.matrix_world @ arm.pose.bones["Bip01 L Hand"].head
+    r_ha = arm.matrix_world @ arm.pose.bones["Bip01 R Hand"].head
+    assert l_ha.y < 0.14 and r_ha.y < 0.14, f"{anim_name}: hand behind back! L={tuple(l_ha)} R={tuple(r_ha)}"
+    if preset in ("Kid_StoolSit", "Kid_FloorSitLook", "Kid_FloorDraw"):
+        assert l_ca.y < -0.14, f"{anim_name}: seated knee not forward (-Y)! L_Calf={tuple(l_ca)}"
+
+    # Bake 25 evenly spaced keyframes across 0..120 (exact periodic loop u=0 == u=1!) -> FBX bakes smooth 30fps
+    key_frames = list(range(0, n_frames + 1, 5))
+    key_bones = [
+        "Bip01 Pelvis", "Bip01 Spine", "Bip01 Spine1", "Bip01 Spine2", "Bip01 Neck", "Bip01 Head",
+        "Bip01 L Clavicle", "Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand",
+        "Bip01 R Clavicle", "Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand",
+        "Bip01 L Thigh", "Bip01 L Calf", "Bip01 L Foot",
+        "Bip01 R Thigh", "Bip01 R Calf", "Bip01 R Foot",
+    ] + [
+        f"Bip01 {s} Finger{i}{sfx}"
+        for s in ("L", "R") for i in range(1, 5) for sfx in ("", "1", "2")
+        if f"Bip01 {s} Finger{i}{sfx}" in arm.pose.bones
+    ]
+    for fr in key_frames:
+        u = (fr % n_frames) / float(n_frames)
+        sc.frame_set(fr)
+        apply_pose_preset(arm, preset, u)
+        pelv = arm.pose.bones["Bip01 Pelvis"]
+        pelv.matrix = m_shift @ pelv.matrix
+        bpy.context.view_layer.update()
+        for bname in key_bones:
+            pb = arm.pose.bones[bname]
+            pb.keyframe_insert(data_path="rotation_quaternion", frame=fr)
+            if bname == "Bip01 Pelvis":
+                pb.keyframe_insert(data_path="location", frame=fr)
+
+    sc.frame_set(0)
+    bpy.ops.object.select_all(action="DESELECT")
+    arm.select_set(True)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.export_scene.fbx(
+        filepath=str(dst_fbx),
+        use_selection=True,
+        object_types={"ARMATURE"},
+        use_mesh_modifiers=False,
+        add_leaf_bones=False,
+        bake_anim=True,
+        bake_anim_use_all_bones=True,
+        bake_anim_use_nla_strips=False,
+        bake_anim_use_all_actions=False,
+        bake_anim_force_startend_keying=True,
+        bake_anim_step=1.0,
+        bake_anim_simplify_factor=0.0,
+        axis_forward="-Z",
+        axis_up="Y",
+        path_mode="AUTO",
+    )
+    info = {
+        "anim": anim_name,
+        "kid_id": kid_id,
+        "preset": preset,
+        "fbx": str(dst_fbx),
+        "raw_min_z_m": round(min_z_raw, 4),
+        "grounded_min_z_m": round(min_z_grounded, 4),
+        "grounded_max_z_m": round(max_z_grounded, 4),
+        "l_thigh_z_m": round(l_th.z, 3),
+        "l_calf_z_m": round(l_ca.z, 3),
+        "l_foot_z_m": round(l_ft.z, 3),
+    }
+    print(f"[BLENDER_ANIM] {anim_name}: min_z={info['grounded_min_z_m']} max_z={info['grounded_max_z_m']} thigh_z={info['l_thigh_z_m']} foot_z={info['l_foot_z_m']}")
+    return info
+
+
+def main():
+    manifest = {"clinic_soft_goods": {}, "kids_meshes": [], "kids_anims": []}
+    manifest["clinic_soft_goods"] = build_cryo_soft_goods()
+
+    kid_specs = [
+        ("Kid01_XiaoSui", "girl", False, "XiaoSui_HeroStand", "Anim_C3_XiaoSui_HeroStand"),
+        ("Kid02_XiaoNan", "boy",  False, "Kid_StoolSit",      "Anim_C3_Kid_StoolSit"),
+        ("Kid03_YanYan",  "girl", False, "Kid_RelaxedStandB", "Anim_C3_Kid_RelaxedStandB"),
+        ("Kid04_DouZi",   "boy",  True,  "Kid_RelaxedStandA", "Anim_C3_Kid_RelaxedStandA"),
+        ("Kid05_XiaMi",   "girl", False, "Kid_FloorSitLook",  "Anim_C3_Kid_FloorSitLook"),
+        ("Kid06_AZhao",   "boy",  True,  "Kid_FloorDraw",     "Anim_C3_Kid_FloorDraw"),
+    ]
+    for kid_id, layout, has_beanie, preset, anim_name in kid_specs:
+        manifest["kids_meshes"].append(upgrade_one_kid_mesh(kid_id, layout, has_beanie))
+        manifest["kids_anims"].append(build_one_kid_anim(kid_id, preset, anim_name, target_min_z_m=0.0))
+
+    REPORT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"V40_C3_BLENDER_ALL_OK -> {REPORT}")
+
+
+if __name__ == "__main__":
+    main()

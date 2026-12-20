@@ -15,6 +15,7 @@ Modes:
 import argparse
 import glob
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -200,13 +201,16 @@ def extract_all_strings():
         if not isinstance(fmeta, dict):
             raise RuntimeError(f"cinema_subtitles.json:{fid} must be an object")
         dur = fmeta.get('duration_sec')
-        if not isinstance(dur, (int, float)) or dur <= 0.0:
+        if isinstance(dur, bool) or not isinstance(dur, (int, float)) or not math.isfinite(dur) or not (0.0 < dur <= 3600.0):
             raise RuntimeError(f"cinema_subtitles.json:{fid} invalid duration_sec={dur}")
         tc = fmeta.get('title_card')
         if not isinstance(tc, dict):
             raise RuntimeError(f"cinema_subtitles.json:{fid} missing title_card")
         tc_s, tc_e = tc.get('start_sec'), tc.get('end_sec')
-        if not (isinstance(tc_s, (int, float)) and isinstance(tc_e, (int, float)) and 0.0 <= tc_s < tc_e <= dur + 0.25):
+        if (isinstance(tc_s, bool) or isinstance(tc_e, bool)
+                or not isinstance(tc_s, (int, float)) or not isinstance(tc_e, (int, float))
+                or not math.isfinite(tc_s) or not math.isfinite(tc_e)
+                or not (0.0 <= tc_s < tc_e <= dur + 0.25)):
             raise RuntimeError(f"cinema_subtitles.json:{fid} invalid title_card window [{tc_s}, {tc_e}] vs dur={dur}")
         for fld in ('kicker', 'main_title', 'subtitle'):
             val = tc.get(fld, '')
@@ -227,8 +231,14 @@ def extract_all_strings():
             if not isinstance(cue, dict):
                 raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] is not an object")
             cs, ce = cue.get('start_sec'), cue.get('end_sec')
-            if not (isinstance(cs, (int, float)) and isinstance(ce, (int, float)) and 0.0 <= cs < ce <= dur + 0.25):
+            if (isinstance(cs, bool) or isinstance(ce, bool)
+                    or not isinstance(cs, (int, float)) or not isinstance(ce, (int, float))
+                    or not math.isfinite(cs) or not math.isfinite(ce)
+                    or not (0.0 <= cs < ce <= dur + 0.25)):
                 raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] invalid timing [{cs}, {ce}] vs dur={dur}")
+            style = cue.get('style', '')
+            if not isinstance(style, str) or not style.strip():
+                raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] has missing/empty style")
             val = cue.get('text', '')
             if not isinstance(val, str) or not val.strip():
                 raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] has empty text")

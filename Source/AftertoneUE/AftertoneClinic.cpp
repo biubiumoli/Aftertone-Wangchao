@@ -325,7 +325,8 @@ void AAftertoneClinicCharacter::BeginPlay()
     EndingMediaPlayer = NewObject<UMediaPlayer>(this);
     if (EndingMediaPlayer)
     {
-        EndingMediaPlayer->PlayOnOpen = true;
+        // Task 0: Control playback start explicitly in HandleCinemaMediaOpened() so pause-during-open never starts video!
+        EndingMediaPlayer->PlayOnOpen = false;
         EndingMediaPlayer->SetLooping(false);
         EndingMediaPlayer->OnMediaOpened.AddDynamic(this, &AAftertoneClinicCharacter::HandleCinemaMediaOpened);
         EndingMediaPlayer->OnMediaOpenFailed.AddDynamic(this, &AAftertoneClinicCharacter::HandleCinemaMediaOpenFailed);
@@ -2664,14 +2665,14 @@ void AAftertoneClinicCharacter::SetCinemaPaused(bool bPaused)
     SyncCinemaPauseState(bCinemaPausedRequested || ShouldPauseCinemaPlayback());
 }
 
-void AAftertoneClinicCharacter::SyncCinemaPauseState(bool bShouldPause)
+void AAftertoneClinicCharacter::SyncCinemaPauseState(bool bShouldPause, bool bForceApply)
 {
     if (!IsAnyCinemaFilmPlaying())
     {
         bCinemaPaused = false;
         return;
     }
-    if (bCinemaPaused == bShouldPause)
+    if (!bForceApply && bCinemaPaused == bShouldPause)
     {
         return;
     }
@@ -2717,6 +2718,19 @@ void AAftertoneClinicCharacter::SyncCinemaPauseState(bool bShouldPause)
             if (TM.IsTimerPaused(EndingFilmFallbackTimer)) TM.UnPauseTimer(EndingFilmFallbackTimer);
         }
     }
+}
+
+bool AAftertoneClinicCharacter::AreCinemaBackendsPaused(FString& OutDetail) const
+{
+    const bool bVidPaused = !EndingMediaPlayer || EndingMediaPlayer->IsPaused() || !EndingMediaPlayer->IsPlaying();
+    const bool bBgmPaused = CinemaBgmAudio && CinemaBgmAudio->bIsPaused;
+    const bool bSfxPaused = CinemaSfxAudio && CinemaSfxAudio->bIsPaused;
+    const bool bVoPaused  = VoiceAudio && VoiceAudio->bIsPaused;
+    const bool bAllPaused = bCinemaPaused && bVidPaused && bBgmPaused && bSfxPaused && bVoPaused;
+    OutDetail = FString::Printf(
+        TEXT("flag=%d vid_paused=%d bgm_paused=%d sfx_paused=%d vo_paused=%d"),
+        bCinemaPaused ? 1 : 0, bVidPaused ? 1 : 0, bBgmPaused ? 1 : 0, bSfxPaused ? 1 : 0, bVoPaused ? 1 : 0);
+    return bAllPaused;
 }
 
 bool AAftertoneClinicCharacter::AreCinemaSplitTracksBoundAndPlaying(const FString& ExpectedFilmId, FString& OutDetail) const
@@ -2932,8 +2946,14 @@ void AAftertoneClinicCharacter::HandleCinemaOpenWatchdogTimeout(uint32 ExpectedS
 
 void AAftertoneClinicCharacter::HandleCinemaMediaOpenFailed(FString FailedUrl)
 {
-    if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq || !IsAnyCinemaFilmPlaying())
+    const FString FailedFile = FPaths::GetCleanFilename(FailedUrl);
+    const FString ExpectedFile = FPaths::GetCleanFilename(ActiveCinemaMoviePath);
+    if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq || !IsAnyCinemaFilmPlaying()
+        || ExpectedFile.IsEmpty()
+        || (!FailedFile.IsEmpty() && !FailedFile.Equals(ExpectedFile, ESearchCase::IgnoreCase)))
     {
+        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Ignoring stale/mismatched OnMediaOpenFailed url='%s' expected='%s' seq=%u/%u"),
+            *FailedUrl, *ActiveCinemaMoviePath, ActiveCinemaOpenSeq, CinemaSessionSeq);
         return;
     }
     GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
@@ -2979,17 +2999,23 @@ void AAftertoneClinicCharacter::OnTapeSpin()
 
 void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
 {
-    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
-
-    if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq || !IsAnyCinemaFilmPlaying() || bCinemaTracksStarted)
+    const FString OpenedFile = FPaths::GetCleanFilename(OpenedUrl);
+    const FString ExpectedFile = FPaths::GetCleanFilename(ActiveCinemaMoviePath);
+    if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq
+        || !IsAnyCinemaFilmPlaying() || bCinemaTracksStarted
+        || ExpectedFile.IsEmpty()
+        || !OpenedFile.Equals(ExpectedFile, ESearchCase::IgnoreCase))
     {
-        // Guard against stale async WmfMedia/ElectraPlayer/AvfMedia open callback arriving after Skip/Travel/Reset!
+        // Guard against stale/mismatched async open callback arriving after Skip/Travel/Reset or from a prior movie!
+        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Ignoring stale/mismatched OnMediaOpened url='%s' expected='%s' seq=%u/%u"),
+            *OpenedUrl, *ActiveCinemaMoviePath, ActiveCinemaOpenSeq, CinemaSessionSeq);
         if (EndingMediaPlayer && (!IsAnyCinemaFilmPlaying() || ActiveCinemaOpenSeq == 0))
         {
             EndingMediaPlayer->Close();
         }
         return;
     }
+    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
 
     if (EndingMediaPlayer)
     {
@@ -3002,6 +3028,8 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
     const FString Fid = PendingCinemaFilmId;
     PendingCinemaFilmId.Empty();
     PendingCinemaAudioPath.Empty();
+
+    const bool bStartPaused = bCinemaPausedRequested || ShouldPauseCinemaPlayback();
 
     // P1-4: Zero LoadObject calls here — bind only preloaded UPROPERTY(Transient) strong references synchronously!
     if (bCinemaUseSplitTracks && PreloadedCinemaBgmWav && PreloadedCinemaSfxWav && PreloadedCinemaVoWav
@@ -3032,14 +3060,19 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
         CinemaSplitTrackMask = 7;
         bCinemaVoiceActive = true;
 
-        // Fire all three preloaded cinema stems synchronously on the exact same frame!
+        // Fire video + all three preloaded cinema stems synchronously on the exact same frame (or start paused cleanly)!
+        if (!bStartPaused && EndingMediaPlayer)
+        {
+            EndingMediaPlayer->Play();
+        }
         CinemaBgmAudio->Play();
         CinemaSfxAudio->Play();
         VoiceAudio->Play();
         bCinemaTracksStarted = true;
         CinemaMonotonicSec = 0.f;
-        UE_LOG(LogTemp, Log, TEXT("[Cinema] Started synced preloaded 3-track audio for '%s' (seq=%u mask=%d bgm=%.2f sfx=%.2f vo=%.2f)"),
-            *Fid, ActiveCinemaOpenSeq, CinemaSplitTrackMask, GetCinemaBgmEffectiveVolume(), GetCinemaSfxEffectiveVolume(), GetCinemaVoEffectiveVolume());
+        UE_LOG(LogTemp, Log, TEXT("[Cinema] Started synced preloaded 3-track audio for '%s' (seq=%u paused=%d mask=%d bgm=%.2f sfx=%.2f vo=%.2f)"),
+            *Fid, ActiveCinemaOpenSeq, bStartPaused ? 1 : 0, CinemaSplitTrackMask,
+            GetCinemaBgmEffectiveVolume(), GetCinemaSfxEffectiveVolume(), GetCinemaVoEffectiveVolume());
     }
     else if (PreloadedCinemaCombinedWav && VoiceAudio)
     {
@@ -3049,27 +3082,36 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
         CurrentVoiceBaseVol = 1.0f;
         VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * GetEffectiveVoiceGain());
         bCinemaVoiceActive = true;
+        if (!bStartPaused && EndingMediaPlayer)
+        {
+            EndingMediaPlayer->Play();
+        }
         VoiceAudio->Play();
         bCinemaTracksStarted = true;
         CinemaMonotonicSec = 0.f;
-        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Started atomic combined fallback audio for '%s' (seq=%u)"), *Fid, ActiveCinemaOpenSeq);
+        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Started atomic combined fallback audio for '%s' (seq=%u paused=%d)"),
+            *Fid, ActiveCinemaOpenSeq, bStartPaused ? 1 : 0);
     }
     else
     {
+        if (!bStartPaused && EndingMediaPlayer)
+        {
+            EndingMediaPlayer->Play();
+        }
         bCinemaTracksStarted = true;
         CinemaMonotonicSec = 0.f;
         UE_LOG(LogTemp, Error, TEXT("[Cinema] Opened '%s' with no valid preloaded audio tracks (seq=%u)"), *Fid, ActiveCinemaOpenSeq);
     }
 
-    if (bCinemaPausedRequested || ShouldPauseCinemaPlayback())
+    if (bStartPaused)
     {
-        SyncCinemaPauseState(true);
+        SyncCinemaPauseState(true, true);
     }
 }
 
 void AAftertoneClinicCharacter::HandleCinemaMediaEndReached()
 {
-    if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq || !IsAnyCinemaFilmPlaying())
+    if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq || !bCinemaTracksStarted || !IsAnyCinemaFilmPlaying())
     {
         return;
     }
@@ -5765,12 +5807,15 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
         const bool bIsPodCast = Entry.bIsPodCast;
 
         // 1. Living procedural stance look-at toward player when nearby (< 460 cm), clamped gently around base yaw!
+        // v4.0 C3: Respect seated/prop-anchored children (tagged "C3_SeatedLocked" or "C3_FloorGentle") so seated bodies never rotate into stools/toys!
         float ResidualYawDeg = 0.f;
         float ResidualPitchDeg = 0.f;
-        if (!bIsPodCast)
+        const bool bSeatedLocked = A->ActorHasTag(TEXT("C3_SeatedLocked"));
+        const bool bFloorGentle  = A->ActorHasTag(TEXT("C3_FloorGentle"));
+        if (!bIsPodCast && !bSeatedLocked)
         {
             const float BaseYaw = Entry.BaseYaw;
-            const FVector CharHeadPos = A->GetActorLocation() + FVector(0.f, 0.f, bIsLiang ? 152.f : 112.f);
+            const FVector CharHeadPos = A->GetActorLocation() + FVector(0.f, 0.f, bIsLiang ? 152.f : (bFloorGentle ? 72.f : 112.f));
             const FVector ToPlayer = PlayerEyePos - CharHeadPos;
             const float Dist2D = ToPlayer.Size2D();
             float TargetYaw = BaseYaw;
@@ -5781,7 +5826,7 @@ void AAftertoneClinicCharacter::UpdateM3LivingCast(float DeltaSeconds)
                 const float FacingOffset = 90.f;
                 const float DesiredActorYaw = LookYaw - FacingOffset;
                 const float DeltaFromBase = FMath::FindDeltaAngleDegrees(BaseYaw, DesiredActorYaw);
-                const float MaxBodyTurn = bIsLiang ? 28.f : 34.f;
+                const float MaxBodyTurn = bIsLiang ? 28.f : (bFloorGentle ? 10.f : 30.f);
                 if (FMath::Abs(DeltaFromBase) < 105.f)
                 {
                     const float ClampedTurn = FMath::Clamp(DeltaFromBase, -MaxBodyTurn, MaxBodyTurn);
