@@ -2838,6 +2838,10 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                 FString HintStr = ALOC(CharacterPtr->GetHoldHudState().StatusHint);
                                 if (CharacterPtr->IsGamepadActive())
                                 {
+                                    const FString BoundInt = CharacterPtr->GetActionKeyLabel(TEXT("Interact"));
+                                    HintStr.ReplaceInline(*FString::Printf(TEXT("[%s / 空格]"), *BoundInt), TEXT("[A]")); // i18n-skip
+                                    HintStr.ReplaceInline(*FString::Printf(TEXT("[%s / Space]"), *BoundInt), TEXT("[A]"));
+                                    HintStr.ReplaceInline(*FString::Printf(TEXT("[%s]"), *BoundInt), TEXT("[A]"));
                                     HintStr.ReplaceInline(TEXT("[E / 空格]"), TEXT("[A]")); // i18n-skip
                                     HintStr.ReplaceInline(TEXT("[E / Space]"), TEXT("[A]"));
                                     HintStr.ReplaceInline(TEXT("[E]"), TEXT("[A]"));
@@ -3677,7 +3681,15 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                 SNew(STextBlock)
                                 .Font(MakeCJKFont(12))
                                 .ColorAndOpacity(TextMuted)
-                                .Text_Lambda([]() { return FText::FromString(ALOC(TEXT("[Tab / Esc] 关闭   [F5] 保存   [F9] 读取"))); })
+                                .Text_Lambda([this]()
+                                {
+                                    if (CharacterPtr.IsValid() && CharacterPtr->IsGamepadActive())
+                                    {
+                                        return FText::FromString(ALOC(TEXT("[View / B] 关闭   [LB / RB] 切换页签")));
+                                    }
+                                    const FString JKey = CharacterPtr.IsValid() ? CharacterPtr->GetActionKeyLabel(TEXT("Journal")) : TEXT("Tab");
+                                    return FText::FromString(FAftertoneLoc::Fmt(TEXT("[%s / Esc] 关闭   [F5] 保存   [F9] 读取"), *JKey));
+                                })
                             ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 10.f, 0.f, 10.f))
@@ -4513,7 +4525,7 @@ void SAftertoneHUD::RebuildDynamicSections()
                     ? StoryPtr->GetGameInstance()->GetSubsystem<UAftertonePlatformSubsystem>() : nullptr;
                 const TArray<FAftertoneAchievementDef>& Catalog = UAftertonePlatformSubsystem::GetAchievementCatalog();
                 const int32 UnlockedCount = Plat ? Plat->GetUnlockedAchievementCount() : 0;
-                const FString BackendName = Plat ? Plat->GetActiveBackendName() : TEXT("LocalLedger");
+                const FString StorageLabel = Plat ? Plat->GetPlayerFacingStorageLabel() : ALOC(TEXT("本地成就档案"));
                 const int32 CloudFileCount = UAftertonePlatformSubsystem::GetCloudSaveFiles().Num();
 
                 JournalEntriesBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
@@ -4521,8 +4533,8 @@ void SAftertoneHUD::RebuildDynamicSections()
                     SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.07f, 0.12f, 0.15f, 0.92f)).Padding(FMargin(12.f, 7.f))
                     [
                         SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(FLinearColor(0.54f, 0.90f, 0.86f, 1.f))
-                        .Text(FText::FromString(FAftertoneLoc::Fmt(TEXT("航程成就进度：%d / %d  ｜  持久化后端：%s  ｜  云存档文件：%d 份"),
-                            UnlockedCount, Catalog.Num(), *BackendName, CloudFileCount)))
+                        .Text(FText::FromString(FAftertoneLoc::Fmt(TEXT("航程成就进度：%d / %d  ｜  存储模式：%s  ｜  云存档文件：%d 份"),
+                            UnlockedCount, Catalog.Num(), *StorageLabel, CloudFileCount)))
                     ]
                 ];
 
@@ -4604,6 +4616,16 @@ void SAftertoneHUD::StepJournalTab(int32 Delta)
     ActiveJournalTab = ((ActiveJournalTab + Delta) % 5 + 5) % 5;
     SelectedDeduceCard = NAME_None;
     RebuildDynamicSections();
+}
+
+bool SAftertoneHUD::GetSettingsTabButtonScreenCenter(int32 TabIdx, FVector2D& OutScreenPos) const
+{
+    if (TabIdx < 0 || TabIdx >= 4 || !SettingsTabButtons[TabIdx].IsValid()) return false;
+    const FSlateRect R = SettingsTabButtons[TabIdx]->GetCachedGeometry().GetLayoutBoundingRect();
+    const FVector2D Sz = R.GetSize();
+    if (Sz.X <= 1.f || Sz.Y <= 1.f) return false;
+    OutScreenPos = R.GetCenter();
+    return true;
 }
 
 bool SAftertoneHUD::ClickDeduceCardFromQA(FName CardId)
@@ -7438,10 +7460,11 @@ void SAftertoneHUD::RebuildSettingsOverlay()
     TSharedRef<SHorizontalBox> TabsRow = SNew(SHorizontalBox);
     for (int32 t = 0; t < 4; ++t)
     {
+        SettingsTabButtons[t].Reset();
         const bool bSel = (ActiveTab == t);
         TabsRow->AddSlot().FillWidth(1.f).Padding(FMargin(t == 0 ? 0.f : 6.f, 0.f, 0.f, 0.f))
         [
-            SNew(SButton)
+            SAssignNew(SettingsTabButtons[t], SButton)
             .ButtonColorAndOpacity(bSel ? AftertoneHudTokens::BtnActive : AftertoneHudTokens::BtnDefault)
             .ContentPadding(FMargin(8.f, 8.f))
             .OnClicked_Lambda([WeakChar, t]()
@@ -7950,7 +7973,14 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                     [
                         SNew(SButton).ButtonColorAndOpacity(AftertoneHudTokens::BtnActive).ContentPadding(FMargin(24.f, 9.f))
                         .OnClicked_Lambda([WeakChar]() { if (WeakChar.IsValid()) WeakChar->CloseSettingsMenu(); return FReply::Handled(); })
-                        [ SNew(STextBlock).Font(MakeDisplayFont(14)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(ALOC(TEXT("✓ 保存并返回 [Esc]")))) ]
+                        [
+                            SNew(STextBlock).Font(MakeDisplayFont(14)).ColorAndOpacity(FLinearColor::White)
+                            .Text_Lambda([WeakChar]()
+                            {
+                                const bool bPad = WeakChar.IsValid() && WeakChar->IsGamepadActive();
+                                return FText::FromString(ALOC(bPad ? TEXT("✓ 保存并返回 [B]") : TEXT("✓ 保存并返回 [Esc]")));
+                            })
+                        ]
                     ]
                 ],
                 AftertoneHudTokens::PanelBgDeep, Teal, FMargin(26.f, 20.f), 10.f, 14.f)

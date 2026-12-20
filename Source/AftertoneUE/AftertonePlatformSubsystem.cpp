@@ -13,6 +13,14 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 
+#if PLATFORM_WINDOWS
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <windows.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+#else
+#include <cstdio>
+#endif
+
 #if AFTERTONE_ENABLE_STEAMWORKS
 #include "OnlineSubsystem.h"
 #include "OnlineSubsystemTypes.h"
@@ -146,14 +154,23 @@ void UAftertonePlatformSubsystem::Initialize(FSubsystemCollectionBase& Collectio
     Super::Initialize(Collection);
     LedgerPathOverride.Empty();
     bSteamOnlineReady = false;
-    TryInitSteamBackend();
+    bSteamQueryComplete = false;
+    bSteamWriteInFlight = false;
+    bSuppressRemotePush = false;
+    bLedgerDirty = false;
+    SteamSyncedIds.Empty();
+    PendingSteamPushIds.Empty();
     LoadLedgerFromDisk();
+    TryInitSteamBackend();
 }
 
 void UAftertonePlatformSubsystem::Deinitialize()
 {
+    FlushPendingLedgerSave();
     OnAchievementUnlocked.Clear();
     bSteamOnlineReady = false;
+    bSteamQueryComplete = false;
+    bSteamWriteInFlight = false;
     Super::Deinitialize();
 }
 
@@ -174,6 +191,26 @@ bool UAftertonePlatformSubsystem::IsSteamBackendActive() const
 FString UAftertonePlatformSubsystem::GetActiveBackendName() const
 {
     return bSteamOnlineReady ? TEXT("Steamworks") : TEXT("LocalLedger");
+}
+
+FString UAftertonePlatformSubsystem::GetPlayerFacingStorageLabel() const
+{
+    return ALOC(bSteamOnlineReady ? TEXT("Steam 云成就同步") : TEXT("本地成就档案"));
+}
+
+bool UAftertonePlatformSubsystem::ShouldSuppressRemotePush() const
+{
+    if (bSuppressRemotePush || !LedgerPathOverride.IsEmpty())
+    {
+        return true;
+    }
+    const FString Cmd = FCommandLine::Get();
+    if (Cmd.Contains(TEXT("-Walkthrough="), ESearchCase::IgnoreCase)
+        || Cmd.Contains(TEXT("-QAScenario="), ESearchCase::IgnoreCase))
+    {
+        return true;
+    }
+    return false;
 }
 
 TArray<FString> UAftertonePlatformSubsystem::GetCloudSaveFiles()
@@ -197,7 +234,60 @@ void UAftertonePlatformSubsystem::TryInitSteamBackend()
         if (UserId.IsValid())
         {
             bSteamOnlineReady = true;
-            UE_LOG(LogTemp, Display, TEXT("[AftertonePlatform] Steamworks OnlineSubsystem active (user=%s)."), *UserId->ToDebugString());
+            UE_LOG(LogTemp, Display, TEXT("[AftertonePlatform] Steamworks OnlineSubsystem active (user=%s); querying remote achievements."), *UserId->ToDebugString());
+
+            // Async query remote state before any backfill writes (required by UE FOnlineAchievementsSteam!)
+            TWeakObjectPtr<UAftertonePlatformSubsystem> WeakSelf(this);
+            OSS->GetAchievementsInterface()->QueryAchievements(
+                *UserId,
+                FOnQueryAchievementsCompleteDelegate::CreateLambda([WeakSelf](const FUniqueNetId& PlayerId, const bool bSuccess)
+                {
+                    if (!WeakSelf.IsValid()) return;
+                    UAftertonePlatformSubsystem* Self = WeakSelf.Get();
+                    Self->bSteamQueryComplete = bSuccess;
+                    if (!bSuccess)
+                    {
+                        UE_LOG(LogTemp, Warning, TEXT("[AftertonePlatform] Steam QueryAchievements failed; keeping local ledger & pending backfill."));
+                        return;
+                    }
+
+                    IOnlineSubsystem* CurOSS = IOnlineSubsystem::Get(STEAM_SUBSYSTEM);
+                    if (CurOSS && CurOSS->GetAchievementsInterface().IsValid())
+                    {
+                        TArray<FOnlineAchievement> RemoteAchs;
+                        if (CurOSS->GetAchievementsInterface()->GetCachedAchievements(PlayerId, RemoteAchs) == EOnlineCachedResult::Success)
+                        {
+                            bool bMergedFromRemote = false;
+                            for (const FOnlineAchievement& RA : RemoteAchs)
+                            {
+                                const FName Aid(*RA.Id);
+                                if (RA.Progress >= 100.0 && FindAchievementDef(Aid))
+                                {
+                                    Self->SteamSyncedIds.Add(Aid);
+                                    if (!Self->UnlockedTimestampsUtc.Contains(Aid))
+                                    {
+                                        Self->UnlockedTimestampsUtc.Add(Aid, FDateTime::UtcNow().ToIso8601());
+                                        bMergedFromRemote = true;
+                                    }
+                                }
+                            }
+                            if (bMergedFromRemote && Self->ShouldPersistToDisk())
+                            {
+                                Self->SaveLedgerToDisk();
+                            }
+                        }
+                    }
+
+                    // Queue any locally unlocked achievements missing on Steam for backfill sync!
+                    for (const TPair<FName, FString>& Pair : Self->UnlockedTimestampsUtc)
+                    {
+                        if (!Self->SteamSyncedIds.Contains(Pair.Key))
+                        {
+                            Self->PendingSteamPushIds.Add(Pair.Key);
+                        }
+                    }
+                    Self->SyncPendingAchievementsToSteam();
+                }));
             return;
         }
     }
@@ -207,10 +297,18 @@ void UAftertonePlatformSubsystem::TryInitSteamBackend()
 #endif
 }
 
-void UAftertonePlatformSubsystem::TryPushSteamAchievement(FName AchievementId)
+void UAftertonePlatformSubsystem::SyncPendingAchievementsToSteam()
 {
 #if AFTERTONE_ENABLE_STEAMWORKS
-    if (!bSteamOnlineReady || AchievementId.IsNone()) return;
+    if (!bSteamOnlineReady || !bSteamQueryComplete || bSteamWriteInFlight || PendingSteamPushIds.Num() == 0)
+    {
+        return;
+    }
+    if (ShouldSuppressRemotePush())
+    {
+        return;
+    }
+
     IOnlineSubsystem* OSS = IOnlineSubsystem::Get(STEAM_SUBSYSTEM);
     if (!OSS) return;
     IOnlineIdentityPtr Identity = OSS->GetIdentityInterface();
@@ -219,9 +317,52 @@ void UAftertonePlatformSubsystem::TryPushSteamAchievement(FName AchievementId)
     const FUniqueNetIdPtr UserId = Identity->GetUniquePlayerId(0);
     if (!UserId.IsValid()) return;
 
+    TArray<FName> BatchIds = PendingSteamPushIds.Array();
     FOnlineAchievementsWriteRef WriteObj = MakeShared<FOnlineAchievementsWrite>();
-    WriteObj->SetFloatStat(AchievementId, 100.0f);
-    Achievements->WriteAchievements(*UserId, WriteObj);
+    for (const FName& Aid : BatchIds)
+    {
+        WriteObj->SetFloatStat(Aid, 100.0f);
+    }
+
+    bSteamWriteInFlight = true;
+    TWeakObjectPtr<UAftertonePlatformSubsystem> WeakSelf(this);
+    Achievements->WriteAchievements(
+        *UserId,
+        WriteObj,
+        FOnAchievementsWrittenDelegate::CreateLambda([WeakSelf, BatchIds](const FUniqueNetId&, bool bWasSuccessful)
+        {
+            if (!WeakSelf.IsValid()) return;
+            UAftertonePlatformSubsystem* Self = WeakSelf.Get();
+            Self->bSteamWriteInFlight = false;
+            if (bWasSuccessful)
+            {
+                for (const FName& Aid : BatchIds)
+                {
+                    Self->SteamSyncedIds.Add(Aid);
+                    Self->PendingSteamPushIds.Remove(Aid);
+                }
+                if (Self->PendingSteamPushIds.Num() > 0)
+                {
+                    Self->SyncPendingAchievementsToSteam();
+                }
+            }
+            else
+            {
+                UE_LOG(LogTemp, Warning, TEXT("[AftertonePlatform] Steam WriteAchievements failed for %d pending achievements; retained for retry."), BatchIds.Num());
+            }
+        }));
+#endif
+}
+
+void UAftertonePlatformSubsystem::TryPushSteamAchievement(FName AchievementId)
+{
+#if AFTERTONE_ENABLE_STEAMWORKS
+    if (AchievementId.IsNone() || ShouldSuppressRemotePush() || SteamSyncedIds.Contains(AchievementId))
+    {
+        return;
+    }
+    PendingSteamPushIds.Add(AchievementId);
+    SyncPendingAchievementsToSteam();
 #else
     (void)AchievementId;
 #endif
@@ -250,6 +391,8 @@ void UAftertonePlatformSubsystem::ClearLedgerPathOverride()
 void UAftertonePlatformSubsystem::ResetAllInMemoryForQA()
 {
     UnlockedTimestampsUtc.Empty();
+    PendingSteamPushIds.Empty();
+    bLedgerDirty = false;
 }
 
 bool UAftertonePlatformSubsystem::ShouldPersistToDisk() const
@@ -267,9 +410,21 @@ bool UAftertonePlatformSubsystem::ShouldPersistToDisk() const
     return true;
 }
 
+bool UAftertonePlatformSubsystem::AtomicReplaceFile(const FString& TmpPath, const FString& TargetPath)
+{
+#if PLATFORM_WINDOWS
+    return ::MoveFileExW(*TmpPath, *TargetPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    const FTCHARToUTF8 TmpUtf8(*TmpPath);
+    const FTCHARToUTF8 DstUtf8(*TargetPath);
+    return std::rename(TmpUtf8.Get(), DstUtf8.Get()) == 0;
+#endif
+}
+
 bool UAftertonePlatformSubsystem::LoadLedgerFromDisk()
 {
     UnlockedTimestampsUtc.Empty();
+    bLedgerDirty = false;
     const FString Path = GetActiveLedgerFilePath();
     FString Raw;
     if (!FFileHelper::LoadFileToString(Raw, *Path))
@@ -309,7 +464,7 @@ bool UAftertonePlatformSubsystem::LoadLedgerFromDisk()
     return true;
 }
 
-bool UAftertonePlatformSubsystem::SaveLedgerToDisk() const
+bool UAftertonePlatformSubsystem::SaveLedgerToDisk()
 {
     TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
     Root->SetNumberField(TEXT("schemaVersion"), 1);
@@ -329,6 +484,7 @@ bool UAftertonePlatformSubsystem::SaveLedgerToDisk() const
     const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OutJson);
     if (!FJsonSerializer::Serialize(Root, Writer))
     {
+        bLedgerDirty = true;
         return false;
     }
 
@@ -339,14 +495,26 @@ bool UAftertonePlatformSubsystem::SaveLedgerToDisk() const
     const FString TmpPath = FString::Printf(TEXT("%s.%u.tmp"), *Path, FPlatformProcess::GetCurrentProcessId());
     if (!FFileHelper::SaveStringToFile(OutJson, *TmpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
     {
+        bLedgerDirty = true;
         return false;
     }
-    if (!IFileManager::Get().Move(*Path, *TmpPath, /*bReplace=*/true, /*bEvenIfReadOnly=*/true, /*bAttributes=*/false, /*bDoNotReplaceExisting=*/false))
+    if (!AtomicReplaceFile(TmpPath, Path))
     {
         IFileManager::Get().Delete(*TmpPath, false, true);
+        bLedgerDirty = true;
         return false;
     }
+    bLedgerDirty = false;
     return true;
+}
+
+bool UAftertonePlatformSubsystem::FlushPendingLedgerSave()
+{
+    if (!bLedgerDirty || !ShouldPersistToDisk())
+    {
+        return !bLedgerDirty;
+    }
+    return SaveLedgerToDisk();
 }
 
 bool UAftertonePlatformSubsystem::UnlockAchievement(FName AchievementId)
@@ -358,7 +526,10 @@ bool UAftertonePlatformSubsystem::UnlockAchievement(FName AchievementId)
     }
     if (UnlockedTimestampsUtc.Contains(AchievementId))
     {
-        return false; // Strictly idempotent — never emit duplicate Toast or write!
+        // Retry dirty save or pending Steam push silently without ever re-emitting a Toast!
+        FlushPendingLedgerSave();
+        TryPushSteamAchievement(AchievementId);
+        return false;
     }
 
     const FString NowUtc = FDateTime::UtcNow().ToIso8601();
@@ -368,7 +539,7 @@ bool UAftertonePlatformSubsystem::UnlockAchievement(FName AchievementId)
     {
         if (!SaveLedgerToDisk())
         {
-            UE_LOG(LogTemp, Warning, TEXT("[AftertonePlatform] Failed to persist achievement ledger for %s"), *AchievementId.ToString());
+            UE_LOG(LogTemp, Warning, TEXT("[AftertonePlatform] Failed to persist achievement ledger for %s; marked dirty for retry."), *AchievementId.ToString());
         }
     }
 
@@ -395,8 +566,57 @@ FString UAftertonePlatformSubsystem::GetUnlockedTimestampUtc(FName AchievementId
 
 void UAftertonePlatformSubsystem::SyncFromStoryProgress(const UAftertoneStorySubsystem* Story)
 {
+    FlushPendingLedgerSave();
+    SyncPendingAchievementsToSteam();
     if (!Story) return;
 
+    // Backfill all deterministic achievements when loading legacy Save v5 slots or cross-run archives
+    if (Story->HasFlag(TEXT("awakened")))
+    {
+        UnlockAchievement(TEXT("ACH_WAKE_CENYAO"));
+    }
+    if (Story->GetUnlockedAcoustics().Num() >= 1 || Story->GetVoyageAcousticCount() >= 1)
+    {
+        UnlockAchievement(TEXT("ACH_FIRST_SONAR_ECHO"));
+    }
+    if (!Story->GetRoute().IsNone())
+    {
+        UnlockAchievement(TEXT("ACH_SINGLE_CELL_CHOICE"));
+    }
+    if (Story->HasFlag(TEXT("seal")))
+    {
+        UnlockAchievement(TEXT("ACH_COPPER_0017"));
+    }
+    if (Story->HasFlag(TEXT("voiceprint_matched")) || Story->HasFlag(TEXT("tape")))
+    {
+        UnlockAchievement(TEXT("ACH_VOICEPRINT_SYNC"));
+    }
+    if (Story->HasFlag(TEXT("pressure")))
+    {
+        UnlockAchievement(TEXT("ACH_HYD04_BALANCED"));
+    }
+    if (Story->HasFlag(TEXT("circuit")))
+    {
+        UnlockAchievement(TEXT("ACH_PWR06_ISOLATED"));
+    }
+    if (Story->HasFlag(TEXT("tapeFull")))
+    {
+        UnlockAchievement(TEXT("ACH_MAG09_UNREDACTED"));
+    }
+    if (Story->HasFlag(TEXT("uv_board")) && Story->HasFlag(TEXT("uv_whale")) && Story->HasFlag(TEXT("uv_clinic"))
+        && Story->HasFlag(TEXT("uv_pumps")) && Story->HasFlag(TEXT("uv_nursery")) && Story->HasFlag(TEXT("uv_archive")))
+    {
+        UnlockAchievement(TEXT("ACH_UV_FORENSICS_ALL"));
+    }
+    if (Story->GetSolvedDeduceCount() >= 4)
+    {
+        UnlockAchievement(TEXT("ACH_CONTRADICTION_MASTER"));
+    }
+    if (Story->HasFlag(TEXT("toy_radio_914")) && Story->HasFlag(TEXT("toy_radio_968"))
+        && Story->HasFlag(TEXT("toy_radio_1012")) && Story->HasFlag(TEXT("toy_radio_1066")))
+    {
+        UnlockAchievement(TEXT("ACH_RADIO_ARCHIVIST"));
+    }
     if (Story->GetUnlockedEndings().Num() >= 1)
     {
         UnlockAchievement(TEXT("ACH_FIRST_ARRIVAL"));
@@ -412,19 +632,5 @@ void UAftertonePlatformSubsystem::SyncFromStoryProgress(const UAftertoneStorySub
     if (Story->GetUnlockedEndings().Num() >= 7)
     {
         UnlockAchievement(TEXT("ACH_SEVEN_ECHOES_ALL"));
-    }
-    if (Story->HasFlag(TEXT("uv_board")) && Story->HasFlag(TEXT("uv_whale")) && Story->HasFlag(TEXT("uv_clinic"))
-        && Story->HasFlag(TEXT("uv_pumps")) && Story->HasFlag(TEXT("uv_nursery")) && Story->HasFlag(TEXT("uv_archive")))
-    {
-        UnlockAchievement(TEXT("ACH_UV_FORENSICS_ALL"));
-    }
-    if (Story->GetSolvedDeduceCount() >= 4)
-    {
-        UnlockAchievement(TEXT("ACH_CONTRADICTION_MASTER"));
-    }
-    if (Story->HasFlag(TEXT("toy_radio_914")) && Story->HasFlag(TEXT("toy_radio_968"))
-        && Story->HasFlag(TEXT("toy_radio_1012")) && Story->HasFlag(TEXT("toy_radio_1066")))
-    {
-        UnlockAchievement(TEXT("ACH_RADIO_ARCHIVIST"));
     }
 }

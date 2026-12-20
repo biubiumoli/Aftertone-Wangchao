@@ -28,6 +28,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "UnrealClient.h"
+#include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameUserSettings.h"
@@ -290,6 +291,66 @@ void AAftertoneClinicCharacter::BeginPlay()
     bIsAct1Level = MapName.Contains(TEXT("Act1"), ESearchCase::IgnoreCase);
     bIsMedicalLowerLevel = MapName.Contains(TEXT("Medical"), ESearchCase::IgnoreCase);
     bIsRelayUpperLevel = MapName.Contains(TEXT("Relay"), ESearchCase::IgnoreCase);
+
+    if (FSlateApplication::IsInitialized())
+    {
+        class FAftertoneInputDevicePreProcessor : public IInputProcessor
+        {
+        public:
+            explicit FAftertoneInputDevicePreProcessor(AAftertoneClinicCharacter* InOwner) : OwnerPtr(InOwner) {}
+            virtual void Tick(const float, FSlateApplication&, TSharedRef<ICursor>) override {}
+            virtual bool HandleKeyDownEvent(FSlateApplication&, const FKeyEvent& InKeyEvent) override
+            {
+                if (AAftertoneClinicCharacter* C = OwnerPtr.Get())
+                {
+                    if (InKeyEvent.GetKey().IsValid())
+                    {
+                        if (InKeyEvent.GetKey().IsGamepadKey())
+                        {
+                            C->SetActiveInputDevice(EAftertoneInputDevice::Gamepad);
+                        }
+                        else if (!C->IsSuppressingMouseDeviceSwitch())
+                        {
+                            C->SetActiveInputDevice(EAftertoneInputDevice::KeyboardMouse);
+                        }
+                    }
+                }
+                return false;
+            }
+            virtual bool HandleMouseMoveEvent(FSlateApplication&, const FPointerEvent& MouseEvent) override
+            {
+                if (AAftertoneClinicCharacter* C = OwnerPtr.Get())
+                {
+                    if (!C->IsSuppressingMouseDeviceSwitch() && C->IsGamepadActive())
+                    {
+                        const FVector2D CurPos = MouseEvent.GetScreenSpacePosition();
+                        const FVector2D Delta = MouseEvent.GetCursorDelta();
+                        // Distinguish genuine physical mouse move from OS SetCursorPos warp echo
+                        if (Delta.SizeSquared() >= 9.0f && FVector2D::Distance(CurPos, C->GetLastVirtualCursorScreenPos()) > 4.0f)
+                        {
+                            C->SetActiveInputDevice(EAftertoneInputDevice::KeyboardMouse);
+                        }
+                    }
+                }
+                return false;
+            }
+            virtual bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent&) override
+            {
+                if (AAftertoneClinicCharacter* C = OwnerPtr.Get())
+                {
+                    if (!C->IsSuppressingMouseDeviceSwitch())
+                    {
+                        C->SetActiveInputDevice(EAftertoneInputDevice::KeyboardMouse);
+                    }
+                }
+                return false;
+            }
+        private:
+            TWeakObjectPtr<AAftertoneClinicCharacter> OwnerPtr;
+        };
+        SlateInputDeviceMonitor = MakeShared<FAftertoneInputDevicePreProcessor>(this);
+        FSlateApplication::Get().RegisterInputPreProcessor(SlateInputDeviceMonitor);
+    }
 
     if (UGameInstance* GI = GetGameInstance())
     {
@@ -1282,6 +1343,7 @@ void AAftertoneClinicCharacter::SkipIntroFilm()
 void AAftertoneClinicCharacter::ResumeFromPauseMenu()
 {
     if (!bPauseMenuOpen) return;
+    ResetTransientGamepadStates();
     bPauseMenuOpen = false;
     SyncCinemaPauseState(bCinemaPausedRequested || ShouldPauseCinemaPlayback());
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
@@ -1406,6 +1468,7 @@ void AAftertoneClinicCharacter::OpenSettingsMenu(int32 TabIdx)
 void AAftertoneClinicCharacter::CloseSettingsMenu()
 {
     if (!bSettingsMenuOpen) return;
+    ResetTransientGamepadStates();
     bSettingsMenuOpen = false;
     PendingRebindAction = NAME_None;
     FAftertoneUserSettingsStore::Save(UserPrefs);
@@ -1531,6 +1594,24 @@ bool AAftertoneClinicCharacter::ResolveVirtualCursorScreenPos(FVector2D& OutScre
         FMath::Clamp(VirtualCursorNormPos.Y, 0.01f, 0.99f) * LocalSize.Y);
     OutScreenPos = Geo.LocalToAbsolute(LocalPos);
     return true;
+}
+
+void AAftertoneClinicCharacter::ResetTransientGamepadStates()
+{
+    if (bVirtualCursorLeftDown)
+    {
+        DispatchVirtualCursorClick(false);
+        bVirtualCursorLeftDown = false;
+    }
+    if (bGamepadLTDown)
+    {
+        bGamepadLTDown = false;
+        bZoomInspect = false;
+    }
+    if (bGamepadRTDown)
+    {
+        bGamepadRTDown = false;
+    }
 }
 
 void AAftertoneClinicCharacter::SetVirtualCursorNormPos(const FVector2D& NormPos, bool bSyncSlate)
@@ -1939,6 +2020,12 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
         FSlateApplication::Get().OnApplicationActivationStateChanged().Remove(AppActivationDelegateHandle);
         AppActivationDelegateHandle.Reset();
     }
+    if (SlateInputDeviceMonitor.IsValid() && FSlateApplication::IsInitialized())
+    {
+        FSlateApplication::Get().UnregisterInputPreProcessor(SlateInputDeviceMonitor);
+        SlateInputDeviceMonitor.Reset();
+    }
+    ResetTransientGamepadStates();
 
     GetWorldTimerManager().ClearTimer(OpeningKnockTimer);
     GetWorldTimerManager().ClearTimer(IntroFilmFallbackTimer);
@@ -2403,10 +2490,17 @@ void AAftertoneClinicCharacter::UpdateGamepadSystems(float DeltaSeconds)
         SetActiveInputDevice(EAftertoneInputDevice::Gamepad);
     }
 
-    const float Dt = FMath::Clamp(DeltaSeconds, 0.f, 0.05f);
+    const float Dt = FMath::Clamp(DeltaSeconds, 0.f, 0.10f);
     const float Sens = FMath::Clamp(UserPrefs.GamepadSensitivity, 0.30f, 2.50f);
 
-    if (IsPointerUiOpenForGamepad())
+    const bool bPointerNow = IsPointerUiOpenForGamepad();
+    if (bWasPointerUiForGamepad && !bPointerNow)
+    {
+        ResetTransientGamepadStates();
+    }
+    bWasPointerUiForGamepad = bPointerNow;
+
+    if (bPointerNow)
     {
         if (!LeftStick.IsNearlyZero())
         {
@@ -3128,6 +3222,7 @@ void AAftertoneClinicCharacter::HandleMajorDecision(FName DecisionId)
 void AAftertoneClinicCharacter::OnRequestTravel(FName TargetMapName)
 {
     if (IsTravelLocked()) return;
+    ResetTransientGamepadStates();
 
     GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
     GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
@@ -4098,6 +4193,7 @@ void AAftertoneClinicCharacter::HandleEscapePressed()
 
 void AAftertoneClinicCharacter::HandleCancelOrBack()
 {
+    ResetTransientGamepadStates();
     if (Story && Story->IsEndingActive())
     {
         if (Story->GetEndingReport().bPlayingFilm)
@@ -4235,6 +4331,7 @@ void AAftertoneClinicCharacter::OpenPropInspect(EAftertoneInspectProp Prop)
 
 void AAftertoneClinicCharacter::ClosePropInspect()
 {
+    ResetTransientGamepadStates();
     ActiveInspectProp = EAftertoneInspectProp::None;
     CurrentPaperTiltReveal = 0.f;
     SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.f);
@@ -7026,6 +7123,7 @@ void AAftertoneClinicCharacter::HandleApplicationActivationChanged(bool bIsActiv
 
     if (!bIsActive)
     {
+        ResetTransientGamepadStates();
         // Cancel every active physical hold, console hold, key-rebind listener, zoom/crouch & mouse capture so Alt+Tab never sticks or auto-commits!
         if (IsPhysicalHoldActive())
         {

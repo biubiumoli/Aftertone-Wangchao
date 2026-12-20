@@ -27,6 +27,14 @@ EN_JSON = os.path.join(REPO, "Content", "Localization", "en.json")
 CINEMA_SUBS_JSON = os.path.join(REPO, "Content", "Localization", "cinema_subtitles.json")
 PLATFORM_CPP = os.path.join(REPO, "Source", "AftertoneUE", "AftertonePlatformSubsystem.cpp")
 STEAM_VDF = os.path.join(REPO, "Config", "Steam", "steam_achievements_schema.vdf")
+STEAM_INI_TEMPLATE = os.path.join(REPO, "Config", "Steam", "SteamEngine.ini.template")
+STEAM_CHECKLIST = os.path.join(REPO, "Config", "Steam", "STEAM_RELEASE_CHECKLIST.md")
+CLOUD_SAVE_FILES = (
+    "aftertone_slot0.json",
+    "aftertone_endings.json",
+    "aftertone_acoustics.json",
+    "aftertone_achievements.json",
+)
 
 REQUIRED_CINEMA_FILMS = (
     "intro", "allhands", "lifeline", "nursery",
@@ -430,6 +438,36 @@ def validate_steam_achievements_parity(en_table: dict):
                 errors.append(f"{aid}: english description mismatch en.json={en_desc!r} vs VDF={vi['en_desc']!r}")
             if CJK_RE.search(vi['en_name']) or CJK_RE.search(vi['en_desc']):
                 errors.append(f"{aid}: CJK leak inside VDF english field")
+
+    # Validate Config/Steam/SteamEngine.ini.template (16 exact Achievement_0..15_Id mappings + zero bogus SteamNetDriver!)
+    if not os.path.exists(STEAM_INI_TEMPLATE):
+        errors.append(f"Missing SteamEngine.ini.template: {STEAM_INI_TEMPLATE}")
+    else:
+        ini_raw = open(STEAM_INI_TEMPLATE, 'r', encoding='utf-8').read()
+        if 'NetConnectionClassName="OnlineSubsystemSteam.SteamNetDriver"' in ini_raw:
+            errors.append("SteamEngine.ini.template contains invalid NetConnectionClassName=\"OnlineSubsystemSteam.SteamNetDriver\"")
+        if '[OnlineSubsystemSteam]' not in ini_raw:
+            errors.append("SteamEngine.ini.template missing [OnlineSubsystemSteam] section")
+        ini_map = {}
+        for m in re.finditer(r'^\s*Achievement_(\d+)_Id\s*=\s*([A-Z0-9_]+)\s*$', ini_raw, re.M):
+            ini_map[int(m.group(1))] = m.group(2)
+        if len(ini_map) != len(cpp_items):
+            errors.append(f"SteamEngine.ini.template has {len(ini_map)} Achievement_N_Id entries (expected {len(cpp_items)})")
+        else:
+            for idx, ci in enumerate(cpp_items):
+                got = ini_map.get(idx)
+                if got != ci['id']:
+                    errors.append(f"SteamEngine.ini.template Achievement_{idx}_Id={got!r} != C++ {ci['id']!r}")
+
+    # Validate Config/Steam/STEAM_RELEASE_CHECKLIST.md exists and documents all 4 Auto-Cloud save files
+    if not os.path.exists(STEAM_CHECKLIST):
+        errors.append(f"Missing STEAM_RELEASE_CHECKLIST.md: {STEAM_CHECKLIST}")
+    else:
+        chk_raw = open(STEAM_CHECKLIST, 'r', encoding='utf-8').read()
+        for cf in CLOUD_SAVE_FILES:
+            if cf not in chk_raw:
+                errors.append(f"STEAM_RELEASE_CHECKLIST.md missing required Auto-Cloud file {cf!r}")
+
     return len(cpp_items), len(vdf_items), errors
 
 

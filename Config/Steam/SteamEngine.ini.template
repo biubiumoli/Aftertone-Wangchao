@@ -8,10 +8,8 @@
 ;      enable the OnlineSubsystemSteam plugin in AftertoneUE.uproject, merge
 ;      the blocks below into Config/DefaultEngine.ini, and replace 480 with the
 ;      assigned production Steam AppID.
+;   3. Single-player achievement sync does NOT require SteamNetDriver.
 ; =============================================================================
-
-[/Script/Engine.GameEngine]
-+NetDriverDefinitions=(DefName="GameNetDriver",DriverClassName="OnlineSubsystemSteam.SteamNetDriver",DriverClassNameFallback="OnlineSubsystemUtils.IpNetDriver")
 
 [OnlineSubsystem]
 DefaultPlatformService=Steam
@@ -25,5 +23,20 @@ bUseSteamNetworking=false
 ; Keep false so standalone QA / offline launch gracefully falls back to LocalLedger
 bRelaunchInSteam=false
 
-[/Script/OnlineSubsystemSteam.SteamNetDriver]
-NetConnectionClassName="OnlineSubsystemSteam.SteamNetDriver"
+; UE FOnlineAchievementsSteam ID mappings (16/16 exact parity with UAftertonePlatformSubsystem)
+Achievement_0_Id=ACH_WAKE_CENYAO
+Achievement_1_Id=ACH_FIRST_SONAR_ECHO
+Achievement_2_Id=ACH_SINGLE_CELL_CHOICE
+Achievement_3_Id=ACH_COPPER_0017
+Achievement_4_Id=ACH_VOICEPRINT_SYNC
+Achievement_5_Id=ACH_HYD04_BALANCED
+Achievement_6_Id=ACH_PWR06_ISOLATED
+Achievement_7_Id=ACH_MAG09_UNREDACTED
+Achievement_8_Id=ACH_UV_FORENSICS_ALL
+Achievement_9_Id=ACH_CONTRADICTION_MASTER
+Achievement_10_Id=ACH_RADIO_ARCHIVIST
+Achievement_11_Id=ACH_FIRST_ARRIVAL
+Achievement_12_Id=ACH_TRUE_ALLHANDS
+Achievement_13_Id=ACH_FERRY_NURSERY
+Achievement_14_Id=ACH_SEVEN_ECHOES_ALL
+Achievement_15_Id=ACH_NO_HINT_DETECTIVE

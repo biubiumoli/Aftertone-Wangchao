@@ -5,9 +5,9 @@
 1. Default builds (`AFTERTONE_ENABLE_STEAMWORKS=0`) link zero Steamworks libraries, never call `SteamAPI_RestartAppIfNecessary`, and persist achievements cleanly to the local atomic ledger `Saved/SaveGames/aftertone_achievements.json`.
 2. Steam Depot builds activate Steamworks by:
    - Enabling `OnlineSubsystem` and `OnlineSubsystemSteam` in `AftertoneUE.uproject`.
-   - Merging `Config/Steam/SteamEngine.ini.template` into `Config/DefaultEngine.ini` with the assigned production `SteamDevAppId`.
+   - Merging `Config/Steam/SteamEngine.ini.template` (including all 16 `Achievement_0_Id` .. `Achievement_15_Id` mappings required by UE `FOnlineAchievementsSteam`) into `Config/DefaultEngine.ini` with the assigned production `SteamDevAppId`.
    - Building with environment variable `AFTERTONE_ENABLE_STEAMWORKS=1` (or UBT `-Define:AFTERTONE_ENABLE_STEAMWORKS=1`).
-3. Upload `Config/Steam/steam_achievements_schema.vdf` in Steamworks Partner -> Technical Tools -> Stats & Achievements, then verify all 16 API IDs match `UAftertonePlatformSubsystem::GetAchievementCatalog()` via `python3 Scripts/validate_localization.py --validate`.
+3. Configure the 16 achievements in Steamworks Partner -> Technical Tools -> Stats & Achievements (using `Config/Steam/steam_achievements_schema.vdf` as the canonical localized reference, entering via the Partner web editor or CSV/localization bulk import, then uploading unlocked/locked 64×64 icons and publishing Steamworks changes). Verify 16/16 exact parity across C++, VDF, `SteamEngine.ini.template`, and `en.json` via `python3 Scripts/validate_localization.py --validate`.
 
 ## 2. Steam Auto-Cloud Save Mapping (4 Independent JSON Files)
 

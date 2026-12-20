@@ -16,6 +16,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
 #include "MediaPlayer.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -4577,7 +4578,22 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             bLockFovForABCapture = false;
             bMinimalHud = false;
 
-            // 1. Verify Steamworks isolation & Auto-Cloud 4-file contract
+            // 1. Verify exact requested viewport resolution (e.g. 1280x800 Steam Deck or 1600x900 Desktop)
+            int32 ReqW = 0, ReqH = 0;
+            FParse::Value(FCommandLine::Get(), TEXT("ResX="), ReqW);
+            FParse::Value(FCommandLine::Get(), TEXT("ResY="), ReqH);
+            if (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport && ReqW > 0 && ReqH > 0)
+            {
+                const FIntPoint ActualSz = GEngine->GameViewport->Viewport->GetSizeXY();
+                if (ActualSz.X != ReqW || ActualSz.Y != ReqH)
+                {
+                    CleanupC4Temp();
+                    QAFail(FString::Printf(TEXT("c4_viewport_res_mismatch_got=%dx%d_req=%dx%d"), ActualSz.X, ActualSz.Y, ReqW, ReqH));
+                    return;
+                }
+            }
+
+            // 2. Verify Steamworks isolation, QA remote push guard & Auto-Cloud 4-file contract
             if (UAftertonePlatformSubsystem::GetTotalAchievementCount() != 16)
             {
                 CleanupC4Temp();
@@ -4594,6 +4610,12 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             {
                 CleanupC4Temp();
                 QAFail(TEXT("c4_steamworks_unexpectedly_enabled_in_offline_build"));
+                return;
+            }
+            if (!Plat->ShouldSuppressRemotePush())
+            {
+                CleanupC4Temp();
+                QAFail(TEXT("c4_qa_remote_push_not_suppressed"));
                 return;
             }
             if (Plat->GetActiveBackendName() != TEXT("LocalLedger"))
@@ -4740,8 +4762,27 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 65 && QAStageTimer >= 0.30f)
         {
-            // Switch to Tab 3 (Keybinds + Gamepad Layout) via real RB gamepad button!
-            HandleGamepadButtonPressed(EKeys::Gamepad_RightShoulder);
+            // REAL Slate Virtual Cursor Click: aim virtual cursor at Tab 3 (Keybinds) SButton center & click with real Gamepad A!
+            FVector2D Tab3Screen = FVector2D::ZeroVector;
+            if (!HudWidget->GetSettingsTabButtonScreenCenter(3, Tab3Screen)
+                || !GEngine || !GEngine->GameViewport || !GEngine->GameViewport->GetGameViewportWidget().IsValid())
+            {
+                CleanupC4Temp();
+                QAFail(TEXT("c4_settings_tab3_btn_geometry_unavailable"));
+                return;
+            }
+            const FGeometry VpGeo = GEngine->GameViewport->GetGameViewportWidget()->GetCachedGeometry();
+            const FVector2D VpSz = VpGeo.GetLocalSize();
+            if (VpSz.X <= 1.f || VpSz.Y <= 1.f)
+            {
+                CleanupC4Temp();
+                QAFail(TEXT("c4_viewport_geo_invalid"));
+                return;
+            }
+            const FVector2D LocalBtn = VpGeo.AbsoluteToLocal(Tab3Screen);
+            SetVirtualCursorNormPos(FVector2D(LocalBtn.X / VpSz.X, LocalBtn.Y / VpSz.Y), true);
+            HandleGamepadButtonPressed(EKeys::Gamepad_FaceButton_Bottom);
+            HandleGamepadButtonReleased(EKeys::Gamepad_FaceButton_Bottom);
             QAStage = 7;
             QAStageTimer = 0.f;
         }
@@ -4750,18 +4791,39 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             if (!IsSettingsMenuOpen() || GetSettingsActiveTab() != 3)
             {
                 CleanupC4Temp();
-                QAFail(FString::Printf(TEXT("c4_rb_settings_tab_switch_failed_tab=%d"), GetSettingsActiveTab()));
+                QAFail(FString::Printf(TEXT("c4_vcursor_slate_click_tab3_failed_tab=%d"), GetSettingsActiveTab()));
                 return;
             }
             if (!AuditC4Ui(TEXT("04_settings_keybinds_deck"))) return;
             QATakeShot(TEXT("04_settings_keybinds_deck"));
-            QAStage = 75; // Wait >=0.30s for async screenshot readback BEFORE closing Settings!
+            QAStage = 75; // Wait >=0.30s for async screenshot readback BEFORE testing mouse hot-switch & closing Settings!
             QAStageTimer = 0.f;
         }
         else if (QAStage == 75 && QAStageTimer >= 0.30f)
         {
-            // Close Settings via real B gamepad button!
-            HandleGamepadButtonPressed(EKeys::Gamepad_FaceButton_Right);
+            // Verify real OS mouse move in pointer UI switches Gamepad -> KeyboardMouse immediately via IInputProcessor!
+            if (FSlateApplication::IsInitialized())
+            {
+                const FVector2D BasePos = GetLastVirtualCursorScreenPos();
+                const FVector2D MovedPos = BasePos + FVector2D(28.f, 14.f);
+                const FPointerEvent RealMouseEvt(0, MovedPos, BasePos, TSet<FKey>(), EKeys::Invalid, 0.f, FModifierKeysState());
+                FSlateApplication::Get().ProcessMouseMoveEvent(RealMouseEvt, false);
+            }
+            if (IsGamepadActive())
+            {
+                CleanupC4Temp();
+                QAFail(TEXT("c4_real_mouse_move_in_ui_did_not_switch_to_kbm"));
+                return;
+            }
+            // Close Settings via real B gamepad button (also switches back to Gamepad cleanly!)
+            HandleDynamicKeyPressed(EKeys::Gamepad_FaceButton_Right);
+            HandleDynamicKeyReleased(EKeys::Gamepad_FaceButton_Right);
+            if (!IsGamepadActive())
+            {
+                CleanupC4Temp();
+                QAFail(TEXT("c4_b_button_did_not_switch_back_to_gamepad"));
+                return;
+            }
             QAStage = 8;
             QAStageTimer = 0.f;
         }
@@ -4774,7 +4836,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 return;
             }
 
-            // Test D-Pad dialogue choice selection + A commit + B cancel armed hold!
+            // Test D-Pad dialogue choice selection + A arm + B cancel armed hold!
             Story->TriggerInteract(TEXT("distributor"));
             if (!Story->HasActiveDialogue() || Story->GetActiveDialogue().Choices.Num() < 2)
             {
@@ -4802,7 +4864,6 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 QAFail(FString::Printf(TEXT("c4_dpad_up_failed_idx=%d"), GetSelectedDialogueChoiceIdx()));
                 return;
             }
-            // Submit highlighted choice with A -> arms distributor physical hold -> cancel cleanly with B
             HandleGamepadButtonPressed(EKeys::Gamepad_FaceButton_Bottom);
             HandleGamepadButtonReleased(EKeys::Gamepad_FaceButton_Bottom);
             if (!IsPhysicalHoldActive())
@@ -4819,63 +4880,100 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 return;
             }
 
-            // Trigger 4 real achievements + test idempotency + atomic disk round-trip + live Achievement Toast!
+            // Now re-arm distributor & HOLD real Gamepad A all the way to physical commit -> naturally unlocks ACH_SINGLE_CELL_CHOICE & pops real Gold Toast!
+            Story->TriggerInteract(TEXT("distributor"));
+            HandleGamepadButtonPressed(EKeys::Gamepad_FaceButton_Bottom);
+            HandleGamepadButtonReleased(EKeys::Gamepad_FaceButton_Bottom);
+            if (!IsPhysicalHoldActive())
+            {
+                CleanupC4Temp();
+                QAFail(TEXT("c4_rearm_hold_failed"));
+                return;
+            }
+            HandleGamepadButtonPressed(EKeys::Gamepad_FaceButton_Bottom); // Hold A down!
+            QAStage = 85;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 85 && QAStageTimer >= 0.45f)
+        {
+            // Mid-hold verification: real Gamepad A must advance HoldHud.Progress monotonically!
+            if (!HoldHud.bHolding || HoldHud.Progress < 0.18f)
+            {
+                HandleGamepadButtonReleased(EKeys::Gamepad_FaceButton_Bottom);
+                CleanupC4Temp();
+                QAFail(FString::Printf(TEXT("c4_hold_a_did_not_advance_holding=%d_prog=%.2f"), HoldHud.bHolding ? 1 : 0, HoldHud.Progress));
+                return;
+            }
+            QAStage = 86;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 86 && QAStageTimer >= 1.35f)
+        {
+            HandleGamepadButtonReleased(EKeys::Gamepad_FaceButton_Bottom);
+            if (IsPhysicalHoldActive() || Story->GetRoute() != TEXT("medical"))
+            {
+                CleanupC4Temp();
+                QAFail(FString::Printf(TEXT("c4_hold_a_did_not_commit_route=%s_hold=%d"), *Story->GetRoute().ToString(), IsPhysicalHoldActive() ? 1 : 0));
+                return;
+            }
+            if (!Plat->IsAchievementUnlocked(TEXT("ACH_SINGLE_CELL_CHOICE")))
+            {
+                CleanupC4Temp();
+                QAFail(TEXT("c4_event_ach_single_cell_not_unlocked"));
+                return;
+            }
+            // Dismiss story reply card ONLY; leave the genuine event-driven Achievement Toast untouched for 05_achievement_toast_live!
+            Story->DismissDialogue(true);
+            QASetLockedCam(FVector(-60.f, 20.f, 92.f), FVector(128.f, 20.f, 135.f));
+            QAStage = 9;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 9 && QAStageTimer >= 0.45f)
+        {
+            // Assert Achievement Toast appeared strictly via real gameplay event (NO manual PushAchievementToast!)
+            if (!HudWidget->IsAchievementToastVisible())
+            {
+                CleanupC4Temp();
+                QAFail(TEXT("c4_event_driven_ach_toast_not_visible"));
+                return;
+            }
+            if (!AuditC4Ui(TEXT("05_achievement_toast_live"))) return;
+            QATakeShot(TEXT("05_achievement_toast_live"));
+            QAStage = 95; // Wait >=0.30s for async screenshot readback BEFORE unlocking additional stories & opening Journal!
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 95 && QAStageTimer >= 0.30f)
+        {
+            // Unlock 3 more real story achievements + verify idempotency + true OS-atomic disk round-trip!
             Story->MarkCenYaoAwakened();
             Story->DismissDialogue(true);
             Story->CommitCopperSealRubbing();
-            Story->UnlockPlatformAchievement(TEXT("ACH_FIRST_SONAR_ECHO"));
-            const bool bFirstVoice = Story->UnlockPlatformAchievement(TEXT("ACH_VOICEPRINT_SYNC"));
-            const bool bDupVoice = Story->UnlockPlatformAchievement(TEXT("ACH_VOICEPRINT_SYNC"));
-            if (!bFirstVoice || bDupVoice)
+            const bool bFirstSonar = Story->UnlockPlatformAchievement(TEXT("ACH_FIRST_SONAR_ECHO"));
+            const bool bDupCell = Story->UnlockPlatformAchievement(TEXT("ACH_SINGLE_CELL_CHOICE"));
+            if (!bFirstSonar || bDupCell)
             {
                 CleanupC4Temp();
-                QAFail(FString::Printf(TEXT("c4_ach_idempotency_failed_first=%d_dup=%d"), bFirstVoice ? 1 : 0, bDupVoice ? 1 : 0));
+                QAFail(FString::Printf(TEXT("c4_ach_idempotency_failed_first=%d_dup=%d"), bFirstSonar ? 1 : 0, bDupCell ? 1 : 0));
                 return;
             }
-            if (Plat->GetUnlockedAchievementCount() != 4)
+            if (Plat->GetUnlockedAchievementCount() != 4 || Plat->IsLedgerDirty())
             {
                 CleanupC4Temp();
-                QAFail(FString::Printf(TEXT("c4_ach_count_before_reload_%d"), Plat->GetUnlockedAchievementCount()));
+                QAFail(FString::Printf(TEXT("c4_ach_count_or_dirty_%d_dirty=%d"), Plat->GetUnlockedAchievementCount(), Plat->IsLedgerDirty() ? 1 : 0));
                 return;
             }
-
-            // Atomic disk persistence round-trip verification
             Plat->ResetAllInMemoryForQA();
             if (!Plat->LoadLedgerFromDisk() || Plat->GetUnlockedAchievementCount() != 4
+                || !Plat->IsAchievementUnlocked(TEXT("ACH_SINGLE_CELL_CHOICE"))
                 || !Plat->IsAchievementUnlocked(TEXT("ACH_WAKE_CENYAO"))
                 || !Plat->IsAchievementUnlocked(TEXT("ACH_COPPER_0017"))
-                || !Plat->IsAchievementUnlocked(TEXT("ACH_FIRST_SONAR_ECHO"))
-                || !Plat->IsAchievementUnlocked(TEXT("ACH_VOICEPRINT_SYNC")))
+                || !Plat->IsAchievementUnlocked(TEXT("ACH_FIRST_SONAR_ECHO")))
             {
                 CleanupC4Temp();
                 QAFail(FString::Printf(TEXT("c4_ach_disk_roundtrip_failed_count=%d"), Plat->GetUnlockedAchievementCount()));
                 return;
             }
 
-            // Re-present the freshly unlocked Achievement Toast for crisp visual + anti-overlap audit
-            if (const FAftertoneAchievementDef* VoiceDef = UAftertonePlatformSubsystem::FindAchievementDef(TEXT("ACH_VOICEPRINT_SYNC")))
-            {
-                HudWidget->ClearTransientBanners();
-                HudWidget->PushAchievementToast(VoiceDef->CanonicalTitle, VoiceDef->CanonicalDescription);
-            }
-            QAStage = 9;
-            QAStageTimer = 0.f;
-        }
-        else if (QAStage == 9 && QAStageTimer >= 0.45f)
-        {
-            if (!HudWidget->IsAchievementToastVisible())
-            {
-                CleanupC4Temp();
-                QAFail(TEXT("c4_ach_toast_not_visible"));
-                return;
-            }
-            if (!AuditC4Ui(TEXT("05_achievement_toast_live"))) return;
-            QATakeShot(TEXT("05_achievement_toast_live"));
-            QAStage = 95; // Wait >=0.30s for async screenshot readback BEFORE clearing Toast & opening Journal!
-            QAStageTimer = 0.f;
-        }
-        else if (QAStage == 95 && QAStageTimer >= 0.30f)
-        {
             // Open Journal with real View button, then press LB to wrap cleanly to Tab 4 (Achievements 4/16)!
             HudWidget->ClearTransientBanners();
             HandleGamepadButtonPressed(EKeys::Gamepad_Special_Left);
@@ -4903,7 +5001,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             CleanupC4Temp();
             QAPass(FString::Printf(
-                TEXT("res=%dx%d lang=%s pad_switch=1 vcursor_moved=1 rstick_look=1 dpad_choice=1 sens_roundtrip=1 ach_unlocked=4/16 ach_idempotent=1 ach_disk_roundtrip=1 cloud_files=4 steam_compiled=0 overlap=0 oob=0 cjk_leaks=0"),
+                TEXT("res=%dx%d lang=%s pad_switch=1 ui_mouse_hotswitch=1 vcursor_slate_click=1 rstick_look=1 dpad_choice=1 hold_a_commit=1 sens_roundtrip=1 event_ach_toast=1 ach_unlocked=4/16 ach_idempotent=1 ach_disk_roundtrip=1 remote_suppressed=1 cloud_files=4 steam_compiled=0 overlap=0 oob=0 cjk_leaks=0"),
                 ResW, ResH, *TargetLang));
             QAStage = 11;
             QAStageTimer = 0.f;

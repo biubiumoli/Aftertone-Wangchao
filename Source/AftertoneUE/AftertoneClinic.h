@@ -9,6 +9,7 @@
 
 class AAftertoneInteractableActor;
 class ALevelSequenceActor;
+class IInputProcessor;
 class SAftertoneHUD;
 class UAnimSequence;
 class UAftertonePlatformSubsystem;
@@ -139,6 +140,9 @@ public:
     bool SubmitSelectedDialogueChoice();
     bool IsGamepadVirtualCursorVisible() const;
     FVector2D GetVirtualCursorNormPos() const { return VirtualCursorNormPos; }
+    FVector2D GetLastVirtualCursorScreenPos() const { return LastVirtualCursorScreenPos; }
+    bool IsSuppressingMouseDeviceSwitch() const { return bSuppressMouseDeviceSwitch; }
+    void ResetTransientGamepadStates();
     void SetVirtualCursorNormPos(const FVector2D& NormPos, bool bSyncSlate = true);
     bool DispatchVirtualCursorClick(bool bPressed);
     void QAInjectGamepadStick(const FVector2D& LeftStick, const FVector2D& RightStick);
@@ -982,7 +986,9 @@ private:
     bool bVirtualCursorLeftDown = false;
     bool bGamepadLTDown = false;
     bool bGamepadRTDown = false;
+    bool bWasPointerUiForGamepad = false;
     bool bSuppressMouseDeviceSwitch = false;
+    TSharedPtr<IInputProcessor> SlateInputDeviceMonitor;
     bool bQAOverrideGamepadSticks = false;
     FVector2D QAGamepadLeftStick = FVector2D::ZeroVector;
     FVector2D QAGamepadRightStick = FVector2D::ZeroVector;

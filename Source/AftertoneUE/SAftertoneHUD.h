@@ -44,6 +44,7 @@ public:
     void OpenJournalOnTab(int32 TabIdx);
     void StepJournalTab(int32 Delta);
     int32 GetActiveJournalTab() const { return ActiveJournalTab; }
+    bool GetSettingsTabButtonScreenCenter(int32 TabIdx, FVector2D& OutScreenPos) const;
     bool ClickDeduceCardFromQA(FName CardId);
     bool IsEchoBannerTopDocked() const;
     int32 GetSettingsRebuildCount() const { return SettingsRebuildCount; }
@@ -142,6 +143,7 @@ private:
     TSharedPtr<SWidget> CinemaTitleSubWidget;
     TSharedPtr<SWidget> CinemaFooterTextWidget;
     TSharedPtr<SWidget> CinemaSkipButtonWidget;
+    TSharedPtr<SWidget> SettingsTabButtons[4];
 
     FSlateBrush EndingVideoBrush;
 

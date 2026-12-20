@@ -103,7 +103,6 @@
   "按 [Space / E / Esc] 收起字幕": "[Space / E / Esc] Dismiss",
   "边走边听 · [空格] 提前收起": "Walk & Listen · [Space] Dismiss",
   "阿澄的调查板 // 望潮号航行核查与声纹档案": "A-CHENG'S BOARD // Wangchao Log",
-  "[Tab / Esc] 关闭   [F5] 保存   [F9] 读取": "[Tab / Esc] Close   [F5] Save   [F9] Load",
   "A 路：低温诊疗室已供电（货运井离线）": "Route A: Cryo Clinic Powered (Lift Shaft Offline)",
   "B 路：货运升降井已供电（冷眠维持）": "Route B: Lift Shaft Powered (Cryo Standby)",
   "主配电台尚未烧结抉择": "Main Fuse Choice Pending",
@@ -2025,7 +2024,6 @@
   "按 [A / B] 收起字幕": "Press [A / B] to dismiss",
   "成就（%d / 16）": "Achievements (%d/16)",
   "[D-Pad ↑↓] 切换选项  ·  [A] 确认选择": "[D-Pad Up/Down] Select  ·  [A] Confirm",
-  "航程成就进度：%d / %d  ｜  持久化后端：%s  ｜  云存档文件：%d 份": "Voyage Achievements: %d / %d  |  Backend: %s  |  Cloud Save Files: %d",
   "隐藏剧情成就": "Hidden Story Achievement",
   "达成特定剧情分支条件后自动解锁并显示完整记录。": "Unlock by discovering the corresponding story branch to reveal full details.",
   "未解锁": "LOCKED",
@@ -2033,5 +2031,11 @@
   "跳过序幕 → 登舱望潮号气闸 [A / Menu]": "Skip Prologue -> Board Wangchao Airlock [A / Menu]",
   "手柄摇杆灵敏度 · GAMEPAD": "Gamepad Stick Sensitivity",
   "手柄 / STEAM DECK 布局（插入手柄自动切换按钮提示）": "GAMEPAD / STEAM DECK LAYOUT (Auto-switches prompts on controller input)",
-  "左摇杆 移动/虚拟光标 · 右摇杆 视角 · A 交互/确认/长按 · B 返回/下蹲 · X 白光 · Y UV · LB/RB 拾音/录音/切页 · LT/RT 推镜/操作 · D-Pad 选对话/调频 · View 调查板 · Menu 菜单 · L3 工牌 · R3 极简HUD": "L-Stick Move/Cursor · R-Stick Look · A Interact/Confirm/Hold · B Back/Crouch · X Light · Y UV · LB/RB Mic/Rec/Tabs · LT/RT Zoom/Action · D-Pad Choices/Radio · View Board · Menu Pause · L3 Badge · R3 HUD"
+  "左摇杆 移动/虚拟光标 · 右摇杆 视角 · A 交互/确认/长按 · B 返回/下蹲 · X 白光 · Y UV · LB/RB 拾音/录音/切页 · LT/RT 推镜/操作 · D-Pad 选对话/调频 · View 调查板 · Menu 菜单 · L3 工牌 · R3 极简HUD": "L-Stick Move/Cursor · R-Stick Look · A Interact/Confirm/Hold · B Back/Crouch · X Light · Y UV · LB/RB Mic/Rec/Tabs · LT/RT Zoom/Action · D-Pad Choices/Radio · View Board · Menu Pause · L3 Badge · R3 HUD",
+  "Steam 云成就同步": "Steam Cloud Sync",
+  "本地成就档案": "Local Archive",
+  "航程成就进度：%d / %d  ｜  存储模式：%s  ｜  云存档文件：%d 份": "Voyage Achievements: %d / %d  |  Storage: %s  |  Cloud Save Files: %d",
+  "[View / B] 关闭   [LB / RB] 切换页签": "[View / B] Close   [LB / RB] Switch Tabs",
+  "[%s / Esc] 关闭   [F5] 保存   [F9] 读取": "[%s / Esc] Close   [F5] Save   [F9] Load",
+  "✓ 保存并返回 [B]": "✓ Save & Return [B]"
 }
