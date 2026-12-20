@@ -227,6 +227,7 @@ def extract_all_strings():
         cues = fmeta.get('cues')
         if not isinstance(cues, list) or len(cues) < 1:
             raise RuntimeError(f"cinema_subtitles.json:{fid} must contain at least 1 subtitle cue")
+        prev_end = -1.0
         for idx, cue in enumerate(cues):
             if not isinstance(cue, dict):
                 raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] is not an object")
@@ -234,8 +235,10 @@ def extract_all_strings():
             if (isinstance(cs, bool) or isinstance(ce, bool)
                     or not isinstance(cs, (int, float)) or not isinstance(ce, (int, float))
                     or not math.isfinite(cs) or not math.isfinite(ce)
-                    or not (0.0 <= cs < ce <= dur + 0.25)):
-                raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] invalid timing [{cs}, {ce}] vs dur={dur}")
+                    or not (0.0 <= cs < ce <= dur + 0.25)
+                    or (prev_end >= 0.0 and cs < prev_end - 0.01)):
+                raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] invalid or overlapping timing [{cs}, {ce}] vs prev_end={prev_end}, dur={dur}")
+            prev_end = ce
             style = cue.get('style', '')
             if not isinstance(style, str) or not style.strip():
                 raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] has missing/empty style")

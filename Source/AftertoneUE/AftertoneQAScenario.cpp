@@ -6,12 +6,15 @@
 #include "SAftertoneHUD.h"
 #include "Animation/AnimationAsset.h"
 #include "Camera/CameraComponent.h"
+#include "Components/AudioComponent.h"
 #include "Components/LocalLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "MediaPlayer.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
@@ -1162,6 +1165,11 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
     // =========================================================================
     auto QASetLockedCam = [&](const FVector& StandLoc, const FVector& LookAt)
     {
+        if (AController* Ctrl = GetController())
+        {
+            Ctrl->SetIgnoreLookInput(true);
+            Ctrl->SetIgnoreMoveInput(true);
+        }
         if (UCharacterMovementComponent* M = GetCharacterMovement()) M->StopMovementImmediately();
         SetActorLocation(StandLoc, false, nullptr, ETeleportType::TeleportPhysics);
         if (Eyes) Eyes->UpdateComponentToWorld();
@@ -3697,8 +3705,13 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 UE_LOG(LogTemp, Display, TEXT("[QA_C2_REALCLOCK] intro real-clock subtitle PASS (live_t=%.3fs cue='%s')"),
                     LiveT, *LiveCue.Text.Left(40));
 
-                // P1-5: Verify lockstep pause freezes cinema clock cleanly
-                QAAuxF2 = LiveT;
+                // P1-5: Verify lockstep pause freezes DIRECT EndingMediaPlayer clock + all 3 AudioComponent PlayStates!
+                if (!EndingMediaPlayer)
+                {
+                    QAFail(TEXT("intro_pause_missing_media_player"));
+                    return;
+                }
+                QAAuxF2 = static_cast<float>(EndingMediaPlayer->GetTime().GetTotalSeconds());
                 SetCinemaPaused(true);
                 QAStage = 13;
                 QAStageTimer = 0.f;
@@ -3711,34 +3724,34 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 13 && QAStageTimer >= 0.30f)
         {
-            const float PausedT = GetActiveCinemaPlaybackTimeSec();
+            const float RawPausedT = EndingMediaPlayer ? static_cast<float>(EndingMediaPlayer->GetTime().GetTotalSeconds()) : -1.f;
             FString PauseDetail;
-            if (!AreCinemaBackendsPaused(PauseDetail) || FMath::Abs(PausedT - QAAuxF2) > 0.08f)
+            if (!EndingMediaPlayer || !AreCinemaBackendsPaused(PauseDetail) || FMath::Abs(RawPausedT - QAAuxF2) > 0.08f)
             {
-                QAFail(FString::Printf(TEXT("intro_pause_freeze_failed %s t0=%.3f t1=%.3f"),
-                    *PauseDetail, QAAuxF2, PausedT));
+                QAFail(FString::Printf(TEXT("intro_pause_freeze_failed %s raw_t0=%.3f raw_t1=%.3f"),
+                    *PauseDetail, QAAuxF2, RawPausedT));
                 return;
             }
-            UE_LOG(LogTemp, Display, TEXT("[QA_C2_PAUSE] intro pause backend+clock freeze PASS (%s t0=%.3fs t1=%.3fs)"),
-                *PauseDetail, QAAuxF2, PausedT);
-            QAAuxF2 = PausedT;
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_PAUSE] intro pause direct backend+clock freeze PASS (%s raw_t0=%.3fs raw_t1=%.3fs)"),
+                *PauseDetail, QAAuxF2, RawPausedT);
+            QAAuxF2 = RawPausedT;
             SetCinemaPaused(false);
             QAStage = 14;
             QAStageTimer = 0.f;
         }
         else if (QAStage == 14 && QAStageTimer >= 0.32f)
         {
-            const float PostResumeT = GetActiveCinemaPlaybackTimeSec();
+            const float RawPostResumeT = EndingMediaPlayer ? static_cast<float>(EndingMediaPlayer->GetTime().GetTotalSeconds()) : -1.f;
             FString ResumePlayDetail;
-            if (IsCinemaPaused() || !AreCinemaSplitTracksBoundAndPlaying(TEXT("intro"), ResumePlayDetail)
-                || PostResumeT <= QAAuxF2 + 0.05f)
+            if (!EndingMediaPlayer || IsCinemaPaused() || !AreCinemaSplitTracksBoundAndPlaying(TEXT("intro"), ResumePlayDetail)
+                || RawPostResumeT <= QAAuxF2 + 0.05f)
             {
-                QAFail(FString::Printf(TEXT("intro_resume_advance_failed paused=%d t_paused=%.3f t_resumed=%.3f %s"),
-                    IsCinemaPaused() ? 1 : 0, QAAuxF2, PostResumeT, *ResumePlayDetail));
+                QAFail(FString::Printf(TEXT("intro_resume_advance_failed paused=%d raw_t_paused=%.3f raw_t_resumed=%.3f %s"),
+                    IsCinemaPaused() ? 1 : 0, QAAuxF2, RawPostResumeT, *ResumePlayDetail));
                 return;
             }
-            UE_LOG(LogTemp, Display, TEXT("[QA_C2_PAUSE] intro resume real-clock advance PASS (t_paused=%.3fs -> t_resumed=%.3fs, %s)"),
-                QAAuxF2, PostResumeT, *ResumePlayDetail);
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_PAUSE] intro resume direct MediaPlayer clock advance PASS (raw_t=%.3fs -> %.3fs, %s)"),
+                QAAuxF2, RawPostResumeT, *ResumePlayDetail);
 
             const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("intro"));
             const float CueT = (Meta && Meta->Cues.Num() >= 2) ? (Meta->Cues[1].StartSec + 0.6f) : 3.5f;
@@ -4202,6 +4215,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 2 && QAStageTimer >= 0.45f)
             {
+                if (!bIntroFilmPlaying) { QAFail(TEXT("store_03_intro_not_active")); return; }
                 if (!AuditStoreUiShot(TEXT("03_cinema_bilingual_intro"))) return;
                 QATakeShot(TEXT("03_cinema_bilingual_intro"));
                 QAStage = 20;
@@ -4222,6 +4236,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 3 && QAStageTimer >= 0.50f)
             {
+                if (!bSettingsMenuOpen || !HudWidget->IsSettingsBodyPopulated()) { QAFail(TEXT("store_10_settings_not_open")); return; }
                 if (!AuditStoreUiShot(TEXT("10_commercial_settings_ui"))) return;
                 QATakeShot(TEXT("10_commercial_settings_ui"));
                 QAStage = 30;
@@ -4246,6 +4261,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 4 && QAStageTimer >= 0.60f)
             {
+                if (!Story->IsVoiceprintOpen()) { QAFail(TEXT("store_04_voiceprint_not_open")); return; }
                 if (!AuditStoreUiShot(TEXT("04_voiceprint_tape_deck"))) return;
                 QATakeShot(TEXT("04_voiceprint_tape_deck"));
                 QAStage = 40;
@@ -4254,9 +4270,11 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             else if (QAStage == 40 && QAStageTimer >= 0.30f)
             {
                 Story->CloseVoiceprintConsole();
-                Story->SetCurrentRoom(TEXT("commons"));
-                if (Eyes) Eyes->SetFieldOfView(68.f);
-                QASetLockedCam(FVector(-115.f, -295.f, 92.f), FVector(-115.f, -435.f, 125.f));
+                Story->SetCurrentRoom(TEXT("airlock"));
+                if (Eyes) Eyes->SetFieldOfView(70.f);
+                // Interior riveted steel bulkhead & industrial corridor vantage (ZERO exterior viewport / cut-off space Earth!)
+                QASetLockedCam(FVector(-610.f, -45.f, 92.f), FVector(-442.f, 35.f, 118.f));
+                if (!bFlashlightOn) HandleToggleFlashlight();
                 if (Story->GetEarpieceMode() != EAftertoneEarpieceMode::ContactMic) Story->ToggleEarpieceMode();
                 TriggerContactMicWallPing();
                 OnAcousticEchoTriggered(
@@ -4269,6 +4287,11 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 5 && QAStageTimer >= 0.65f)
             {
+                if (Story->GetEarpieceMode() != EAftertoneEarpieceMode::ContactMic || !HasActiveEchoMemory())
+                {
+                    QAFail(TEXT("store_08_contact_mic_or_echo_inactive"));
+                    return;
+                }
                 if (!AuditStoreUiShot(TEXT("08_bulkhead_acoustic_echo"))) return;
                 QATakeShot(TEXT("08_bulkhead_acoustic_echo"));
                 QAStage = 50;
@@ -4276,6 +4299,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 50 && QAStageTimer >= 0.30f)
             {
+                if (bFlashlightOn) HandleToggleFlashlight();
                 EchoMemoryTimer = 0.f;
                 if (Story->GetEarpieceMode() == EAftertoneEarpieceMode::ContactMic) Story->ToggleEarpieceMode();
                 bLockFovForABCapture = true;
@@ -4293,6 +4317,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 6 && QAStageTimer >= 0.90f)
             {
+                if (Story->GetRoute() != TEXT("medical")) { QAFail(TEXT("store_09_blackout_route_not_medical")); return; }
                 EmotionalBreathTimer = 0.f;
                 CinemaLetterboxAlpha = 0.f;
                 QASetLockedCam(FVector(-130.f, 20.f, 128.f), FVector(260.f, 20.f, 118.f));
@@ -4393,6 +4418,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 2 && QAStageTimer >= 0.85f)
             {
+                if (!IsUvLampOn()) { QAFail(TEXT("store_07_uv_lamp_off")); return; }
                 if (!AuditStoreUiShot(TEXT("07_uv_forensics_nursery"))) return;
                 QATakeShot(TEXT("07_uv_forensics_nursery"));
                 QAStage = 20;
@@ -4418,6 +4444,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 3 && QAStageTimer >= 0.65f)
             {
+                if (!Story->IsPressureOpen()) { QAFail(TEXT("store_05_hyd04_not_open")); return; }
                 if (!AuditStoreUiShot(TEXT("05_hyd04_twin_cylinders"))) return;
                 QATakeShot(TEXT("05_hyd04_twin_cylinders"));
                 QAStage = 30;
@@ -4452,6 +4479,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 1 && QAStageTimer >= 0.55f)
             {
+                if (!Story->IsCircuitOpen()) { QAFail(TEXT("store_06_pwr06_not_open")); return; }
                 if (!AuditStoreUiShot(TEXT("06_pwr06_flashover_arc"))) return;
                 QATakeShot(TEXT("06_pwr06_flashover_arc"));
                 QAStage = 10;

@@ -675,6 +675,130 @@ def rebuild_cenyao_master_sequence_in_open_clinic():
     return master_path
 
 
+def build_cenyao_socks_material(t_sock_mask, t_knit_n):
+    """Build Clinic-only Cen Yao Body+Medical Recovery Socks material (leaves FP MI_Body_Baked 100% untouched!).
+    Duplicates M_Body_Masked -> M_V40_CenYao_BodySocks and MI_Body_Baked -> MI_V40_CenYao_BodySocks,
+    blending feet/ankles (T_V40_CenYao_SockMask on UDIM 1002: UV.x - 1.0) into matte dark charcoal-slate knitted socks."""
+    folder = f"{V40_DIR}/Materials"
+    LIB.make_directory(folder)
+    src_master = "/Game/MetaHumans/CenYao/Body/Materials/M_Body_Unified_Masked"
+    src_base_mi = "/Game/MetaHumans/CenYao/Body/Materials/MI_Body_Masked_Base"
+    src_mi = "/Game/MetaHumans/CenYao/Body/Materials/MI_Body_Baked"
+    dst_master = f"{folder}/M_V40_CenYao_BodySocks"
+    dst_base_mi = f"{folder}/MI_V40_CenYao_BodySocks_Base"
+    dst_mi = f"{folder}/MI_V40_CenYao_BodySocks"
+
+    if LIB.does_asset_exist(dst_master):
+        LIB.delete_asset(dst_master)
+    require(LIB.duplicate_asset(src_master, dst_master), f"Duplicate {src_master} -> {dst_master} failed")
+    m = LIB.load_asset(dst_master)
+    require(m is not None, f"Could not load {dst_master}")
+
+    ma_node = MAT_ED.get_material_property_input_node(m, ue.MaterialProperty.MP_MATERIAL_ATTRIBUTES)
+    ma_pin = MAT_ED.get_material_property_input_node_output_name(m, ue.MaterialProperty.MP_MATERIAL_ATTRIBUTES)
+    require(ma_node is not None, f"Missing MaterialAttributes input on {dst_master}")
+
+    # Sample T_V40_CenYao_SockMask in UDIM tile 1002 (u_local = UV.x - 1.0, clamped 0..1)
+    tc_sock = MAT_ED.create_material_expression(m, ue.MaterialExpressionTextureCoordinate, -920, 1280)
+    sub_u = MAT_ED.create_material_expression(m, ue.MaterialExpressionConstant2Vector, -920, 1420)
+    sub_u.set_editor_property("r", -1.0)
+    sub_u.set_editor_property("g", 0.0)
+    uv_udim = MAT_ED.create_material_expression(m, ue.MaterialExpressionAdd, -720, 1320)
+    _conn(tc_sock, "", uv_udim, "A")
+    _conn(sub_u, "", uv_udim, "B")
+
+    s_mask = MAT_ED.create_material_expression(m, ue.MaterialExpressionTextureSample, -520, 1320)
+    s_mask.set_editor_property("texture", t_sock_mask)
+    s_mask.set_editor_property("sampler_type", ue.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    _conn(uv_udim, "", s_mask, "UVs")
+
+    # Fine ribbed knit normal for dark charcoal-slate medical recovery socks
+    tc_knit = _tex_coord(m, 16.0, -760, 1560)
+    s_kn = MAT_ED.create_material_expression(m, ue.MaterialExpressionTextureSample, -520, 1560)
+    s_kn.set_editor_property("texture", t_knit_n)
+    s_kn.set_editor_property("sampler_type", ue.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    _conn(tc_knit, "", s_kn, "UVs")
+
+    brk = MAT_ED.create_material_expression(m, ue.MaterialExpressionBreakMaterialAttributes, -260, 1080)
+    mk = MAT_ED.create_material_expression(m, ue.MaterialExpressionMakeMaterialAttributes, 260, 1080)
+    _conn(ma_node, ma_pin, brk, "")
+
+    # Forward unchanged attributes
+    for attr in ("Metallic", "Anisotropy", "EmissiveColor", "OpacityMask", "Tangent",
+                 "SubsurfaceColor", "ClearCoat", "ClearCoatRoughness", "AmbientOcclusion", "Refraction", "WorldPositionOffset"):
+        _conn(brk, attr, mk, attr)
+
+    # Blend BaseColor -> dark cold charcoal-slate medical thermal sock (0.042, 0.052, 0.064)
+    l_bc = MAT_ED.create_material_expression(m, ue.MaterialExpressionLinearInterpolate, 20, 960)
+    _conn(brk, "BaseColor", l_bc, "A")
+    _conn(_c3(m, (0.042, 0.052, 0.064), -220, 920), "", l_bc, "B")
+    _conn(s_mask, "R", l_bc, "Alpha")
+    _conn(l_bc, "", mk, "BaseColor")
+
+    # Blend Roughness -> 0.88 matte thermal knit
+    l_r = MAT_ED.create_material_expression(m, ue.MaterialExpressionLinearInterpolate, 20, 1120)
+    _conn(brk, "Roughness", l_r, "A")
+    _conn(_c1(m, 0.88, -220, 1140), "", l_r, "B")
+    _conn(s_mask, "R", l_r, "Alpha")
+    _conn(l_r, "", mk, "Roughness")
+
+    # Blend Specular -> 0.08 matte textile
+    l_s = MAT_ED.create_material_expression(m, ue.MaterialExpressionLinearInterpolate, 20, 1240)
+    _conn(brk, "Specular", l_s, "A")
+    _conn(_c1(m, 0.08, -220, 1260), "", l_s, "B")
+    _conn(s_mask, "R", l_s, "Alpha")
+    _conn(l_s, "", mk, "Specular")
+
+    # Blend SSS Opacity -> 0.0 on socks (zero skin scatter on fabric!)
+    l_op = MAT_ED.create_material_expression(m, ue.MaterialExpressionLinearInterpolate, 20, 1360)
+    _conn(brk, "Opacity", l_op, "A")
+    _conn(_c1(m, 0.0, -220, 1380), "", l_op, "B")
+    _conn(s_mask, "R", l_op, "Alpha")
+    _conn(l_op, "", mk, "Opacity")
+
+    # Blend Normal -> fine ribbed knit normal on socks
+    mask_n = MAT_ED.create_material_expression(m, ue.MaterialExpressionMultiply, -180, 1520)
+    _conn(s_mask, "R", mask_n, "A")
+    mask_n.set_editor_property("const_b", 0.65)
+    l_n = MAT_ED.create_material_expression(m, ue.MaterialExpressionLinearInterpolate, 20, 1520)
+    _conn(brk, "Normal", l_n, "A")
+    _conn(s_kn, "RGB", l_n, "B")
+    _conn(mask_n, "", l_n, "Alpha")
+    _conn(l_n, "", mk, "Normal")
+
+    require(MAT_ED.connect_material_property(mk, "", ue.MaterialProperty.MP_MATERIAL_ATTRIBUTES), "BodySocks MA")
+    MAT_ED.recompile_material(m)
+    save(m)
+
+    if LIB.does_asset_exist(dst_base_mi):
+        LIB.delete_asset(dst_base_mi)
+    require(LIB.duplicate_asset(src_base_mi, dst_base_mi), f"Duplicate {src_base_mi} -> {dst_base_mi} failed")
+    base_mi = LIB.load_asset(dst_base_mi)
+    require(base_mi is not None, f"Could not load {dst_base_mi}")
+    MAT_ED.set_material_instance_parent(base_mi, m)
+    ov_b = base_mi.get_editor_property("base_property_overrides")
+    ov_b.set_editor_property("override_blend_mode", True)
+    ov_b.set_editor_property("blend_mode", ue.BlendMode.BLEND_MASKED)
+    base_mi.set_editor_property("base_property_overrides", ov_b)
+    MAT_ED.update_material_instance(base_mi)
+    save(base_mi)
+
+    if LIB.does_asset_exist(dst_mi):
+        LIB.delete_asset(dst_mi)
+    require(LIB.duplicate_asset(src_mi, dst_mi), f"Duplicate {src_mi} -> {dst_mi} failed")
+    mi = LIB.load_asset(dst_mi)
+    require(mi is not None, f"Could not load {dst_mi}")
+    MAT_ED.set_material_instance_parent(mi, base_mi)
+    ov = mi.get_editor_property("base_property_overrides")
+    ov.set_editor_property("override_blend_mode", True)
+    ov.set_editor_property("blend_mode", ue.BlendMode.BLEND_MASKED)
+    mi.set_editor_property("base_property_overrides", ov)
+    MAT_ED.update_material_instance(mi)
+    save(mi)
+    ue.log(f"[V40_C3] Built Clinic-only CenYao recovery socks material: {dst_mi}")
+    return mi
+
+
 def main():
     report = {"clinic": {}, "nursery": {}}
 
@@ -683,8 +807,13 @@ def main():
     tex = {}
     for p in sorted(RAW_TEX.glob("*.png")):
         is_n = p.stem.endswith("_N")
-        is_r = p.stem.endswith("_R")
-        tex[p.stem] = import_tex(p, tex_dir, is_normal=is_n, is_linear=is_r)
+        is_r = p.stem.endswith("_R") or p.stem.endswith("Mask")
+        t = import_tex(p, tex_dir, is_normal=is_n, is_linear=is_r)
+        if p.stem.endswith("Mask"):
+            t.set_editor_property("address_x", ue.TextureAddress.TA_CLAMP)
+            t.set_editor_property("address_y", ue.TextureAddress.TA_CLAMP)
+            save(t)
+        tex[p.stem] = t
 
     # 2. Build Clinic PBR materials & import soft-goods meshes
     m_mattress = build_pbr_tex_mat(
@@ -697,6 +826,7 @@ def main():
         tex["T_V40_ThermalBlanket_BC"], tex["T_V40_ThermalBlanket_N"], tex["T_V40_ThermalBlanket_R"],
         uv_tile=1.0, spec=0.10, two_sided=True, skeletal=False,
     )
+    mi_cenyao_socks = build_cenyao_socks_material(tex["T_V40_CenYao_SockMask"], tex["T_V40_KnitBeanie_N"])
     m_contact_ao = build_contact_ao_decal_mat(tex["T_V40_ContactAO"])
 
     sm_blanket = import_static_mesh(RAW_MESH / "SM_V40_CryoThermalBlanket.fbx", f"{V40_DIR}/Meshes")
@@ -725,7 +855,14 @@ def main():
                 if "mattress" in str(sn).lower():
                     smc.set_material(idx, m_mattress)
 
-    # Spawn draped medical thermal recovery blanket + headrest linen at CryoPod origin (0,0,0), cast_shadow=False (0 VSM!)
+    # Apply Clinic-only dark medical thermal recovery socks onto CenYao's Body component (zero clipping, FP hands untouched!)
+    if "CenYao" in cmap:
+        for skc in cmap["CenYao"].get_components_by_class(ue.SkeletalMeshComponent):
+            if skc.get_name().lower() == "body":
+                skc.set_material(0, mi_cenyao_socks)
+                ue.log("[V40_C3] Applied MI_V40_CenYao_BodySocks onto Clinic CenYao Body component")
+
+    # Spawn neatly folded foot-end medical thermal recovery blanket + headrest linen at CryoPod origin (0,0,0), cast_shadow=False (0 VSM!)
     for lbl, sm in (("V40_Clinic_ThermalBlanket", sm_blanket), ("V40_Clinic_PillowLinen", sm_pillow)):
         a = ACTORS.spawn_actor_from_class(ue.StaticMeshActor, V(0, 0, 0), R(0, 0, 0))
         a.set_actor_label(lbl)
@@ -797,10 +934,10 @@ def main():
         sk_v40 = import_skeletal_mesh(RAW_KIDS / f"SK_V40_{kid_id}.fbx", f"{V40_DIR}/Kids", skel)
         anim_v40 = import_anim_seq(RAW_ANIMS / f"{anim_name}.fbx", f"{V40_DIR}/Anims", skel)
 
-        # Build MaterialInstances per child
+        # Build MaterialInstances per child (use calibrated matte T_V40_{kid_id}_Body -> zero yellow/white blowout!)
         mi_dir = f"{V40_DIR}/Materials/Kids"
         t_head = tex[f"T_V40_{kid_id}_Head"]
-        t_body = LIB.load_asset(f"/Game/M3/Characters_V15/Textures/T_{kid_id}_Body")
+        t_body = tex.get(f"T_V40_{kid_id}_Body") or LIB.load_asset(f"/Game/M3/Characters_V15/Textures/T_{kid_id}_Body")
         t_bnorm = LIB.load_asset(f"/Game/M3/Characters_V15/Textures/T_{kid_id}_Normal")
 
         mi_skin = make_or_load_mi(f"MI_V40_{kid_id}_Skin", mi_dir, kid_masters["skin"])
@@ -929,6 +1066,9 @@ def main():
         skc = a.get_component_by_class(ue.SkeletalMeshComponent)
         if not skc:
             continue
+        # Ground seated Pod Bay children cleanly so shoes sit closer to steel deck without bench clipping
+        cur_loc = a.get_actor_location()
+        a.set_actor_location(V(cur_loc.x, cur_loc.y, -7.0), False, False)
         # Preserve existing seated bench AnimSequence cleanly while upgrading to SK_V40_{kid_id}!
         ad = skc.get_editor_property("animation_data")
         prev_anim = ad.get_editor_property("anim_to_play") if ad else None
@@ -939,23 +1079,31 @@ def main():
             skc.override_animation_data(prev_anim, True, True, 0.5, 1.0)
         pod_updated += 1
 
-    # Seventh Nursery Atmospheric Lighting (STRICTLY 1 tight-radius shadow caster -> 0 VSM overflow + balanced child skin!)
-    tune_light(mmap, "V22_Nursery_ShelfWarmKey", intensity=205.0, color_rgb=(1.0, 0.80, 0.56),
-               cast_shadow=True, spec_scale=0.12, source_radius=34.0, radius=440.0)
-    tune_light(mmap, "V22_Nursery_CoolDoorRim", intensity=340.0, color_rgb=(0.56, 0.84, 1.0),
-               cast_shadow=False, spec_scale=0.14, source_radius=28.0)
-    tune_light(mmap, "P0_MoodLight_NurseryNightlightGlow", intensity=95.0, color_rgb=(1.0, 0.78, 0.54),
-               cast_shadow=False, spec_scale=0.05, source_radius=52.0, radius=650.0)
-    tune_light(mmap, "CinemaSpot_GardenHeroGold", intensity=235.0, color_rgb=(1.0, 0.84, 0.64),
-               cast_shadow=False, spec_scale=0.10, source_radius=34.0)
+    # Seventh Nursery Atmospheric Lighting (~32% softer foreground key -> ZERO pure-white sleeve/skin blowout, 0 VSM overflow!)
+    tune_light(mmap, "V22_Nursery_ShelfWarmKey", intensity=142.0, color_rgb=(1.0, 0.80, 0.56),
+               cast_shadow=True, spec_scale=0.10, source_radius=36.0, radius=440.0)
+    tune_light(mmap, "V22_Nursery_CoolDoorRim", intensity=275.0, color_rgb=(0.56, 0.84, 1.0),
+               cast_shadow=False, spec_scale=0.12, source_radius=30.0)
+    tune_light(mmap, "P0_MoodLight_NurseryNightlightGlow", intensity=72.0, color_rgb=(1.0, 0.78, 0.54),
+               cast_shadow=False, spec_scale=0.04, source_radius=54.0, radius=650.0)
+    tune_light(mmap, "CinemaSpot_GardenHeroGold", intensity=145.0, color_rgb=(1.0, 0.84, 0.64),
+               cast_shadow=False, spec_scale=0.08, source_radius=38.0)
 
     # Trim non-Nanite shadow-casting on giant outer structural shell meshes & excess shadow lights in L_Medical_Lower -> 0 VSM overflow!
+    # Also gently tame overly hot Pod Bay interior point/spot lights so seated Pod kids retain calm contrast (no blown-out white sleeves!).
     m3_shadow_lights_kept = []
     m3_shadow_meshes_trimmed = 0
     for a in ACTORS.get_all_level_actors():
         lbl = a.get_actor_label()
         ll = lbl.lower()
+        loc_a = a.get_actor_location()
         for lc in a.get_components_by_class(ue.LightComponent):
+            if loc_a.x > 950.0:
+                # Escape Pod Bay interior lights: idempotent cap so seated children's matte sleeves/shoes never blow out!
+                cur_i = float(lc.get_editor_property("intensity"))
+                if cur_i > 340.0:
+                    lc.set_intensity(340.0)
+                    safe_set(lc, "specular_scale", 0.12)
             if lc.get_editor_property("cast_shadows"):
                 # Keep only hero key shadow casters per room (max 3 total in L_Medical_Lower)
                 if lbl in ("V22_Nursery_ShelfWarmKey", "V22_PodBay_HeroKey", "CinemaSpot_PodHero", "PodHeroKey"):
@@ -971,15 +1119,20 @@ def main():
 
     # Motivated East bulkhead & wooden door warm/cool wall-wash (eliminates crushed pitch-black rear wall void behind kids!)
     spawn_rect("V40_Nursery_EastWallWash", (585, 85, 195), (705, 85, 125), (1.0, 0.78, 0.52),
-               240.0, w=320.0, h=160.0, radius=560.0, cast_shadow=False, spec_scale=0.22)
+               230.0, w=320.0, h=160.0, radius=560.0, cast_shadow=False, spec_scale=0.18)
     spawn_rect("V40_Nursery_DoorCoolWash", (585, -55, 190), (705, -25, 130), (0.64, 0.88, 1.0),
-               175.0, w=240.0, h=160.0, radius=500.0, cast_shadow=False, spec_scale=0.25)
-    # Soft front-low warm rug bounce + gentle eye catchlight on Xiao Sui & seated rug children (no blowout!)
+               165.0, w=240.0, h=160.0, radius=500.0, cast_shadow=False, spec_scale=0.20)
+    # Soft front-low warm rug bounce + gentle eye catchlight on Xiao Sui & seated rug children (zero blowout!)
     spawn_point("V40_Nursery_RugSoftBounce", (305, 138, 96), (1.0, 0.88, 0.76),
-                26.0, radius=380.0, src_rad=36.0, cast_shadow=False, spec_scale=0.45)
+                16.0, radius=360.0, src_rad=38.0, cast_shadow=False, spec_scale=0.35)
     # Soft warm bedside stool accent on south-east bunks/StoolA_2 so seated XiaoNan reads warmly!
     spawn_point("V40_Nursery_StoolWarmBounce", (465, -102, 138), (1.0, 0.82, 0.58),
-                52.0, radius=360.0, src_rad=36.0, cast_shadow=False, spec_scale=0.08)
+                44.0, radius=350.0, src_rad=38.0, cast_shadow=False, spec_scale=0.06)
+    # Balanced Escape Pod Bay bench fill & steel deck rim (zero VSM cost, zero sleeve/face blowout, crisp bench/floor depth!)
+    spawn_rect("V40_Nursery_PodBenchWarmFill", (1140, 20, 185), (1320, -145, 65), (1.0, 0.86, 0.70),
+               150.0, w=280.0, h=140.0, radius=560.0, cast_shadow=False, spec_scale=0.12)
+    spawn_point("V40_Nursery_PodDeckCoolRim", (1210, -10, 110), (0.58, 0.84, 1.0),
+                85.0, radius=480.0, src_rad=36.0, cast_shadow=False, spec_scale=0.16)
 
     # Soft grounded Contact AO decals under every Nursery child & stool feet (zero VSM cost!)
     ao_specs = [
@@ -998,7 +1151,7 @@ def main():
         d.decal.set_editor_property("decal_size", V(*sz))
 
     require(LEVELS.save_current_level(), "Save L_Medical_Lower failed")
-    LIB.save_directory(V40_DIR, only_if_is_dirty=False, recursive=True)
+    require(LIB.save_directory(V40_DIR, only_if_is_dirty=False, recursive=True), f"Save directory {V40_DIR} failed")
 
     report["nursery"] = {
         "nursery_updated": nursery_updated,

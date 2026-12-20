@@ -279,7 +279,8 @@ def build_pose(sk, anchors, t):
             dz_supine = ankle_z - hipjoint[2]
             supine_reach = leg_len * 0.9990
             supine_f = (hipjoint[1] - anchors["pelvis_supine"][1]) + math.sqrt(max(1.0, supine_reach * supine_reach - dz_supine * dz_supine))
-            bent_f = 64.5 if side == "l" else 66.5
+            # Seated knee bend: heels at UE_Y ~ 65-67 cm (toes <= -0.81 m Blender), leaving >= 4 cm clear gap before foot-end folded blanket!
+            bent_f = 58.0 if side == "l" else 60.0
             heel_f = supine_f + (bent_f - supine_f) * draw
             heel_r = sign * (10.4 + 1.4 * draw)
             ankle = (-(heel_r), anchors["pelvis_supine"][1] + heel_f, ankle_z)

@@ -2687,22 +2687,47 @@ void AAftertoneClinicCharacter::SyncCinemaPauseState(bool bShouldPause, bool bFo
                 EndingMediaPlayer->Pause();
             }
         }
+        else if (bCinemaTracksPendingStart)
+        {
+            // First unpause after paused-open: start video and all bound audio stems cleanly on the same frame (zero first-frame leak!).
+            EndingMediaPlayer->Play();
+            if (bCinemaUseSplitTracks && CinemaSplitTrackMask == 7 && CinemaBgmAudio && CinemaSfxAudio && VoiceAudio)
+            {
+                CinemaBgmAudio->SetPaused(false);
+                CinemaSfxAudio->SetPaused(false);
+                VoiceAudio->SetPaused(false);
+                CinemaBgmAudio->Play();
+                CinemaSfxAudio->Play();
+                VoiceAudio->Play();
+            }
+            else if (bCinemaVoiceActive && VoiceAudio)
+            {
+                VoiceAudio->SetPaused(false);
+                VoiceAudio->Play();
+            }
+            bCinemaTracksPendingStart = false;
+            bCinemaTracksStarted = true;
+            CinemaMonotonicSec = 0.f;
+        }
         else if (bCinemaTracksStarted && !EndingMediaPlayer->IsPlaying() && (EndingMediaPlayer->IsPaused() || EndingMediaPlayer->IsReady()))
         {
             EndingMediaPlayer->Play();
         }
     }
-    if (CinemaBgmAudio && (CinemaSplitTrackMask & 1))
+    if (bCinemaTracksStarted)
     {
-        CinemaBgmAudio->SetPaused(bShouldPause);
-    }
-    if (CinemaSfxAudio && (CinemaSplitTrackMask & 2))
-    {
-        CinemaSfxAudio->SetPaused(bShouldPause);
-    }
-    if (VoiceAudio && bCinemaVoiceActive)
-    {
-        VoiceAudio->SetPaused(bShouldPause);
+        if (CinemaBgmAudio && (CinemaSplitTrackMask & 1))
+        {
+            CinemaBgmAudio->SetPaused(bShouldPause);
+        }
+        if (CinemaSfxAudio && (CinemaSplitTrackMask & 2))
+        {
+            CinemaSfxAudio->SetPaused(bShouldPause);
+        }
+        if (VoiceAudio && bCinemaVoiceActive)
+        {
+            VoiceAudio->SetPaused(bShouldPause);
+        }
     }
     if (UWorld* W = GetWorld())
     {
@@ -2722,14 +2747,23 @@ void AAftertoneClinicCharacter::SyncCinemaPauseState(bool bShouldPause, bool bFo
 
 bool AAftertoneClinicCharacter::AreCinemaBackendsPaused(FString& OutDetail) const
 {
-    const bool bVidPaused = !EndingMediaPlayer || EndingMediaPlayer->IsPaused() || !EndingMediaPlayer->IsPlaying();
-    const bool bBgmPaused = CinemaBgmAudio && CinemaBgmAudio->bIsPaused;
-    const bool bSfxPaused = CinemaSfxAudio && CinemaSfxAudio->bIsPaused;
-    const bool bVoPaused  = VoiceAudio && VoiceAudio->bIsPaused;
+    const bool bHavePlayer = (EndingMediaPlayer != nullptr);
+    const bool bVidPaused = bHavePlayer && (EndingMediaPlayer->IsPaused() || !EndingMediaPlayer->IsPlaying());
+    const EAudioComponentPlayState BgmState = CinemaBgmAudio ? CinemaBgmAudio->GetPlayState() : EAudioComponentPlayState::Stopped;
+    const EAudioComponentPlayState SfxState = CinemaSfxAudio ? CinemaSfxAudio->GetPlayState() : EAudioComponentPlayState::Stopped;
+    const EAudioComponentPlayState VoState  = VoiceAudio ? VoiceAudio->GetPlayState() : EAudioComponentPlayState::Stopped;
+    const EAudioComponentPlayState ExpectedAudioState = bCinemaTracksPendingStart
+        ? EAudioComponentPlayState::Stopped
+        : EAudioComponentPlayState::Paused;
+    const bool bBgmPaused = CinemaBgmAudio && (BgmState == ExpectedAudioState);
+    const bool bSfxPaused = CinemaSfxAudio && (SfxState == ExpectedAudioState);
+    const bool bVoPaused  = VoiceAudio && (VoState == ExpectedAudioState);
     const bool bAllPaused = bCinemaPaused && bVidPaused && bBgmPaused && bSfxPaused && bVoPaused;
     OutDetail = FString::Printf(
-        TEXT("flag=%d vid_paused=%d bgm_paused=%d sfx_paused=%d vo_paused=%d"),
-        bCinemaPaused ? 1 : 0, bVidPaused ? 1 : 0, bBgmPaused ? 1 : 0, bSfxPaused ? 1 : 0, bVoPaused ? 1 : 0);
+        TEXT("flag=%d pending=%d player=%d vid_paused=%d bgm_st=%d sfx_st=%d vo_st=%d exp_st=%d"),
+        bCinemaPaused ? 1 : 0, bCinemaTracksPendingStart ? 1 : 0, bHavePlayer ? 1 : 0, bVidPaused ? 1 : 0,
+        static_cast<int32>(BgmState), static_cast<int32>(SfxState), static_cast<int32>(VoState),
+        static_cast<int32>(ExpectedAudioState));
     return bAllPaused;
 }
 
@@ -2746,19 +2780,20 @@ bool AAftertoneClinicCharacter::AreCinemaSplitTracksBoundAndPlaying(const FStrin
     const bool bBgmBound = BgmName.Contains(BgmTag);
     const bool bSfxBound = SfxName.Contains(SfxTag);
     const bool bVoBound  = VoName.Contains(VoTag);
-    const bool bBgmPlay  = CinemaBgmAudio && CinemaBgmAudio->IsPlaying();
-    const bool bSfxPlay  = CinemaSfxAudio && CinemaSfxAudio->IsPlaying();
-    const bool bVoPlay   = VoiceAudio && VoiceAudio->IsPlaying();
+    const bool bVidPlay  = EndingMediaPlayer && EndingMediaPlayer->IsPlaying();
+    const bool bBgmPlay  = CinemaBgmAudio && CinemaBgmAudio->GetPlayState() == EAudioComponentPlayState::Playing;
+    const bool bSfxPlay  = CinemaSfxAudio && CinemaSfxAudio->GetPlayState() == EAudioComponentPlayState::Playing;
+    const bool bVoPlay   = VoiceAudio && VoiceAudio->GetPlayState() == EAudioComponentPlayState::Playing;
 
     const bool bAllOk = (ActiveCinemaFilmId == ExpectedFilmId)
-        && bCinemaTracksStarted && bCinemaUseSplitTracks && (CinemaSplitTrackMask == 7)
-        && bBgmBound && bSfxBound && bVoBound
+        && bCinemaTracksStarted && !bCinemaTracksPendingStart && bCinemaUseSplitTracks && (CinemaSplitTrackMask == 7)
+        && bVidPlay && bBgmBound && bSfxBound && bVoBound
         && bBgmPlay && bSfxPlay && bVoPlay;
 
     OutDetail = FString::Printf(
-        TEXT("film=%s(exp=%s) started=%d split=%d mask=%d bgm[bound=%d play=%d] sfx[bound=%d play=%d] vo[bound=%d play=%d]"),
+        TEXT("film=%s(exp=%s) started=%d split=%d mask=%d vid=%d bgm[bound=%d play=%d] sfx[bound=%d play=%d] vo[bound=%d play=%d]"),
         *ActiveCinemaFilmId, *ExpectedFilmId, bCinemaTracksStarted ? 1 : 0, bCinemaUseSplitTracks ? 1 : 0, CinemaSplitTrackMask,
-        bBgmBound ? 1 : 0, bBgmPlay ? 1 : 0, bSfxBound ? 1 : 0, bSfxPlay ? 1 : 0, bVoBound ? 1 : 0, bVoPlay ? 1 : 0);
+        bVidPlay ? 1 : 0, bBgmBound ? 1 : 0, bBgmPlay ? 1 : 0, bSfxBound ? 1 : 0, bSfxPlay ? 1 : 0, bVoBound ? 1 : 0, bVoPlay ? 1 : 0);
     return bAllOk;
 }
 
@@ -2789,6 +2824,7 @@ void AAftertoneClinicCharacter::StopAndResetCinemaPlayback()
     bCinemaPaused = false;
     bCinemaPausedRequested = false;
     bCinemaTracksStarted = false;
+    bCinemaTracksPendingStart = false;
     bCinemaUseSplitTracks = false;
     CinemaSplitTrackMask = 0;
     CinemaMonotonicSec = 0.f;
@@ -2948,12 +2984,14 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpenFailed(FString FailedUrl)
 {
     const FString FailedFile = FPaths::GetCleanFilename(FailedUrl);
     const FString ExpectedFile = FPaths::GetCleanFilename(ActiveCinemaMoviePath);
+    const bool bWatchdogPending = GetWorld() && GetWorldTimerManager().IsTimerActive(CinemaOpenWatchdogTimer);
+    const bool bEmptyUrlAllowed = FailedFile.IsEmpty() && bWatchdogPending && !bCinemaTracksStarted && !bCinemaTracksPendingStart;
+    const bool bUrlMatches = !FailedFile.IsEmpty() && FailedFile.Equals(ExpectedFile, ESearchCase::IgnoreCase);
     if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq || !IsAnyCinemaFilmPlaying()
-        || ExpectedFile.IsEmpty()
-        || (!FailedFile.IsEmpty() && !FailedFile.Equals(ExpectedFile, ESearchCase::IgnoreCase)))
+        || ExpectedFile.IsEmpty() || (!bUrlMatches && !bEmptyUrlAllowed))
     {
-        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Ignoring stale/mismatched OnMediaOpenFailed url='%s' expected='%s' seq=%u/%u"),
-            *FailedUrl, *ActiveCinemaMoviePath, ActiveCinemaOpenSeq, CinemaSessionSeq);
+        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Ignoring stale/mismatched OnMediaOpenFailed url='%s' expected='%s' seq=%u/%u watchdog=%d"),
+            *FailedUrl, *ActiveCinemaMoviePath, ActiveCinemaOpenSeq, CinemaSessionSeq, bWatchdogPending ? 1 : 0);
         return;
     }
     GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
@@ -3002,7 +3040,7 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
     const FString OpenedFile = FPaths::GetCleanFilename(OpenedUrl);
     const FString ExpectedFile = FPaths::GetCleanFilename(ActiveCinemaMoviePath);
     if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq
-        || !IsAnyCinemaFilmPlaying() || bCinemaTracksStarted
+        || !IsAnyCinemaFilmPlaying() || bCinemaTracksStarted || bCinemaTracksPendingStart
         || ExpectedFile.IsEmpty()
         || !OpenedFile.Equals(ExpectedFile, ESearchCase::IgnoreCase))
     {
@@ -3059,20 +3097,28 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
 
         CinemaSplitTrackMask = 7;
         bCinemaVoiceActive = true;
-
-        // Fire video + all three preloaded cinema stems synchronously on the exact same frame (or start paused cleanly)!
-        if (!bStartPaused && EndingMediaPlayer)
-        {
-            EndingMediaPlayer->Play();
-        }
-        CinemaBgmAudio->Play();
-        CinemaSfxAudio->Play();
-        VoiceAudio->Play();
-        bCinemaTracksStarted = true;
         CinemaMonotonicSec = 0.f;
-        UE_LOG(LogTemp, Log, TEXT("[Cinema] Started synced preloaded 3-track audio for '%s' (seq=%u paused=%d mask=%d bgm=%.2f sfx=%.2f vo=%.2f)"),
-            *Fid, ActiveCinemaOpenSeq, bStartPaused ? 1 : 0, CinemaSplitTrackMask,
-            GetCinemaBgmEffectiveVolume(), GetCinemaSfxEffectiveVolume(), GetCinemaVoEffectiveVolume());
+
+        if (bStartPaused)
+        {
+            // Zero first-frame audio leak: bind sounds & volumes only; defer Play() until first unpause!
+            bCinemaTracksPendingStart = true;
+            bCinemaTracksStarted = false;
+            UE_LOG(LogTemp, Log, TEXT("[Cinema] Bound preloaded 3-track audio pending unpause for '%s' (seq=%u mask=%d)"),
+                *Fid, ActiveCinemaOpenSeq, CinemaSplitTrackMask);
+        }
+        else
+        {
+            if (EndingMediaPlayer) EndingMediaPlayer->Play();
+            CinemaBgmAudio->Play();
+            CinemaSfxAudio->Play();
+            VoiceAudio->Play();
+            bCinemaTracksPendingStart = false;
+            bCinemaTracksStarted = true;
+            UE_LOG(LogTemp, Log, TEXT("[Cinema] Started synced preloaded 3-track audio for '%s' (seq=%u mask=%d bgm=%.2f sfx=%.2f vo=%.2f)"),
+                *Fid, ActiveCinemaOpenSeq, CinemaSplitTrackMask,
+                GetCinemaBgmEffectiveVolume(), GetCinemaSfxEffectiveVolume(), GetCinemaVoEffectiveVolume());
+        }
     }
     else if (PreloadedCinemaCombinedWav && VoiceAudio)
     {
@@ -3082,25 +3128,39 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
         CurrentVoiceBaseVol = 1.0f;
         VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * GetEffectiveVoiceGain());
         bCinemaVoiceActive = true;
-        if (!bStartPaused && EndingMediaPlayer)
-        {
-            EndingMediaPlayer->Play();
-        }
-        VoiceAudio->Play();
-        bCinemaTracksStarted = true;
         CinemaMonotonicSec = 0.f;
-        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Started atomic combined fallback audio for '%s' (seq=%u paused=%d)"),
-            *Fid, ActiveCinemaOpenSeq, bStartPaused ? 1 : 0);
+        if (bStartPaused)
+        {
+            bCinemaTracksPendingStart = true;
+            bCinemaTracksStarted = false;
+            UE_LOG(LogTemp, Warning, TEXT("[Cinema] Bound combined fallback audio pending unpause for '%s' (seq=%u)"),
+                *Fid, ActiveCinemaOpenSeq);
+        }
+        else
+        {
+            if (EndingMediaPlayer) EndingMediaPlayer->Play();
+            VoiceAudio->Play();
+            bCinemaTracksPendingStart = false;
+            bCinemaTracksStarted = true;
+            UE_LOG(LogTemp, Warning, TEXT("[Cinema] Started atomic combined fallback audio for '%s' (seq=%u)"),
+                *Fid, ActiveCinemaOpenSeq);
+        }
     }
     else
     {
-        if (!bStartPaused && EndingMediaPlayer)
-        {
-            EndingMediaPlayer->Play();
-        }
-        bCinemaTracksStarted = true;
         CinemaMonotonicSec = 0.f;
-        UE_LOG(LogTemp, Error, TEXT("[Cinema] Opened '%s' with no valid preloaded audio tracks (seq=%u)"), *Fid, ActiveCinemaOpenSeq);
+        if (bStartPaused)
+        {
+            bCinemaTracksPendingStart = true;
+            bCinemaTracksStarted = false;
+        }
+        else
+        {
+            if (EndingMediaPlayer) EndingMediaPlayer->Play();
+            bCinemaTracksPendingStart = false;
+            bCinemaTracksStarted = true;
+        }
+        UE_LOG(LogTemp, Error, TEXT("[Cinema] Opened '%s' with no valid preloaded audio tracks (seq=%u paused=%d)"), *Fid, ActiveCinemaOpenSeq, bStartPaused ? 1 : 0);
     }
 
     if (bStartPaused)

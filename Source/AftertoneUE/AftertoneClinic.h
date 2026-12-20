@@ -586,6 +586,7 @@ private:
     float CinemaMonotonicSec = 0.f;
     float CinemaDebugTimeOverrideSec = -1.f;
     bool bCinemaTracksStarted = false;
+    bool bCinemaTracksPendingStart = false;
     bool bCinemaUseSplitTracks = false;
     bool bCinemaVoiceActive = false;
     bool bCinemaPaused = false;

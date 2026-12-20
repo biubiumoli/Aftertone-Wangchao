@@ -16,6 +16,7 @@ ROOT = Path("/Users/luolingrui/codex_project/AftertoneUE")
 OUT = ROOT / "RawAssets/V40/C3/Textures"
 OUT.mkdir(parents=True, exist_ok=True)
 V22_HEADS = ROOT / "RawAssets/CC0_Overhaul/Textures/V22_KidFaces"
+M3_BODIES = ROOT / "RawAssets/M3/Characters_V15/Textures"
 
 KIDS = [
     ("Kid01_XiaoSui", "girl"),
@@ -235,19 +236,20 @@ def upgrade_kid_head_texture(kid_id: str, layout: str):
     eye_zone = (u >= 0.165) & (u <= 0.375) & (v >= 0.81)
     protected = mouth_zone | eye_zone
 
-    # Identify valid skin pixels in the neck/face region (v in 0.36..0.84, warm skin chroma)
+    # Identify valid bright upper-neck/face skin pixels STRICTLY above v <= 0.65
+    # (strictly excludes the bottom-right unused blonde-hair/ribbon UV islands at v > 0.65 so ZERO hair streaks bleed onto collarbone!).
     is_skin_seed = (
         (~protected)
-        & (v >= 0.38) & (v <= 0.86)
-        & (luma > 0.16)
-        & (r > b + 0.035)
+        & (v >= 0.38) & (v <= 0.65)
+        & (luma > 0.34)
+        & (r > b + 0.04)
     )
-    # Identify dark/black void & painted dark collar pixels across entire neck & collarbone UV band (v in 0.50..0.92)
-    dilate_region = (~protected) & (v >= 0.50) & (v <= 0.92)
+    # Replace ALL lower-neck/collarbone/margin pixels (v in 0.54..0.96, excluding mouth & eyeball) via smooth dilation from pure v<=0.65 neck skin!
+    dilate_region = (~protected) & (v >= 0.54) & (v <= 0.96)
     valid = is_skin_seed.copy()
     out = arr.copy()
-    for _ in range(96):
-        # 4-neighbor average of valid skin pixels into adjacent dark border pixels
+    for _ in range(160):
+        # 4-neighbor average of valid skin pixels into adjacent lower-neck/collarbone pixels
         up_v = np.roll(valid, 1, axis=0)
         dn_v = np.roll(valid, -1, axis=0)
         lf_v = np.roll(valid, 1, axis=1)
@@ -265,12 +267,16 @@ def upgrade_kid_head_texture(kid_id: str, layout: str):
         out[target] = sum_rgb[target] / cnt[target, None]
         valid[target] = True
 
-    # Final fallback fill for any deep interior dark pixels remaining in neck/collarbone UV zone (zero dark V-tip dot!)
-    neck_seed = is_skin_seed & (u >= 0.34) & (u <= 0.66) & (v >= 0.50) & (v <= 0.68)
+    # Smooth lower-collarbone apron gently toward median pure neck skin so zero seam lines or stray dark spots ever appear!
+    neck_seed = is_skin_seed & (u >= 0.30) & (u <= 0.70) & (v >= 0.52) & (v <= 0.64)
     if np.any(neck_seed):
         med_neck = np.median(out[neck_seed], axis=0)
-        rem_dark = dilate_region & (u >= 0.18) & (u <= 0.86) & (v >= 0.56) & (v <= 0.88) & (~valid)
+        rem_dark = dilate_region & ((~valid) | ((0.299 * out[:, :, 0] + 0.587 * out[:, :, 1] + 0.114 * out[:, :, 2]) < 0.36))
         out[rem_dark] = med_neck
+        # Feather v >= 0.65 smoothly into pure median neck tone so lower collarbone is 100% uniform velvety skin
+        apron = (~protected) & (v >= 0.65) & (v <= 0.96)
+        blend = np.clip((v - 0.65) / 0.08, 0.0, 0.85)[:, :, None]
+        out = np.where(apron[:, :, None], out * (1.0 - blend) + med_neck[None, None, :] * blend, out)
 
     # 2. Keep forehead & neck skin 100% clean & smooth!
     # NOTE: M_V40_KidHair uses pure dark espresso-black base color + HairStrands normal (never samples Head texture),
@@ -331,12 +337,61 @@ def upgrade_kid_head_texture(kid_id: str, layout: str):
     print(f"[TEX] {dst.name} OK")
 
 
+def upgrade_kid_body_texture(kid_id: str):
+    """Calibrate child garment & sneaker albedos to Wangchao's muted filmic industrial palette:
+    - Eliminates blown-out pure-white sleeves & white shoes across Nursery AND Pod Bay (matte oatmeal / worn canvas grey)
+    - Tames XiaoSui's overly bright neon yellow T-shirt into warm desaturated antique ochre/mustard
+    - Preserves cloth fold contrast with soft highlight roll-off (max albedo <= 0.60)."""
+    src = M3_BODIES / f"T_{kid_id}_Body.png"
+    if not src.is_file():
+        raise FileNotFoundError(f"Missing {src}")
+    arr = np.asarray(Image.open(src).convert("RGB"), dtype=np.float32) / 255.0
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    cmax = np.maximum(np.maximum(r, g), b)
+    cmin = np.minimum(np.minimum(r, g), b)
+    sat = (cmax - cmin) / np.maximum(cmax, 1e-4)
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+
+    out = arr.copy()
+
+    # 1. XiaoSui bright yellow T-shirt -> restrained warm antique ochre/mustard (desaturated & deeper!)
+    if kid_id == "Kid01_XiaoSui":
+        w_yellow = np.clip((r - b - 0.18) / 0.22, 0.0, 1.0) * np.clip((g - b - 0.12) / 0.20, 0.0, 1.0)
+        ochre_r = np.clip(luma * 0.72 + r * 0.14, 0.05, 0.64)
+        ochre_g = np.clip(luma * 0.56 + g * 0.10, 0.04, 0.50)
+        ochre_b = np.clip(luma * 0.30 + b * 0.14, 0.03, 0.28)
+        ochre = np.stack([ochre_r, ochre_g, ochre_b], axis=-1)
+        out = out * (1.0 - w_yellow[:, :, None]) + ochre * w_yellow[:, :, None]
+
+    # 2. Pure white inner sleeves, stripes & white sneakers -> matte worn oatmeal / muted canvas off-white (zero blowout!)
+    r2, g2, b2 = out[:, :, 0], out[:, :, 1], out[:, :, 2]
+    l2 = 0.299 * r2 + 0.587 * g2 + 0.114 * b2
+    cmax2 = np.maximum(np.maximum(r2, g2), b2)
+    cmin2 = np.minimum(np.minimum(r2, g2), b2)
+    sat2 = (cmax2 - cmin2) / np.maximum(cmax2, 1e-4)
+    w_white = np.clip((l2 - 0.56) / 0.18, 0.0, 1.0) * np.clip((0.26 - sat2) / 0.14, 0.0, 1.0)
+    # Map bright whites smoothly into matte oatmeal cotton (sRGB ~ 138..154, retaining all fold shadows!)
+    oat_luma = 0.44 + (np.clip(l2, 0.56, 1.0) - 0.56) * 0.32
+    oatmeal = np.stack([oat_luma * 0.99, oat_luma * 0.96, oat_luma * 0.91], axis=-1)
+    out = out * (1.0 - w_white[:, :, None]) + oatmeal * w_white[:, :, None]
+
+    # 3. Gentle global filmic saturation & highlight roll-off (prevents neon cloth or clipped highlights)
+    l3 = (0.299 * out[:, :, 0] + 0.587 * out[:, :, 1] + 0.114 * out[:, :, 2])[:, :, None]
+    out = l3 + (out - l3) * 0.86
+    out = np.clip(out * 0.88, 0.015, 0.62)
+
+    dst = OUT / f"T_V40_{kid_id}_Body.png"
+    save_rgb(out, dst)
+    print(f"[TEX] {dst.name} OK (max_luma={float(out.max()):.3f})")
+
+
 def main():
     build_cryo_mattress()
     build_thermal_blanket()
     build_knit_and_hair_normals()
     for kid_id, layout in KIDS:
         upgrade_kid_head_texture(kid_id, layout)
+        upgrade_kid_body_texture(kid_id)
     print("V40_C3_TEXTURES_ALL_OK")
 
 

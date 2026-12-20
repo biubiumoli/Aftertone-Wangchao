@@ -168,7 +168,7 @@ def build_before_after_collages(before_dir: Path, after_dir: Path, compare_dir: 
     print(f"[COMPARE] Wrote master sheet {master_path}")
 
 
-def normalize_and_build_store_pack(raw_zh_dir: Path, raw_en_dir: Path):
+def normalize_and_build_store_pack(raw_zh_dir: Path, raw_en_dir: Path, zh_prefix: str = "store_zh_", en_prefix: str = "store_en_"):
     zh_dir = STORE_DIR / "ZH"
     en_dir = STORE_DIR / "EN"
     zh_dir.mkdir(parents=True, exist_ok=True)
@@ -179,10 +179,24 @@ def normalize_and_build_store_pack(raw_zh_dir: Path, raw_en_dir: Path):
     f_cap = load_font(17)
 
     manifest_rows = []
-    for lang_code, raw_dir, out_dir, sheet_name, title_txt in (
-        ("ZH", raw_zh_dir, zh_dir, "contact_sheet_zh.png", "《余响：望潮号》 v4.0 C3 商业商店精选截图集（中文版 · 1600×900 Shipping）"),
-        ("EN", raw_en_dir, en_dir, "contact_sheet_en.png", "AFTERTONE: WANGCHAO — v4.0 C3 Commercial Store Screenshot Pack (English · 1600×900 Shipping)"),
+    for lang_code, raw_dir, prefix, out_dir, sheet_name, title_txt in (
+        ("ZH", raw_zh_dir, zh_prefix, zh_dir, "contact_sheet_zh.png", "《余响：望潮号》 v4.0 C3 商业商店精选截图集（中文版 · 1600×900 Shipping）"),
+        ("EN", raw_en_dir, en_prefix, en_dir, "contact_sheet_en.png", "AFTERTONE: WANGCHAO — v4.0 C3 Commercial Store Screenshot Pack (English · 1600×900 Shipping)"),
     ):
+        # Strictly require exact expected filenames from the fresh run directory (never pick up stale PNGs by glob sort!)
+        resolved_sources = []
+        for slug, cap_zh, cap_en, map_name, notes in STORE_SHOTS:
+            expected_name = f"{prefix}{slug}.png" if prefix else f"{slug}.png"
+            src = raw_dir / expected_name
+            if not src.is_file() or src.stat().st_size == 0:
+                raise FileNotFoundError(f"Missing or empty {lang_code} store shot: {src}")
+            resolved_sources.append((src, slug, cap_zh, cap_en, map_name, notes))
+
+        # Wipe old outputs in destination folder when copying from an isolated run folder so zero stale PNGs linger!
+        if raw_dir.resolve() != out_dir.resolve():
+            for old_png in out_dir.glob("*.png"):
+                old_png.unlink()
+
         cols, rows = 2, 5
         tw, th = 760, 428
         gap = 16
@@ -192,15 +206,11 @@ def normalize_and_build_store_pack(raw_zh_dir: Path, raw_en_dir: Path):
         sdraw = ImageDraw.Draw(sheet)
         sdraw.text((gap + 4, 18), title_txt, fill=(242, 246, 250), font=f_hdr)
 
-        for idx, (slug, cap_zh, cap_en, map_name, notes) in enumerate(STORE_SHOTS):
-            # Find matching file (either exact {slug}.png or prefix_{slug}.png)
-            matches = sorted(raw_dir.glob(f"*{slug}.png"))
-            if not matches:
-                raise FileNotFoundError(f"Missing {lang_code} store shot *{slug}.png in {raw_dir}")
-            src = matches[-1]
+        for idx, (src, slug, cap_zh, cap_en, map_name, notes) in enumerate(resolved_sources):
             dst = out_dir / f"{slug}.png"
             if src.resolve() != dst.resolve():
                 shutil.copy2(src, dst)
+            assert dst.is_file() and dst.stat().st_size > 0, f"Copied file invalid: {dst}"
             im = Image.open(dst).convert("RGB")
             w, h = im.size
             assert (w, h) == (1600, 900), f"{dst} size is {w}x{h}, expected 1600x900"
@@ -218,7 +228,8 @@ def normalize_and_build_store_pack(raw_zh_dir: Path, raw_en_dir: Path):
 
         sheet_path = out_dir / sheet_name
         sheet.save(sheet_path, optimize=True)
-        print(f"[STORE] Wrote {sheet_path} (10/10 verified 1600x900)")
+        assert sheet_path.is_file() and sheet_path.stat().st_size > 0
+        print(f"[STORE] Wrote {sheet_path} (10/10 verified 1600x900, exact prefix='{prefix}')")
 
     # Write MANIFEST.md
     lines = [
@@ -252,11 +263,13 @@ def main():
     ap.add_argument("--after-label", default="AFTER (v4.0 C3 Shipping ship=1)")
     ap.add_argument("--raw-zh-dir", default="")
     ap.add_argument("--raw-en-dir", default="")
+    ap.add_argument("--zh-prefix", default="store_zh_")
+    ap.add_argument("--en-prefix", default="store_en_")
     args = ap.parse_args()
 
     build_before_after_collages(Path(args.before_dir), Path(args.after_dir), HERO_DIR / "Compare", args.after_label)
     if args.raw_zh_dir and args.raw_en_dir:
-        normalize_and_build_store_pack(Path(args.raw_zh_dir), Path(args.raw_en_dir))
+        normalize_and_build_store_pack(Path(args.raw_zh_dir), Path(args.raw_en_dir), args.zh_prefix, args.en_prefix)
     print("V40_C3_DELIVERABLES_ALL_OK")
 
 

@@ -23,6 +23,8 @@ Run via:
 """
 import json
 import math
+import struct
+import zlib
 from pathlib import Path
 import bmesh
 import bpy
@@ -58,7 +60,7 @@ def export_static_ue_fbx(obj, out_path: Path):
         bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.008, scale_to_bounds=True)
         bpy.ops.object.mode_set(mode="OBJECT")
         mesh.uv_layers.active_index = 0
-    bpy.ops.export_scene.fbx(
+    res = bpy.ops.export_scene.fbx(
         filepath=str(out_path),
         use_selection=True,
         object_types={"MESH"},
@@ -72,80 +74,200 @@ def export_static_ue_fbx(obj, out_path: Path):
         mesh_smooth_type="FACE",
         path_mode="STRIP",
     )
+    assert res == {"FINISHED"}, f"Static FBX export failed for {out_path}: {res}"
+
+
+def _write_gray_png(path: Path, width: int, height: int, grid: bytearray):
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        row_start = y * width
+        raw.extend(grid[row_start:row_start + width])
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+
+def build_cenyao_sock_mask():
+    """Rasterize 1024x1024 UV sock mask directly from CenYao_Body_Ref.fbx (feet+ankles z<=17.5cm -> 1.0, hands/upper body -> 0.0)."""
+    ref_fbx = ROOT / "RawAssets/V23/FPRig/CenYao_Body_Ref.fbx"
+    assert ref_fbx.is_file(), f"Missing {ref_fbx}"
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.fbx(filepath=str(ref_fbx))
+    m_obj = next(o for o in bpy.data.objects if o.type == "MESH")
+    mesh = m_obj.data
+    uv_l = mesh.uv_layers.active.data
+
+    sz = 1024
+    grid = bytearray(sz * sz)
+    sock_tris = 0
+    for p in mesh.polygons:
+        zs = [mesh.vertices[vi].co.z for vi in p.vertices]
+        if min(zs) > 19.5:
+            continue
+        # Triangulate fan (all quads/tris)
+        lids = list(p.loop_indices)
+        vids = list(p.vertices)
+        for ti in range(1, len(lids) - 1):
+            tri_l = (lids[0], lids[ti], lids[ti + 1])
+            tri_v = (vids[0], vids[ti], vids[ti + 1])
+            ws = [max(0.0, min(1.0, (19.2 - mesh.vertices[vi].co.z) / 2.2)) for vi in tri_v]
+            if max(ws) <= 0.0:
+                continue
+            sock_tris += 1
+            # UDIM tile 1002: U in [1.0..2.0], V in [0.0..1.0]; PNG row 0 = top (V=1.0)
+            pts = [((uv_l[li].uv.x - 1.0) * sz, (1.0 - uv_l[li].uv.y) * sz) for li in tri_l]
+            x0, y0 = pts[0]
+            x1, y1 = pts[1]
+            x2, y2 = pts[2]
+            min_x = max(0, int(math.floor(min(x0, x1, x2))) - 2)
+            max_x = min(sz - 1, int(math.ceil(max(x0, x1, x2))) + 2)
+            min_y = max(0, int(math.floor(min(y0, y1, y2))) - 2)
+            max_y = min(sz - 1, int(math.ceil(max(y0, y1, y2))) + 2)
+            area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+            if abs(area) < 1e-6:
+                continue
+            inv = 1.0 / area
+            pad = 2.0 / max(1.0, math.sqrt(abs(area)))
+            for py_i in range(min_y, max_y + 1):
+                py = py_i + 0.5
+                row = py_i * sz
+                for px_i in range(min_x, max_x + 1):
+                    px = px_i + 0.5
+                    w0 = ((x1 - px) * (y2 - py) - (y1 - py) * (x2 - px)) * inv
+                    w1 = ((x2 - px) * (y0 - py) - (y2 - py) * (x0 - px)) * inv
+                    w2 = 1.0 - w0 - w1
+                    if w0 >= -pad and w1 >= -pad and w2 >= -pad:
+                        c0, c1, c2 = max(0.0, w0), max(0.0, w1), max(0.0, w2)
+                        s = c0 + c1 + c2
+                        val = (c0 * ws[0] + c1 * ws[1] + c2 * ws[2]) / s if s > 1e-6 else max(ws)
+                        bval = int(round(max(0.0, min(1.0, val)) * 255))
+                        if bval > grid[row + px_i]:
+                            grid[row + px_i] = bval
+
+    # 6-pixel border dilation so mipmapping never leaks skin pixels at sock UV seams!
+    for _ in range(6):
+        nxt = bytearray(grid)
+        for y in range(1, sz - 1):
+            r0 = y * sz
+            for x in range(1, sz - 1):
+                v = grid[r0 + x]
+                if v < 255:
+                    m = max(grid[r0 + x - 1], grid[r0 + x + 1], grid[r0 - sz + x], grid[r0 + sz + x])
+                    if m > v:
+                        nxt[r0 + x] = m
+        grid = nxt
+
+    out_png = TEX_DIR / "T_V40_CenYao_SockMask.png"
+    _write_gray_png(out_png, sz, sz, grid)
+    print(f"[BLENDER] CenYao sock mask OK -> {out_png} (sock_tris={sock_tris})")
+    return str(out_png)
 
 
 def build_cryo_soft_goods():
-    """Build SM_V40_CryoThermalBlanket & SM_V40_CryoPillowLinen aligned 1:1 to SM_CryoPod_Base.
-    Verified SM_CryoPod_Base coordinates in Blender meters:
-      X in [-0.399..+0.399]
-      Foot half: Y in [-0.995..-0.50], mattress Z ~ 0.840..0.855 m
-      Head bolster: Y in [+0.55..+0.92], crest Z ~ 0.956 m
-    Note: UE_Y = -Blender_Y, so Cen Yao's feet sit in Blender Y in [-0.92..-0.60], X in [-0.19..+0.19], Z <= 0.97 m.
+    """Build SM_V40_CryoThermalBlanket (neatly folded 3-layer medical blanket placed strictly CLEAR of feet!)
+    & SM_V40_CryoPillowLinen aligned 1:1 to SM_CryoPod_Base.
+    Verified coordinates in Blender meters:
+      Cen Yao socked toes at bent_f=58..60 end at Blender Y >= -0.815 m.
+      Folded rectangular blanket sits cleanly at foot-end Y in [-0.985..-0.855] (>= 4.0 cm clear air gap -> ZERO clipping!).
     """
     out_info = {}
+    out_info["sock_mask"] = build_cenyao_sock_mask()
 
-    # --- A. Sculpted Cohesive Draped Medical Thermal Recovery Blanket (Foot Half + Soft Rolled Hem) ---
+    # --- A. Neatly Folded 3-Layer Rectangular Medical Thermal Recovery Blanket (Foot-End Edge, ZERO leg contact!) ---
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    nx, ny = 68, 60
     bm = bmesh.new()
     uv_layer = bm.loops.layers.uv.verify()
 
-    # Cohesive folded thermal blanket spanning X in [-0.365..+0.365], Y in [-0.975..-0.470]
-    # Bridges smoothly across BOTH ankles/feet as ONE continuous softly draped recovery throw
-    # (gentle central catenary dip — ZERO split ski-boot humps!) and tucks neatly inside the pod rim!
-    grid = []
-    for iy in range(ny + 1):
-        v = iy / float(ny)  # 0 = foot end (-0.975), 1 = upper hem toward mid-shins (-0.470)
-        row = []
-        for ix in range(nx + 1):
-            u = ix / float(nx)
-            x = (u - 0.5) * 2.0 * 0.362
-            # Natural lived-in diagonal hem across shins (slightly draped higher on her left shin +X)
-            y_top = -0.475 + 0.048 * (x / 0.362) + 0.012 * math.sin(u * math.pi * 2.5)
-            y_bot = -0.992 + 0.014 * (x / 0.362) ** 2
-            y = y_bot + (y_top - y_bot) * v
+    # Build 3 stacked softly rounded folded cloth layers resting cleanly on the foot-end mattress (Y in [-0.982..-0.856])
+    # Width tapers gently to follow the curved CryoPod foot oval (X in [-0.245..+0.245]), total height ~ 5.8 cm!
+    layer_specs = [
+        (0.846, 0.019, 0.248, -0.980, -0.858, 0.00),   # bottom folded layer
+        (0.865, 0.019, 0.242, -0.976, -0.855, 0.33),   # middle folded layer (slight natural hand-folded offset)
+        (0.884, 0.020, 0.236, -0.972, -0.859, 0.66),   # top folded layer with soft waffle creases
+    ]
+    nx, ny = 32, 16
+    for li, (z_bot, thick, half_x, y_min, y_max, uv_off) in enumerate(layer_specs):
+        # Create a soft pillowed cloth slab with rounded folded bevel edges (front/back/sides)
+        rings = []
+        n_ring = 2 * (nx + ny)
+        # Build top & bottom sheet + rounded side wrap (6 vertical rings around perimeter + top/bottom caps)
+        top_grid = []
+        bot_grid = []
+        for iy in range(ny + 1):
+            v = iy / float(ny)
+            t_row = []
+            b_row = []
+            for ix in range(nx + 1):
+                u = ix / float(nx)
+                # Slight oval taper toward foot end (v=0) so corners sit neatly inside CryoPod rim!
+                taper = 0.88 + 0.12 * v
+                x = (u - 0.5) * 2.0 * half_x * taper
+                y = y_min + (y_max - y_min) * v
+                # Natural soft cloth edge rounding + subtle central fold crease & hand-folded organic wave
+                ex = abs(2.0 * u - 1.0)
+                ey = abs(2.0 * v - 1.0)
+                edge_round = max(0.0, 1.0 - max(0.0, (ex - 0.84) / 0.16) ** 2 - max(0.0, (ey - 0.78) / 0.22) ** 2)
+                edge_round = math.sqrt(max(0.0, edge_round))
+                crease = (
+                    0.0028 * math.sin(u * math.pi * 6.0 + li * 1.4) * math.cos(v * math.pi * 2.0)
+                    + 0.0018 * math.cos((u * 3.0 + v * 4.0) * math.pi + li)
+                )
+                zt = z_bot + thick * (0.45 + 0.55 * edge_round) + crease
+                zb = z_bot + thick * (0.28 * (1.0 - edge_round))
+                vt = bm.verts.new((x, y, zt))
+                vb = bm.verts.new((x, y, zb))
+                t_row.append((vt, u, v * 0.30 + uv_off))
+                b_row.append((vb, u, v * 0.30 + uv_off))
+            top_grid.append(t_row)
+            bot_grid.append(b_row)
 
-            oval_r = math.hypot(x / 0.376, max(0.0, (-y - 0.48) / 0.52))
-            edge_drop = 0.014 * max(0.0, oval_r - 0.80) / 0.25
-            base_z = 0.848 + 0.010 * v - edge_drop
+        # Top surface faces
+        for iy in range(ny):
+            for ix in range(nx):
+                v00, u00, w00 = top_grid[iy][ix]
+                v10, u10, w10 = top_grid[iy][ix + 1]
+                v11, u11, w11 = top_grid[iy + 1][ix + 1]
+                v01, u01, w01 = top_grid[iy + 1][ix]
+                f = bm.faces.new((v00, v10, v11, v01))
+                f.smooth = True
+                for lp, uv in zip(f.loops, ((u00, w00), (u10, w10), (u11, w11), (u01, w01))):
+                    lp[uv_layer].uv = uv
+                # Bottom surface (reversed winding)
+                b00, _, _ = bot_grid[iy][ix]
+                b10, _, _ = bot_grid[iy][ix + 1]
+                b11, _, _ = bot_grid[iy + 1][ix + 1]
+                b01, _, _ = bot_grid[iy + 1][ix]
+                fb = bm.faces.new((b00, b01, b11, b10))
+                fb.smooth = True
+                for lp, uv in zip(fb.loops, ((u00, w00), (u01, w01), (u11, w11), (u10, w10))):
+                    lp[uv_layer].uv = uv
 
-            # Unified broad soft cloth canopy bridging smoothly over BOTH lower shins & feet (x in [-0.24..+0.24])
-            # Gentle catenary dip (-1.2 cm) between ankles instead of two separate ski-boot domes!
-            broad_span = math.exp(-(((x / 0.275) ** 4)))
-            gentle_catenary = 1.0 - 0.09 * math.exp(-((x / 0.085) ** 2))
-            # Smooth longitudinal rise from foot wall (v=0) up over feet/ankles (v=0.35..0.78) and soft tuck at cuff (v=1)
-            long_env = (math.sin(min(1.0, v / 0.96) * math.pi) ** 0.58)
-            ankle_lift = 0.148 * broad_span * gentle_catenary * long_env
-
-            # Authentic diagonal fabric drape pleats flowing from ankles down toward mattress sides
-            wrinkle = (
-                0.0085 * math.sin(u * math.pi * 9.0 + v * 3.8) * (0.30 + 0.70 * (1.0 - abs(2 * u - 1)))
-                + 0.0050 * math.cos(v * math.pi * 7.0 - u * 4.5)
-                + 0.0032 * math.sin((u * 5.0 + v * 5.0) * math.pi)
-            )
-            # Soft folded upper blanket cuff along v in 0.86..1.0
-            cuff = 0.016 * math.exp(-(((v - 0.92) / 0.060) ** 2)) * (0.40 + 0.60 * broad_span)
-
-            z = base_z + ankle_lift + wrinkle + cuff
-            if oval_r > 0.955:
-                scale_in = 0.955 / oval_r
-                x *= scale_in
-                y = -0.48 - (-y - 0.48) * scale_in
-                z = max(0.840, z - 0.010)
-
-            vert = bm.verts.new((x, y, z))
-            row.append((vert, u, v))
-        grid.append(row)
-
-    for iy in range(ny):
+        # Stitch perimeter rim cleanly (forms crisp folded cloth turns along front/back/left/right!)
         for ix in range(nx):
-            v00, u00, w00 = grid[iy][ix]
-            v10, u10, w10 = grid[iy][ix + 1]
-            v11, u11, w11 = grid[iy + 1][ix + 1]
-            v01, u01, w01 = grid[iy + 1][ix]
-            f = bm.faces.new((v00, v10, v11, v01))
-            f.smooth = True
-            for lp, uv in zip(f.loops, ((u00, w00), (u10, w10), (u11, w11), (u01, w01))):
+            # Front edge (iy = ny, facing Cen Yao's feet -> visible folded cloth layers!)
+            f1 = bm.faces.new((bot_grid[ny][ix][0], bot_grid[ny][ix + 1][0], top_grid[ny][ix + 1][0], top_grid[ny][ix][0]))
+            f1.smooth = True
+            for lp, uv in zip(f1.loops, ((ix / nx, 0.08), ((ix + 1) / nx, 0.08), ((ix + 1) / nx, 0.14), (ix / nx, 0.14))):
+                lp[uv_layer].uv = uv
+            # Back edge (iy = 0)
+            f2 = bm.faces.new((top_grid[0][ix][0], top_grid[0][ix + 1][0], bot_grid[0][ix + 1][0], bot_grid[0][ix][0]))
+            f2.smooth = True
+            for lp, uv in zip(f2.loops, ((ix / nx, 0.88), ((ix + 1) / nx, 0.88), ((ix + 1) / nx, 0.94), (ix / nx, 0.94))):
+                lp[uv_layer].uv = uv
+        for iy in range(ny):
+            f3 = bm.faces.new((top_grid[iy][0][0], bot_grid[iy][0][0], bot_grid[iy + 1][0][0], top_grid[iy + 1][0][0]))
+            f3.smooth = True
+            for lp, uv in zip(f3.loops, ((0.02, iy / ny), (0.06, iy / ny), (0.06, (iy + 1) / ny), (0.02, (iy + 1) / ny))):
+                lp[uv_layer].uv = uv
+            f4 = bm.faces.new((bot_grid[iy][nx][0], top_grid[iy][nx][0], top_grid[iy + 1][nx][0], bot_grid[iy + 1][nx][0]))
+            f4.smooth = True
+            for lp, uv in zip(f4.loops, ((0.94, iy / ny), (0.98, iy / ny), (0.98, (iy + 1) / ny), (0.94, (iy + 1) / ny))):
                 lp[uv_layer].uv = uv
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -156,15 +278,6 @@ def build_cryo_soft_goods():
     mesh.materials.append(mat)
     obj = bpy.data.objects.new("SM_V40_CryoThermalBlanket", mesh)
     bpy.context.scene.collection.objects.link(obj)
-
-    # Give realistic soft cloth thickness (1.3 cm) via Solidify + slight bevel smooth
-    sol = obj.modifiers.new("Solidify", "SOLIDIFY")
-    sol.thickness = 0.013
-    sol.offset = -1.0
-    sol.use_rim = True
-    bpy.context.view_layer.objects.active = obj
-    obj.select_set(True)
-    bpy.ops.object.modifier_apply(modifier=sol.name)
     mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
     mesh.update()
 
@@ -173,6 +286,7 @@ def build_cryo_soft_goods():
     xs = [v.co.x for v in mesh.vertices]
     ys = [v.co.y for v in mesh.vertices]
     zs = [v.co.z for v in mesh.vertices]
+    assert max(ys) <= -0.850, f"Folded blanket extends too close to feet: max_y={max(ys):.3f}"
     out_info["blanket"] = {
         "fbx": str(blanket_fbx),
         "verts": len(mesh.vertices),
@@ -453,52 +567,60 @@ def upgrade_one_kid_mesh(kid_id: str, layout: str, has_beanie: bool):
                 wds.append(1.55 * (1.0 - 0.65 * ts))
             add_hair_ribbon(bm, deform_layer, uv_layer, head_vg_idx, hair_slot, pts, wds, thickness=0.22)
 
-    # 3. For bare-headed children (XiaoSui, XiaoNan, YanYan, XiaMi): sleek, fuller skull-hugging layered 3D bangs & side-locks!
+    # 3. For bare-headed children (XiaoSui, XiaoNan, YanYan, XiaMi):
+    # Smooth, continuous, skull-conforming side-swept curved bangs veil (NO stiff vertical black paper strips!)
     if not has_beanie:
         if kid_id == "Kid01_XiaoSui":
-            n_bangs, bang_len, part_x, side_len = 15, 4.5, 0.24, 8.2
+            bang_len, part_u, side_len = 4.2, 0.36, 7.2
         elif kid_id == "Kid03_YanYan":
-            n_bangs, bang_len, part_x, side_len = 14, 4.4, 0.0, 7.6
+            bang_len, part_u, side_len = 4.0, 0.50, 6.8
         elif kid_id == "Kid05_XiaMi":
-            n_bangs, bang_len, part_x, side_len = 13, 4.0, -0.18, 6.4
-        else:  # Kid02_XiaoNan (boy choppy textured fringe)
-            n_bangs, bang_len, part_x, side_len = 14, 3.8, 0.14, 4.5
+            bang_len, part_u, side_len = 3.7, 0.62, 5.8
+        else:  # Kid02_XiaoNan (boy soft side-swept fringe)
+            bang_len, part_u, side_len = 3.5, 0.38, 4.0
 
-        # A. Smooth fuller skull-conforming layered front bangs curving gently down forehead to eyebrow line
-        for k in range(n_bangs):
-            frac = (k / float(max(1, n_bangs - 1))) * 2.0 - 1.0
-            if abs(frac - part_x) < 0.045:
-                continue
-            sweep_dir = 1.0 if frac > part_x else -1.0
-            base_ang = -math.pi * 0.5 + frac * 0.90
-            lock_len = bang_len * (0.88 + 0.16 * math.sin(k * 2.1) ** 2) * (1.0 + 0.14 * abs(frac))
-            pts, wds = [], []
-            for s in range(6):
-                ts = s / 5.0
-                z_start = top_z - 1.7 - 0.65 * abs(frac)
-                z_end = (top_z - 6.5) - lock_len * 0.56
-                pz = z_start * (1.0 - ts) + z_end * ts
-                a_cur = base_ang + sweep_dir * 0.10 * (ts ** 1.3)
+        # A. Continuous sculpted curved fringe sheet hugging real forehead contour with gentle side-sweep & soft undulating hem
+        nu, nv = 34, 8
+        bgrid = []
+        for iv in range(nv + 1):
+            tv = iv / float(nv)  # 0 = seamless crown root blend, 1 = delicate tapered eyebrow-skimming tip
+            row = []
+            for iu in range(nu + 1):
+                tu = iu / float(nu)  # 0 = right temple, 1 = left temple
+                frac = tu * 2.0 - 1.0  # -1..+1
+                # Subtle organic side-swept arch + silky continuous curved hem (zero blocky teeth or sharp notches!)
+                part_dist = abs(tu - part_u)
+                part_lift = 0.82 * math.exp(-((part_dist / 0.19) ** 2))
+                side_sweep = (1.0 if tu >= part_u else -1.0) * 0.12 * (tv ** 1.5) * min(1.0, part_dist / 0.22)
+                hem_wave = (
+                    0.22 * math.sin(tu * math.pi * 4.0 + 0.4)
+                    + 0.58 * (frac ** 2)  # gently frames temples longer at sides!
+                )
+                a_cur = -math.pi * 0.5 + frac * 1.06 + side_sweep
+                z_root = top_z - 1.5 - 0.5 * (frac ** 2)
+                z_tip = (top_z - 5.9) - (bang_len - part_lift + hem_wave) * 0.58
+                pz = z_root * (1.0 - tv) + z_tip * tv
                 raw = Vector((cx + math.cos(a_cur) * rx, cy + math.sin(a_cur) * ry, pz))
-                # Hug real forehead surface tightly (+0.34 cm tapering smoothly to +0.18 cm at feathered tip!)
-                pts.append(hug_skull(raw, 0.34 + 0.08 * math.sin(ts * math.pi) - 0.14 * ts))
-                wds.append(2.20 * (1.0 - 0.58 * (ts ** 1.45)))
-            add_hair_ribbon(bm, deform_layer, uv_layer, head_vg_idx, hair_slot, pts, wds, thickness=0.16)
+                # Seamless taper from flush root (+0.10 cm) -> soft curved volume (+0.42 cm) -> clean forehead-skimming tip (+0.16 cm, never clips skin!)
+                strand_ripple = 0.05 * math.sin(tu * math.pi * 12.0 + tv * 1.5) * math.sin(tv * math.pi)
+                loft = 0.14 + 0.28 * math.sin(tv * math.pi * 0.88) + strand_ripple
+                pt = hug_skull(raw, loft)
+                vtx = bm.verts.new(pt)
+                vtx[deform_layer][head_vg_idx] = 1.0
+                row.append((vtx, tu * 3.0, tv))
+            bgrid.append(row)
 
-        # B. Cheek-framing side locks hugging temples down beside ears
-        n_side = 2 if layout == "girl" else 1
-        for side_sign in (-1.0, 1.0):
-            for sk_i in range(n_side):
-                base_ang = -math.pi * 0.5 + side_sign * (0.98 + sk_i * 0.18)
-                pts, wds = [], []
-                for s in range(6):
-                    ts = s / 5.0
-                    pz = (top_z - 3.6) - ts * (side_len * (1.0 - 0.12 * sk_i))
-                    a_cur = base_ang - side_sign * 0.08 * math.sin(ts * math.pi)
-                    raw = Vector((cx + math.cos(a_cur) * rx, cy + math.sin(a_cur) * ry, pz))
-                    pts.append(hug_skull(raw, 0.45 - 0.12 * ts))
-                    wds.append(1.65 * (1.0 - 0.65 * (ts ** 1.3)))
-                add_hair_ribbon(bm, deform_layer, uv_layer, head_vg_idx, hair_slot, pts, wds, thickness=0.22)
+        for iv in range(nv):
+            for iu in range(nu):
+                v00, u00, w00 = bgrid[iv][iu]
+                v10, u10, w10 = bgrid[iv][iu + 1]
+                v11, u11, w11 = bgrid[iv + 1][iu + 1]
+                v01, u01, w01 = bgrid[iv + 1][iu]
+                f = bm.faces.new((v00, v10, v11, v01))
+                f.material_index = hair_slot
+                f.smooth = True
+                for lp, uv in zip(f.loops, ((u00, w00), (u10, w10), (u11, w11), (u01, w01))):
+                    lp[uv_layer].uv = uv
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(mesh)
@@ -513,7 +635,7 @@ def upgrade_one_kid_mesh(kid_id: str, layout: str, has_beanie: bool):
     arm.select_set(True)
     msh_obj.select_set(True)
     bpy.context.view_layer.objects.active = arm
-    bpy.ops.export_scene.fbx(
+    res = bpy.ops.export_scene.fbx(
         filepath=str(dst_fbx),
         use_selection=True,
         object_types={"ARMATURE", "MESH"},
@@ -525,6 +647,7 @@ def upgrade_one_kid_mesh(kid_id: str, layout: str, has_beanie: bool):
         axis_up="Y",
         path_mode="AUTO",
     )
+    assert res == {"FINISHED"}, f"Kid mesh FBX export failed for {dst_fbx}: {res}"
     info = {
         "kid_id": kid_id,
         "fbx": str(dst_fbx),
@@ -640,12 +763,12 @@ def apply_pose_preset(arm, preset: str, u: float):
         aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.10, -0.14, -0.985)))
         aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.06, -0.02, -0.998)))
 
-        # Shoulders relaxed naturally + asymmetric non-intersecting hands:
-        # Right hand rests calmly at right hip/hem; left arm softly bent across front waist (zero wrist intersection!)
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.20, -0.18 - 0.012 * br, -0.962)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.56, -0.68, -0.47 + 0.02 * br)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.10 - 0.010 * br, -0.982)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.18, -0.48, -0.858 + 0.015 * br)))
+        # Relaxed asymmetric natural stance (clear separation between hands, ZERO wrist crossover or stiff arms!):
+        # Right arm hangs softly down beside right hip with gentle elbow bend; left hand rests casually near front hem/belly!
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.20, -0.12 - 0.012 * br, -0.972)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.46, -0.58, -0.672 + 0.02 * br)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.18, 0.04 - 0.010 * br, -0.983)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((-0.06, -0.26, -0.964 + 0.015 * br)))
 
     elif preset == "Kid_StoolSit":
         # Seated squarely on 36 cm wooden stool (Kid02_XiaoNan, scale 0.865 -> target thigh underside = 0.416 m!)
@@ -735,29 +858,33 @@ def apply_pose_preset(arm, preset: str, u: float):
         aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.46, -0.78, -0.42 + 0.02 * br)))
 
     elif preset == "Kid_FloorDraw":
-        # Kid06_AZhao (striped + navy cuffed beanie): Cross-legged leaning forward drawing beside sketchbook!
-        rot_axis("Bip01 Pelvis", AX_FWD_PITCH, 8.0)
-        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 10.0 + 0.7 * br)
-        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 9.0 + 0.6 * br)
-        rot_axis("Bip01 Spine2", AX_YAW_LEFT, -6.0)
-        rot_axis("Bip01 Neck",   AX_FWD_PITCH, 10.0)
-        rot_axis("Bip01 Head",   AX_FWD_PITCH, 12.0 + 1.2 * br2)
-        rot_axis("Bip01 Head",   AX_ROLL_R, 4.5)
+        # Kid06_AZhao (striped + navy cuffed beanie): Clean wide cross-legged rug sit leaning gently forward to draw!
+        # Legs rest FLAT on rug (ZERO tangled vertical shoes poking into chest/sketchbook!).
+        rot_axis("Bip01 Pelvis", AX_FWD_PITCH, 5.0)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 8.0 + 0.7 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 7.0 + 0.6 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, -5.0)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, 8.0)
+        rot_axis("Bip01 Head",   AX_FWD_PITCH, 10.0 + 1.2 * br2)
+        rot_axis("Bip01 Head",   AX_ROLL_R, 4.0)
 
-        # Cross-legged floor sit
-        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.62, -0.78, 0.08)))
-        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((-0.85, -0.48, -0.18)))
-        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.60, -0.79, 0.14)))
-        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((0.86, -0.46, -0.16)))
+        # Clean flat wide cross-legged floor legs: thighs spread wide outward & flat down (-Z = -0.14),
+        # calves folded horizontally across the rug underneath with feet tucked flat on the rug!
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.76, -0.63, -0.14)))
+        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((-0.82, -0.54, -0.18)))
+        aim_bone_to_dir(arm, "Bip01 L Foot",  "Bip01 L Toe0", Vector((-0.78, -0.58, -0.22)))
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.74, -0.65, -0.16)))
+        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((0.80, -0.56, -0.20)))
+        aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((0.76, -0.60, -0.24)))
 
-        # Right arm reaching forward-down toward sketchbook/crayons with gentle drawing micro-motion;
-        # left hand steadying softly on left knee/rug!
-        draw_x = 0.08 * math.sin(2.0 * math.pi * u * 2.0)
-        draw_y = 0.05 * math.cos(2.0 * math.pi * u * 2.0)
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.14, -0.68, -0.72)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.18 + draw_x, -0.82 + draw_y, -0.54)))
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.30, -0.40, -0.866)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.14, -0.72, -0.68)))
+        # Right arm reaching forward-down cleanly toward sketchbook/crayons with gentle drawing micro-motion;
+        # left palm steadying casually on left knee/rug!
+        draw_x = 0.06 * math.sin(2.0 * math.pi * u * 2.0)
+        draw_y = 0.04 * math.cos(2.0 * math.pi * u * 2.0)
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.64, -0.75)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.12 + draw_x, -0.76 + draw_y, -0.64)))
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.36, -0.32, -0.876)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((0.06, -0.58, -0.812)))
 
     # Soft natural resting finger curl on ALL 6 kids so NO hand ever looks like a flat splayed paddle!
     for side in ("L", "R"):
@@ -812,6 +939,12 @@ def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m:
     l_ha = arm.matrix_world @ arm.pose.bones["Bip01 L Hand"].head
     r_ha = arm.matrix_world @ arm.pose.bones["Bip01 R Hand"].head
     assert l_ha.y < 0.14 and r_ha.y < 0.14, f"{anim_name}: hand behind back! L={tuple(l_ha)} R={tuple(r_ha)}"
+    if preset == "XiaoSui_HeroStand":
+        hand_gap = (l_ha - r_ha).length
+        assert hand_gap >= 0.14, f"{anim_name}: hands too close/overlapping ({hand_gap:.3f}m)!"
+    if preset == "Kid_FloorDraw":
+        r_ft = arm.matrix_world @ arm.pose.bones["Bip01 R Foot"].head
+        assert l_ft.z <= 0.13 and r_ft.z <= 0.13, f"{anim_name}: feet raised too high ({l_ft.z:.3f}, {r_ft.z:.3f})!"
     if preset in ("Kid_StoolSit", "Kid_FloorSitLook", "Kid_FloorDraw"):
         assert l_ca.y < -0.14, f"{anim_name}: seated knee not forward (-Y)! L_Calf={tuple(l_ca)}"
 
@@ -845,7 +978,7 @@ def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m:
     bpy.ops.object.select_all(action="DESELECT")
     arm.select_set(True)
     bpy.context.view_layer.objects.active = arm
-    bpy.ops.export_scene.fbx(
+    res = bpy.ops.export_scene.fbx(
         filepath=str(dst_fbx),
         use_selection=True,
         object_types={"ARMATURE"},
@@ -862,6 +995,7 @@ def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m:
         axis_up="Y",
         path_mode="AUTO",
     )
+    assert res == {"FINISHED"}, f"Anim FBX export failed for {dst_fbx}: {res}"
     info = {
         "anim": anim_name,
         "kid_id": kid_id,

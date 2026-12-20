@@ -550,9 +550,27 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
         return false;
     };
 
+    // Strict native JSON type helpers (no implicit string<->number<->bool coercion!)
+    auto TryGetStrictNumber = [](const TSharedPtr<FJsonObject>& Obj, const TCHAR* Field, double& OutVal) -> bool
+    {
+        if (!Obj.IsValid()) return false;
+        const TSharedPtr<FJsonValue>* Val = Obj->Values.Find(Field);
+        if (!Val || !Val->IsValid() || (*Val)->Type != EJson::Number) return false;
+        OutVal = (*Val)->AsNumber();
+        return FMath::IsFinite(OutVal);
+    };
+    auto TryGetStrictNonEmptyString = [](const TSharedPtr<FJsonObject>& Obj, const TCHAR* Field, FString& OutVal) -> bool
+    {
+        if (!Obj.IsValid()) return false;
+        const TSharedPtr<FJsonValue>* Val = Obj->Values.Find(Field);
+        if (!Val || !Val->IsValid() || (*Val)->Type != EJson::String) return false;
+        OutVal = (*Val)->AsString();
+        return !OutVal.TrimStartAndEnd().IsEmpty();
+    };
+
     for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : RootObj->Values)
     {
-        if (Pair.Key.IsEmpty() || !Pair.Value.IsValid() || Pair.Value->Type != EJson::Object)
+        if (Pair.Key.TrimStartAndEnd().IsEmpty() || !Pair.Value.IsValid() || Pair.Value->Type != EJson::Object)
         {
             return FailCinemaJson(FString::Printf(TEXT("film '%s' is not a JSON object"), *Pair.Key));
         }
@@ -563,10 +581,10 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
         }
 
         double DurationVal = 0.0;
-        if (!FilmObj->TryGetNumberField(TEXT("duration_sec"), DurationVal)
-            || !FMath::IsFinite(DurationVal) || DurationVal <= 0.0 || DurationVal > 3600.0)
+        if (!TryGetStrictNumber(FilmObj, TEXT("duration_sec"), DurationVal)
+            || DurationVal <= 0.0 || DurationVal > 3600.0)
         {
-            return FailCinemaJson(FString::Printf(TEXT("film '%s' missing or invalid duration_sec"), *Pair.Key));
+            return FailCinemaJson(FString::Printf(TEXT("film '%s' missing or invalid strict numeric duration_sec"), *Pair.Key));
         }
 
         FAftertoneCinemaTrackMeta Meta;
@@ -582,21 +600,19 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
             const TSharedPtr<FJsonObject>& TcObj = *TcObjPtr;
             double TcStart = 0.0;
             double TcEnd = 0.0;
-            if (!TcObj->TryGetNumberField(TEXT("start_sec"), TcStart)
-                || !TcObj->TryGetNumberField(TEXT("end_sec"), TcEnd)
-                || !FMath::IsFinite(TcStart) || !FMath::IsFinite(TcEnd)
+            if (!TryGetStrictNumber(TcObj, TEXT("start_sec"), TcStart)
+                || !TryGetStrictNumber(TcObj, TEXT("end_sec"), TcEnd)
                 || TcStart < 0.0 || TcEnd <= TcStart || TcEnd > DurationVal + 0.25)
             {
                 return FailCinemaJson(FString::Printf(TEXT("film '%s' title_card has invalid start_sec/end_sec"), *Pair.Key));
             }
             Meta.TitleCard.StartSec = static_cast<float>(TcStart);
             Meta.TitleCard.EndSec = static_cast<float>(TcEnd);
-            if (!TcObj->TryGetStringField(TEXT("kicker"), Meta.TitleCard.Kicker)
-                || !TcObj->TryGetStringField(TEXT("main_title"), Meta.TitleCard.MainTitle)
-                || !TcObj->TryGetStringField(TEXT("subtitle"), Meta.TitleCard.Subtitle)
-                || Meta.TitleCard.MainTitle.IsEmpty())
+            if (!TryGetStrictNonEmptyString(TcObj, TEXT("kicker"), Meta.TitleCard.Kicker)
+                || !TryGetStrictNonEmptyString(TcObj, TEXT("main_title"), Meta.TitleCard.MainTitle)
+                || !TryGetStrictNonEmptyString(TcObj, TEXT("subtitle"), Meta.TitleCard.Subtitle))
             {
-                return FailCinemaJson(FString::Printf(TEXT("film '%s' title_card missing required string fields"), *Pair.Key));
+                return FailCinemaJson(FString::Printf(TEXT("film '%s' title_card missing non-empty string fields"), *Pair.Key));
             }
         }
 
@@ -605,6 +621,7 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
         {
             return FailCinemaJson(FString::Printf(TEXT("film '%s' missing non-empty cues array"), *Pair.Key));
         }
+        double PrevCueEnd = -1.0;
         for (int32 CueIdx = 0; CueIdx < CuesArr->Num(); ++CueIdx)
         {
             const TSharedPtr<FJsonValue>& CueVal = (*CuesArr)[CueIdx];
@@ -619,22 +636,21 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
             }
             double CueStart = 0.0;
             double CueEnd = 0.0;
-            if (!CueObj->TryGetNumberField(TEXT("start_sec"), CueStart)
-                || !CueObj->TryGetNumberField(TEXT("end_sec"), CueEnd)
-                || !FMath::IsFinite(CueStart) || !FMath::IsFinite(CueEnd)
-                || CueStart < 0.0 || CueEnd <= CueStart || CueEnd > DurationVal + 0.25)
+            if (!TryGetStrictNumber(CueObj, TEXT("start_sec"), CueStart)
+                || !TryGetStrictNumber(CueObj, TEXT("end_sec"), CueEnd)
+                || CueStart < 0.0 || CueEnd <= CueStart || CueEnd > DurationVal + 0.25
+                || (PrevCueEnd >= 0.0 && CueStart < PrevCueEnd - 0.01))
             {
-                return FailCinemaJson(FString::Printf(TEXT("film '%s' cue[%d] has invalid start_sec/end_sec"), *Pair.Key, CueIdx));
+                return FailCinemaJson(FString::Printf(TEXT("film '%s' cue[%d] has invalid or overlapping start_sec/end_sec"), *Pair.Key, CueIdx));
             }
+            PrevCueEnd = CueEnd;
             FAftertoneCinemaSubtitleCue Cue;
             Cue.StartSec = static_cast<float>(CueStart);
             Cue.EndSec = static_cast<float>(CueEnd);
-            if (!CueObj->TryGetStringField(TEXT("style"), Cue.Style)
-                || !CueObj->TryGetStringField(TEXT("text"), Cue.Text)
-                || Cue.Style.TrimStartAndEnd().IsEmpty()
-                || Cue.Text.IsEmpty())
+            if (!TryGetStrictNonEmptyString(CueObj, TEXT("style"), Cue.Style)
+                || !TryGetStrictNonEmptyString(CueObj, TEXT("text"), Cue.Text))
             {
-                return FailCinemaJson(FString::Printf(TEXT("film '%s' cue[%d] missing required style/text"), *Pair.Key, CueIdx));
+                return FailCinemaJson(FString::Printf(TEXT("film '%s' cue[%d] missing non-empty string style/text"), *Pair.Key, CueIdx));
             }
             Meta.Cues.Add(MoveTemp(Cue));
         }
@@ -642,8 +658,21 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
         GCinemaSubtitleTracks.Add(Pair.Key, MoveTemp(Meta));
     }
 
+    // Require all 8 canonical cinema films (exact parity with Scripts/validate_localization.py!)
+    static const TCHAR* RequiredFilms[8] = {
+        TEXT("intro"), TEXT("allhands"), TEXT("lifeline"), TEXT("nursery"),
+        TEXT("public"), TEXT("redacted"), TEXT("ferrynursery"), TEXT("ferrywell")
+    };
+    for (const TCHAR* ReqFilm : RequiredFilms)
+    {
+        if (!GCinemaSubtitleTracks.Contains(ReqFilm))
+        {
+            return FailCinemaJson(FString::Printf(TEXT("missing required film '%s'"), ReqFilm));
+        }
+    }
+
     UE_LOG(LogTemp, Log, TEXT("[AftertoneLoc] Loaded %d cinema subtitle tracks from %s"), GCinemaSubtitleTracks.Num(), *Path);
-    return GCinemaSubtitleTracks.Num() > 0;
+    return GCinemaSubtitleTracks.Num() >= 8;
 }
 
 const FAftertoneCinemaTrackMeta* FAftertoneLoc::GetCinemaTrackMeta(const FString& FilmId)
