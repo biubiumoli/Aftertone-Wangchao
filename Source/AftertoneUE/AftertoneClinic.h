@@ -102,6 +102,8 @@ public:
     void SetAudioVolumeChannel(int32 ChannelIdx, float Val, bool bSaveNow = true); // 0=Master, 1=BGM, 2=Voice, 3=SFX
     void SaveUserPrefsToDisk();
     void SetDisplayConfig(int32 WindowModeIdx, int32 ResX, int32 ResY, bool bApplyNow = true);
+    void SyncDisplayPrefsFromActiveViewport();
+    void ApplyGraphicsQualityPresetInternal(int32 PresetIndex, bool bPersist);
     void SetSubtitleSizeMode(int32 ModeIdx);
     bool SetCustomActionKey(FName ActionId, FKey NewKey);
     void ResetAllUserPrefsToDefaults();
@@ -657,6 +659,15 @@ private:
     TWeakObjectPtr<UAudioComponent> RadioStaticAudio;
     TWeakObjectPtr<UAudioComponent> RadioStationAudio;
     int32 RadioStationAudioIdx = -1;
+
+    void SpawnTrackedSound2D(USoundBase* Sound, float BaseVol, float Pitch = 1.0f, bool bIsVoiceChannel = false);
+    struct FTrackedSoundEntry
+    {
+        TWeakObjectPtr<UAudioComponent> Comp;
+        float BaseVol = 1.0f;
+        bool bVoice = false;
+    };
+    TArray<FTrackedSoundEntry> ActiveTrackedSfx;
 
     // v3.1 QA scenario driver state (inert unless -QAScenario=<name>)
     bool bQAScenarioMode = false;

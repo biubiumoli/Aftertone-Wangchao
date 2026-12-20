@@ -49,15 +49,29 @@ class FAftertoneUserSettingsStore
 {
 public:
     static FString GetPrefsFilePath();
+    static void SetPrefsPathOverride(const FString& InPath);
+    static void ClearPrefsPathOverride();
+    static bool HasPrefsPathOverride();
+
     static bool Load(FAftertoneUserPrefs& OutPrefs);
     static bool Save(const FAftertoneUserPrefs& Prefs);
+
+    // Process-wide cached audio gains so world actors (e.g. AftertoneInteractable doors/unlocks)
+    // always honor active Master/BGM/Voice/SFX settings even if PlayerPawn is unavailable!
+    static void UpdateActiveAudioGains(const FAftertoneUserPrefs& Prefs);
+    static float GetGlobalEffectiveBgmGain();
+    static float GetGlobalEffectiveVoiceGain();
+    static float GetGlobalEffectiveSfxGain();
 
     // Strictly uses IConsoleManager::FindConsoleVariable(...)->Set(..., ECVF_SetByGameOverride)
     // so presets genuinely execute in BOTH Development Editor and Shipping binaries (never stripped like GEngine->Exec)!
     static void ApplyGraphicsPresetCVars(int32 PresetIndex);
-    static void ApplyDisplayModeAndResolution(int32 WindowModeIdx, int32 ResX, int32 ResY);
+    static void QueryActualViewportDisplay(int32& OutWindowModeIdx, int32& OutResX, int32& OutResY);
+    static void ApplyDisplayModeAndResolution(int32 WindowModeIdx, int32 ResX, int32 ResY,
+        int32* OutConfirmedMode = nullptr, int32* OutConfirmedX = nullptr, int32* OutConfirmedY = nullptr);
 
     static const TArray<FAftertoneKeybindEntry>& GetAllKeybindDefs();
+    static bool IsValidActionId(FName ActionId);
     static FString FormatKeyShortName(const FKey& Key);
     static bool IsAllowedRebindKey(const FKey& Key);
 };

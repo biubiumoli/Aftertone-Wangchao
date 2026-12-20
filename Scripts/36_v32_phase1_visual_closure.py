@@ -359,13 +359,16 @@ def reimport_and_assign_kids(m_skin, m_hair, m_eyes):
             elif "body" in comb and body_mat is not None:
                 slot.set_editor_property("material_interface", body_mat)
         sk.set_editor_property("materials", mats)
-        save(sk)
 
+        # Validate target skeleton, 3-slot PBR split & full morph target preservation strictly BEFORE saving asset!
+        require(sk.get_editor_property("skeleton") == existing_skel,
+                f"Skeleton mismatch on {new_sk_path}: expected {existing_skel.get_path_name()}")
         joined = " ".join(slot_names).lower()
         require("skin" in joined and "hair" in joined and "eyes" in joined,
                 f"Expected Skin/Hair/Eyes slots on {new_sk_path}, got {slot_names}")
         morphs = sk.get_editor_property("morph_targets")
         require(len(morphs) >= 6, f"Morph targets lost on {kid_id}: {len(morphs)}")
+        save(sk)
         kid_stats[kid_id] = {"asset": new_sk_path, "slots": slot_names, "morph_count": len(morphs)}
 
     return kid_mi_map, kid_stats
@@ -484,10 +487,16 @@ def upgrade_uv_master(mpc, default_tex, grain_tex):
     _conn(_c1(mat, 1.05, -340, 620), "", tooth, "B")
     _conn(gr_samp, "R", tooth, "Alpha")
 
+    op_boost = MAT_ED.create_material_expression(mat, ue.MaterialExpressionScalarParameter, 40, 480)
+    op_boost.set_editor_property("parameter_name", ue.Name("OpacityBoost"))
+    op_boost.set_editor_property("default_value", 1.0)
+
     ink_a = MAT_ED.create_material_expression(mat, ue.MaterialExpressionMultiply, 80, 340)
     _conn(tex_p, "A", ink_a, "A"); _conn(tooth, "", ink_a, "B")
-    ink_sat = MAT_ED.create_material_expression(mat, ue.MaterialExpressionSaturate, 240, 340)
-    _conn(ink_a, "", ink_sat, "")
+    ink_boosted = MAT_ED.create_material_expression(mat, ue.MaterialExpressionMultiply, 210, 340)
+    _conn(ink_a, "", ink_boosted, "A"); _conn(op_boost, "", ink_boosted, "B")
+    ink_sat = MAT_ED.create_material_expression(mat, ue.MaterialExpressionSaturate, 340, 340)
+    _conn(ink_boosted, "", ink_sat, "")
 
     # Mask = UVLightActive * atten * cone * ink_sat (STRICTLY 0 when UVLightActive == 0!)
     m_ac = MAT_ED.create_material_expression(mat, ue.MaterialExpressionMultiply, 320, -240)
@@ -503,8 +512,14 @@ def upgrade_uv_master(mpc, default_tex, grain_tex):
     _conn(_c3(mat, (0.28, 1.48, 2.18), 320, -140), "", col_grad, "B")
     _conn(ink_sat, "", col_grad, "Alpha")
 
-    em = MAT_ED.create_material_expression(mat, ue.MaterialExpressionMultiply, 800, -60)
-    _conn(mask, "", em, "A"); _conn(col_grad, "", em, "B")
+    em_boost = MAT_ED.create_material_expression(mat, ue.MaterialExpressionScalarParameter, 560, 260)
+    em_boost.set_editor_property("parameter_name", ue.Name("EmissiveBoost"))
+    em_boost.set_editor_property("default_value", 1.0)
+
+    em_raw = MAT_ED.create_material_expression(mat, ue.MaterialExpressionMultiply, 780, -60)
+    _conn(mask, "", em_raw, "A"); _conn(col_grad, "", em_raw, "B")
+    em = MAT_ED.create_material_expression(mat, ue.MaterialExpressionMultiply, 930, -60)
+    _conn(em_raw, "", em, "A"); _conn(em_boost, "", em, "B")
 
     require(MAT_ED.connect_material_property(_c3(mat, (0.02, 0.04, 0.08), 580, -340), "", ue.MaterialProperty.MP_BASE_COLOR), "UV BC")
     require(MAT_ED.connect_material_property(em, "", ue.MaterialProperty.MP_EMISSIVE_COLOR), "UV Em")
@@ -691,6 +706,9 @@ def main():
         mi = LIB.load_asset(mi_path)
         mi.set_editor_property("parent", uv_master)
         MAT_ED.set_material_instance_texture_parameter_value(mi, ue.Name("ClueTex"), uv_tex[uv_key])
+        # Boost NurseryStars contrast softly against warm lit wood planks while keeping UVLightActive==0 strictly invisible!
+        MAT_ED.set_material_instance_scalar_parameter_value(mi, ue.Name("OpacityBoost"), 1.85 if uv_key == "NurseryStars" else 1.0)
+        MAT_ED.set_material_instance_scalar_parameter_value(mi, ue.Name("EmissiveBoost"), 2.65 if uv_key == "NurseryStars" else 1.0)
         MAT_ED.update_material_instance(mi)
         save(mi)
 

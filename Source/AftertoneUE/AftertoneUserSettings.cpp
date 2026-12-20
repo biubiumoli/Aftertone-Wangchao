@@ -2,6 +2,7 @@
 
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
@@ -10,9 +11,16 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "UnrealClient.h"
+#include "Widgets/SWindow.h"
 
 namespace
 {
+static FString GPrefsPathOverride;
+static float GGlobalBgmGain = 1.0f;
+static float GGlobalVoiceGain = 1.0f;
+static float GGlobalSfxGain = 1.0f;
+
 static void SetCVarIntGameOverride(const TCHAR* Name, int32 Value)
 {
     if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(Name))
@@ -29,6 +37,13 @@ static void SetCVarFloatGameOverride(const TCHAR* Name, float Value)
     {
         CVar->Set(Value, ECVF_SetByGameOverride);
     }
+}
+
+static int32 WindowModeEnumToIndex(EWindowMode::Type Mode)
+{
+    if (Mode == EWindowMode::Fullscreen) return 0;
+    if (Mode == EWindowMode::Windowed) return 2;
+    return 1; // WindowedFullscreen
 }
 } // namespace
 
@@ -47,6 +62,16 @@ const TArray<FAftertoneKeybindEntry>& FAftertoneUserSettingsStore::GetAllKeybind
         { TEXT("Zoom"),        TEXT("专注推镜观察"),                EKeys::Z },
     };
     return Defs;
+}
+
+bool FAftertoneUserSettingsStore::IsValidActionId(FName ActionId)
+{
+    if (ActionId.IsNone()) return false;
+    for (const FAftertoneKeybindEntry& Entry : GetAllKeybindDefs())
+    {
+        if (Entry.ActionId == ActionId) return true;
+    }
+    return false;
 }
 
 FAftertoneUserPrefs::FAftertoneUserPrefs()
@@ -94,12 +119,18 @@ void FAftertoneUserPrefs::ClampAll()
     ResolutionY = FMath::Clamp(ResolutionY, 720, 2160);
     SubtitleSizeMode = FMath::Clamp(SubtitleSizeMode, 0, 1);
 
+    // Rebuild keybindings through deterministic conflict-swapping replay onto defaults so
+    // hand-edited / partial / corrupted JSON can NEVER produce duplicate keys or unknown action IDs!
+    TMap<FName, FKey> Incoming = KeyBindings;
+    ResetKeyBindingsOnly();
     for (const FAftertoneKeybindEntry& Entry : FAftertoneUserSettingsStore::GetAllKeybindDefs())
     {
-        FKey* Found = KeyBindings.Find(Entry.ActionId);
-        if (!Found || !Found->IsValid() || !FAftertoneUserSettingsStore::IsAllowedRebindKey(*Found))
+        if (const FKey* Found = Incoming.Find(Entry.ActionId))
         {
-            KeyBindings.Add(Entry.ActionId, Entry.DefaultKey);
+            if (FAftertoneUserSettingsStore::IsAllowedRebindKey(*Found))
+            {
+                SetBoundKey(Entry.ActionId, *Found);
+            }
         }
     }
 }
@@ -119,14 +150,15 @@ FKey FAftertoneUserPrefs::GetBoundKey(FName ActionId) const
 
 bool FAftertoneUserPrefs::SetBoundKey(FName ActionId, FKey NewKey)
 {
-    if (!FAftertoneUserSettingsStore::IsAllowedRebindKey(NewKey))
+    if (!FAftertoneUserSettingsStore::IsValidActionId(ActionId)
+        || !FAftertoneUserSettingsStore::IsAllowedRebindKey(NewKey))
     {
         return false;
     }
     const FKey OldKey = GetBoundKey(ActionId);
     if (OldKey == NewKey) return true;
 
-    // Swap cleanly if another customizable action already owns NewKey so no action is ever left unbound!
+    // Swap cleanly if another customizable action already owns NewKey so no action is ever left unbound or duplicated!
     for (auto& Pair : KeyBindings)
     {
         if (Pair.Key != ActionId && Pair.Value == NewKey)
@@ -159,29 +191,77 @@ FString FAftertoneUserSettingsStore::FormatKeyShortName(const FKey& Key)
 
 bool FAftertoneUserSettingsStore::IsAllowedRebindKey(const FKey& Key)
 {
-    if (!Key.IsValid()) return false;
-    // Protect core system, movement, numeric choice, save/load and primary click keys from accidental overwrite
+    if (!Key.IsValid() || Key == EKeys::Invalid || Key == EKeys::AnyKey) return false;
+    // Protect core system, movement, numeric choice, save/load, OS command and primary click keys from overwrite
     if (Key == EKeys::Escape || Key == EKeys::SpaceBar || Key == EKeys::Enter
         || Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D
         || Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Left || Key == EKeys::Right
         || Key == EKeys::One || Key == EKeys::Two || Key == EKeys::Three || Key == EKeys::Four || Key == EKeys::Five
         || Key == EKeys::F5 || Key == EKeys::F9
+        || Key == EKeys::LeftCommand || Key == EKeys::RightCommand
+        || Key == EKeys::CapsLock || Key == EKeys::NumLock || Key == EKeys::ScrollLock || Key == EKeys::Pause
         || Key == EKeys::LeftMouseButton || Key == EKeys::RightMouseButton
         || Key == EKeys::MouseScrollUp || Key == EKeys::MouseScrollDown
-        || Key == EKeys::MouseX || Key == EKeys::MouseY || Key == EKeys::Mouse2D)
+        || Key == EKeys::MouseX || Key == EKeys::MouseY || Key == EKeys::Mouse2D || Key == EKeys::MouseWheelAxis)
     {
         return false;
     }
-    if (Key.IsAxis1D() || Key.IsAxis2D() || Key.IsAxis3D() || Key.IsTouch() || Key.IsGesture())
+    if (Key.IsAxis1D() || Key.IsAxis2D() || Key.IsAxis3D() || Key.IsTouch() || Key.IsGesture() || Key.IsGamepadKey())
+    {
+        return false;
+    }
+    // Accept physical keyboard keys and auxiliary mouse buttons only
+    if (!Key.IsMouseButton() && !Key.IsBindableToActions())
     {
         return false;
     }
     return true;
 }
 
+void FAftertoneUserSettingsStore::SetPrefsPathOverride(const FString& InPath)
+{
+    GPrefsPathOverride = InPath;
+}
+
+void FAftertoneUserSettingsStore::ClearPrefsPathOverride()
+{
+    GPrefsPathOverride.Empty();
+}
+
+bool FAftertoneUserSettingsStore::HasPrefsPathOverride()
+{
+    return !GPrefsPathOverride.IsEmpty();
+}
+
 FString FAftertoneUserSettingsStore::GetPrefsFilePath()
 {
+    if (!GPrefsPathOverride.IsEmpty())
+    {
+        return GPrefsPathOverride;
+    }
     return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Config/AftertoneUserPrefs.json"));
+}
+
+void FAftertoneUserSettingsStore::UpdateActiveAudioGains(const FAftertoneUserPrefs& Prefs)
+{
+    GGlobalBgmGain = Prefs.GetEffectiveBgmGain();
+    GGlobalVoiceGain = Prefs.GetEffectiveVoiceGain();
+    GGlobalSfxGain = Prefs.GetEffectiveSfxGain();
+}
+
+float FAftertoneUserSettingsStore::GetGlobalEffectiveBgmGain()
+{
+    return GGlobalBgmGain;
+}
+
+float FAftertoneUserSettingsStore::GetGlobalEffectiveVoiceGain()
+{
+    return GGlobalVoiceGain;
+}
+
+float FAftertoneUserSettingsStore::GetGlobalEffectiveSfxGain()
+{
+    return GGlobalSfxGain;
 }
 
 bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
@@ -191,6 +271,7 @@ bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
     FString Raw;
     if (!FFileHelper::LoadFileToString(Raw, *Path))
     {
+        UpdateActiveAudioGains(OutPrefs);
         return false;
     }
 
@@ -198,6 +279,7 @@ bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
     TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Raw);
     if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
     {
+        UpdateActiveAudioGains(OutPrefs);
         return false;
     }
 
@@ -220,6 +302,8 @@ bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
     const TSharedPtr<FJsonObject>* KeysObj = nullptr;
     if (Root->TryGetObjectField(TEXT("keyBindings"), KeysObj) && KeysObj && KeysObj->IsValid())
     {
+        // Replay valid known action bindings strictly through SetBoundKey so partial/hand-edited JSON
+        // always resolves collisions via automatic swap and preserves 1-to-1 bijection across all 10 actions!
         for (const FAftertoneKeybindEntry& Def : GetAllKeybindDefs())
         {
             FString KeyName;
@@ -228,13 +312,14 @@ bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
                 const FKey ParsedKey(*KeyName);
                 if (IsAllowedRebindKey(ParsedKey))
                 {
-                    OutPrefs.KeyBindings.Add(Def.ActionId, ParsedKey);
+                    OutPrefs.SetBoundKey(Def.ActionId, ParsedKey);
                 }
             }
         }
     }
 
     OutPrefs.ClampAll();
+    UpdateActiveAudioGains(OutPrefs);
     return true;
 }
 
@@ -242,6 +327,7 @@ bool FAftertoneUserSettingsStore::Save(const FAftertoneUserPrefs& Prefs)
 {
     FAftertoneUserPrefs Clean = Prefs;
     Clean.ClampAll();
+    UpdateActiveAudioGains(Clean);
 
     TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
     Root->SetNumberField(TEXT("schemaVersion"), 1);
@@ -273,9 +359,21 @@ bool FAftertoneUserSettingsStore::Save(const FAftertoneUserPrefs& Prefs)
         return false;
     }
 
+    // Atomic write: save to same-directory .tmp file first, then atomically replace target so abrupt exit never corrupts JSON!
     const FString Path = GetPrefsFilePath();
-    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
-    return FFileHelper::SaveStringToFile(OutJson, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    const FString Dir = FPaths::GetPath(Path);
+    IFileManager::Get().MakeDirectory(*Dir, true);
+    const FString TmpPath = Path + TEXT(".tmp");
+    if (!FFileHelper::SaveStringToFile(OutJson, *TmpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    {
+        return false;
+    }
+    if (!IFileManager::Get().Move(*Path, *TmpPath, /*bReplace=*/true, /*bEvenIfReadOnly=*/true, /*bAttributes=*/false, /*bDoNotReplaceExisting=*/false))
+    {
+        IFileManager::Get().Delete(*TmpPath, false, true, true);
+        return false;
+    }
+    return true;
 }
 
 void FAftertoneUserSettingsStore::ApplyGraphicsPresetCVars(int32 PresetIndex)
@@ -318,21 +416,86 @@ void FAftertoneUserSettingsStore::ApplyGraphicsPresetCVars(int32 PresetIndex)
         Idx, P.GiMethod, P.ReflMethod, P.ScreenPct, P.ContactShadows, P.PoolSizeMB, P.VsmMaxPages, P.HairUseCards);
 }
 
-void FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(int32 WindowModeIdx, int32 ResX, int32 ResY)
+void FAftertoneUserSettingsStore::QueryActualViewportDisplay(int32& OutWindowModeIdx, int32& OutResX, int32& OutResY)
+{
+    bool bGotSize = false;
+    bool bGotMode = false;
+
+    if (GEngine && GEngine->GameViewport)
+    {
+        if (FViewport* VP = GEngine->GameViewport->Viewport)
+        {
+            const FIntPoint Sz = VP->GetSizeXY();
+            if (Sz.X >= 320 && Sz.Y >= 240)
+            {
+                OutResX = Sz.X;
+                OutResY = Sz.Y;
+                bGotSize = true;
+            }
+        }
+        if (TSharedPtr<SWindow> Win = GEngine->GameViewport->GetWindow())
+        {
+            OutWindowModeIdx = WindowModeEnumToIndex(Win->GetWindowMode());
+            bGotMode = true;
+        }
+    }
+
+    if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+    {
+        if (!bGotSize)
+        {
+            const FIntPoint Confirmed = Settings->GetLastConfirmedScreenResolution();
+            if (Confirmed.X >= 320 && Confirmed.Y >= 240)
+            {
+                OutResX = Confirmed.X;
+                OutResY = Confirmed.Y;
+                bGotSize = true;
+            }
+        }
+        if (!bGotMode)
+        {
+            OutWindowModeIdx = WindowModeEnumToIndex(Settings->GetLastConfirmedFullscreenMode());
+            bGotMode = true;
+        }
+    }
+
+    if (!bGotSize)
+    {
+        OutResX = 1600;
+        OutResY = 900;
+    }
+    if (!bGotMode)
+    {
+        OutWindowModeIdx = 1;
+    }
+}
+
+void FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(int32 WindowModeIdx, int32 ResX, int32 ResY,
+    int32* OutConfirmedMode, int32* OutConfirmedX, int32* OutConfirmedY)
 {
     UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
-    if (!Settings) return;
+    if (Settings)
+    {
+        EWindowMode::Type Mode = EWindowMode::WindowedFullscreen;
+        if (WindowModeIdx == 0) Mode = EWindowMode::Fullscreen;
+        else if (WindowModeIdx == 2) Mode = EWindowMode::Windowed;
 
-    EWindowMode::Type Mode = EWindowMode::WindowedFullscreen;
-    if (WindowModeIdx == 0) Mode = EWindowMode::Fullscreen;
-    else if (WindowModeIdx == 2) Mode = EWindowMode::Windowed;
+        const FIntPoint TargetRes(FMath::Clamp(ResX, 1280, 3840), FMath::Clamp(ResY, 720, 2160));
+        Settings->SetFullscreenMode(Mode);
+        Settings->SetScreenResolution(TargetRes);
+        Settings->ApplyResolutionSettings(false);
+        Settings->ConfirmVideoMode();
+        Settings->SaveSettings();
+    }
 
-    const FIntPoint TargetRes(FMath::Clamp(ResX, 1280, 3840), FMath::Clamp(ResY, 720, 2160));
-    Settings->SetFullscreenMode(Mode);
-    Settings->SetScreenResolution(TargetRes);
-    Settings->ApplyResolutionSettings(false);
-    Settings->SaveSettings();
+    int32 ActualMode = WindowModeIdx;
+    int32 ActualX = ResX;
+    int32 ActualY = ResY;
+    QueryActualViewportDisplay(ActualMode, ActualX, ActualY);
+    if (OutConfirmedMode) *OutConfirmedMode = ActualMode;
+    if (OutConfirmedX) *OutConfirmedX = ActualX;
+    if (OutConfirmedY) *OutConfirmedY = ActualY;
 
-    UE_LOG(LogTemp, Display, TEXT("[AftertoneSettings] Display applied Mode=%d Res=%dx%d"),
-        WindowModeIdx, TargetRes.X, TargetRes.Y);
+    UE_LOG(LogTemp, Display, TEXT("[AftertoneSettings] Display applied ReqMode=%d ReqRes=%dx%d -> ActualMode=%d ActualRes=%dx%d"),
+        WindowModeIdx, ResX, ResY, ActualMode, ActualX, ActualY);
 }

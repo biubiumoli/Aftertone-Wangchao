@@ -8,6 +8,14 @@
 class AAftertoneClinicCharacter;
 class UAftertoneStorySubsystem;
 
+struct FAftertoneHudRectAuditResult
+{
+    int32 CheckedCount = 0;
+    int32 OverlapCount = 0;
+    int32 OutOfBoundsCount = 0;
+    FString Summary;
+};
+
 class SAftertoneHUD : public SCompoundWidget
 {
 public:
@@ -26,6 +34,8 @@ public:
     bool ClickDeduceCardFromQA(FName CardId);
     bool IsEchoBannerTopDocked() const;
     int32 GetSettingsRebuildCount() const { return SettingsRebuildCount; }
+    bool IsSettingsBodyPopulated() const;
+    FAftertoneHudRectAuditResult AuditVisibleHudOverlaps() const;
 
     // Phase 2 A3: Read-only 512x256 Slate telemetry panels rendered onto 3D machine UWidgetComponents
     static TSharedRef<SWidget> CreateDiegeticScreenWidget(FName ScreenId, UAftertoneStorySubsystem* Story);
@@ -85,6 +95,16 @@ private:
     TSharedPtr<class SVerticalBox> SettingsBodyBox;
     TSharedPtr<class SBox> PipeMorseSlot;
     TSharedPtr<class SBox> MorseLampStripSlot;
+
+    // Live HUD panel handles for real 2D Slate bounding-box anti-overlap auditing
+    TSharedPtr<SWidget> TopLeftCardWidget;
+    TSharedPtr<SWidget> TopRightCardWidget;
+    TSharedPtr<SWidget> BottomRightCardWidget;
+    TSharedPtr<SWidget> TopCenterEchoCardWidget;
+    TSharedPtr<SWidget> TopCenterToastCardWidget;
+    TSharedPtr<SWidget> BottomInspectCardWidget;
+    TSharedPtr<SWidget> BottomEchoCardWidget;
+    TSharedPtr<SWidget> JournalCardWidget;
 
     FSlateBrush EndingVideoBrush;
 

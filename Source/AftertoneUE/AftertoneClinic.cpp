@@ -227,8 +227,22 @@ void AAftertoneClinicCharacter::BeginPlay()
     Super::BeginPlay();
     DoorThresholdCooldown = 2.5f;
 
+    // Isolate QA scenario runs onto a dedicated temp prefs file so automated QA NEVER dirties player preferences!
+    {
+        FString QaScenCheck;
+        if (FParse::Value(FCommandLine::Get(), TEXT("QAScenario="), QaScenCheck) && !QaScenCheck.IsEmpty()
+            && !FAftertoneUserSettingsStore::HasPrefsPathOverride())
+        {
+            const FString QaTempPrefs = FPaths::ConvertRelativePathToFull(
+                FPaths::ProjectSavedDir() / TEXT("Config/AftertoneQAPrefs_Temp.json"));
+            IFileManager::Get().Delete(*QaTempPrefs, false, true, true);
+            FAftertoneUserSettingsStore::SetPrefsPathOverride(QaTempPrefs);
+        }
+    }
+
     // Load persisted v3.2 user preferences (strictly decoupled from Save v5 aftertone_save.json!)
     FAftertoneUserSettingsStore::Load(UserPrefs);
+    SyncDisplayPrefsFromActiveViewport();
     if (Eyes)
     {
         Eyes->SetFieldOfView(UserPrefs.WorldFovDeg);
@@ -237,13 +251,14 @@ void AAftertoneClinicCharacter::BeginPlay()
         Eyes->FirstPersonFieldOfView = 58.0f;
     }
 
-    // Restore persisted 4-tier graphics quality preset once per process startup (uses IConsoleManager -> works in Shipping!)
+    // Restore persisted 4-tier graphics quality preset once per process startup via the unified preset path!
     static bool bAppliedStartupGraphicsPreset = false;
     if (!bAppliedStartupGraphicsPreset)
     {
         bAppliedStartupGraphicsPreset = true;
-        SetGraphicsQualityPreset(UserPrefs.GraphicsPreset, false);
+        ApplyGraphicsQualityPresetInternal(UserPrefs.GraphicsPreset, false);
     }
+    ApplyAudioVolumesNow();
 
     const FString MapName = GetWorld() ? GetWorld()->GetMapName() : FString();
     bIsClinicLevel = MapName.Contains(TEXT("Clinic"), ESearchCase::IgnoreCase);
@@ -1189,7 +1204,7 @@ int32 AAftertoneClinicCharacter::GetGraphicsQualityPreset() const
     return FMath::Clamp(UserPrefs.GraphicsPreset, 0, 3);
 }
 
-void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool bShowToast)
+void AAftertoneClinicCharacter::ApplyGraphicsQualityPresetInternal(int32 PresetIndex, bool bPersist)
 {
     const int32 Idx = FMath::Clamp(PresetIndex, 0, 3);
     UserPrefs.GraphicsPreset = Idx;
@@ -1200,7 +1215,7 @@ void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool
         // Strictly apply scalability/non-resolution settings so changing quality presets NEVER hijacks
         // window mode or CLI -windowed -ResX/-ResY viewport dimensions!
         Settings->ApplyNonResolutionSettings();
-        if (bShowToast)
+        if (bPersist)
         {
             Settings->SaveSettings();
         }
@@ -1208,10 +1223,16 @@ void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool
 
     // Strictly drive CVars through IConsoleManager (ECVF_SetByGameOverride) so changes execute identically in Shipping!
     FAftertoneUserSettingsStore::ApplyGraphicsPresetCVars(Idx);
-    if (bShowToast)
+    if (bPersist)
     {
         FAftertoneUserSettingsStore::Save(UserPrefs);
     }
+}
+
+void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool bShowToast)
+{
+    const int32 Idx = FMath::Clamp(PresetIndex, 0, 3);
+    ApplyGraphicsQualityPresetInternal(Idx, bShowToast);
 
     if (bShowToast && HudWidget.IsValid())
     {
@@ -1226,8 +1247,34 @@ void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool
     }
 }
 
+void AAftertoneClinicCharacter::SyncDisplayPrefsFromActiveViewport()
+{
+    int32 LiveMode = UserPrefs.WindowMode;
+    int32 LiveX = UserPrefs.ResolutionX;
+    int32 LiveY = UserPrefs.ResolutionY;
+    FAftertoneUserSettingsStore::QueryActualViewportDisplay(LiveMode, LiveX, LiveY);
+    UserPrefs.WindowMode = FMath::Clamp(LiveMode, 0, 2);
+    UserPrefs.ResolutionX = FMath::Clamp(LiveX, 1280, 3840);
+    UserPrefs.ResolutionY = FMath::Clamp(LiveY, 720, 2160);
+}
+
 void AAftertoneClinicCharacter::OpenSettingsMenu(int32 TabIdx)
 {
+    // Cancel any active physical or console hold cleanly before entering modal Settings!
+    if (IsPhysicalHoldActive())
+    {
+        CancelPhysicalHold(false);
+    }
+    if (Story)
+    {
+        if (Story->IsResonanceOpen() && Story->GetResonanceState().bKnockHolding) Story->ResonanceKnockRelease(1);
+        if (Story->IsPipeOpen() && Story->GetPipeState().bKnockHolding) Story->PipeKnockRelease(1);
+        if (Story->IsMorseLampOpen() && Story->GetMorseLampState().bHoldingShutter) Story->MorseLampRelease(1);
+        if (Story->IsLampOpen() && Story->GetLampState().bHoldingShutter) Story->LampShutterRelease(1);
+        if (Story->IsTapeEditOpen() && Story->GetTapeEditState().bDegaussHeld) Story->TapeEditSetDegaussHeld(false, 1);
+    }
+
+    SyncDisplayPrefsFromActiveViewport();
     bSettingsMenuOpen = true;
     SettingsActiveTab = FMath::Clamp(TabIdx, 0, 3);
     PendingRebindAction = NAME_None;
@@ -1249,6 +1296,10 @@ void AAftertoneClinicCharacter::SetSettingsActiveTab(int32 TabIdx)
 {
     SettingsActiveTab = FMath::Clamp(TabIdx, 0, 3);
     PendingRebindAction = NAME_None;
+    if (SettingsActiveTab == 0)
+    {
+        SyncDisplayPrefsFromActiveViewport();
+    }
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
 }
 
@@ -1306,8 +1357,28 @@ void AAftertoneClinicCharacter::SetAudioVolumeChannel(int32 ChannelIdx, float Va
     }
 }
 
+void AAftertoneClinicCharacter::SpawnTrackedSound2D(USoundBase* Sound, float BaseVol, float Pitch, bool bIsVoiceChannel)
+{
+    if (!Sound) return;
+    const float Gain = bIsVoiceChannel ? GetEffectiveVoiceGain() : GetEffectiveSfxGain();
+    const float EffectiveVol = BaseVol * Gain;
+    if (EffectiveVol <= 0.001f) return;
+
+    // Prune completed transient components lazily so array stays tiny
+    ActiveTrackedSfx.RemoveAll([](const FTrackedSoundEntry& E)
+    {
+        return !E.Comp.IsValid() || !E.Comp->IsPlaying();
+    });
+
+    if (UAudioComponent* AC = UGameplayStatics::SpawnSound2D(this, Sound, EffectiveVol, Pitch, 0.f, nullptr, false, true))
+    {
+        ActiveTrackedSfx.Add({ AC, BaseVol, bIsVoiceChannel });
+    }
+}
+
 void AAftertoneClinicCharacter::ApplyAudioVolumesNow()
 {
+    FAftertoneUserSettingsStore::UpdateActiveAudioGains(UserPrefs);
     const float BgmGain = GetEffectiveBgmGain();
     const float VoiceGain = GetEffectiveVoiceGain();
     const float SfxGain = GetEffectiveSfxGain();
@@ -1325,6 +1396,16 @@ void AAftertoneClinicCharacter::ApplyAudioVolumesNow()
     {
         StaAC->SetVolumeMultiplier(CurrentRadioStationBaseVol * VoiceGain);
     }
+    // Live-scale all currently playing tracked 2D one-shots (e.g. hull knocks, echoes, footsteps, winch SFX)
+    ActiveTrackedSfx.RemoveAll([](const FTrackedSoundEntry& E) { return !E.Comp.IsValid() || !E.Comp->IsPlaying(); });
+    for (const FTrackedSoundEntry& Entry : ActiveTrackedSfx)
+    {
+        if (UAudioComponent* AC = Entry.Comp.Get())
+        {
+            const float Vol = Entry.BaseVol * (Entry.bVoice ? VoiceGain : SfxGain);
+            AC->SetVolumeMultiplier(Vol);
+        }
+    }
     if (SfxGain <= 0.001f)
     {
         if (UAudioComponent* AC = AmbientVentAudio.Get()) AC->SetVolumeMultiplier(0.f);
@@ -1339,14 +1420,23 @@ void AAftertoneClinicCharacter::ApplyAudioVolumesNow()
 
 void AAftertoneClinicCharacter::SetDisplayConfig(int32 WindowModeIdx, int32 ResX, int32 ResY, bool bApplyNow)
 {
-    UserPrefs.WindowMode = FMath::Clamp(WindowModeIdx, 0, 2);
-    UserPrefs.ResolutionX = FMath::Clamp(ResX, 1280, 3840);
-    UserPrefs.ResolutionY = FMath::Clamp(ResY, 720, 2160);
-    FAftertoneUserSettingsStore::Save(UserPrefs);
+    const int32 ReqMode = FMath::Clamp(WindowModeIdx, 0, 2);
+    const int32 ReqX = FMath::Clamp(ResX, 1280, 3840);
+    const int32 ReqY = FMath::Clamp(ResY, 720, 2160);
+    UserPrefs.WindowMode = ReqMode;
+    UserPrefs.ResolutionX = ReqX;
+    UserPrefs.ResolutionY = ReqY;
     if (bApplyNow)
     {
-        FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(UserPrefs.WindowMode, UserPrefs.ResolutionX, UserPrefs.ResolutionY);
+        int32 ConfirmedMode = ReqMode;
+        int32 ConfirmedX = ReqX;
+        int32 ConfirmedY = ReqY;
+        FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(ReqMode, ReqX, ReqY, &ConfirmedMode, &ConfirmedX, &ConfirmedY);
+        UserPrefs.WindowMode = FMath::Clamp(ConfirmedMode, 0, 2);
+        UserPrefs.ResolutionX = FMath::Clamp(ConfirmedX, 1280, 3840);
+        UserPrefs.ResolutionY = FMath::Clamp(ConfirmedY, 720, 2160);
     }
+    FAftertoneUserSettingsStore::Save(UserPrefs);
     if (HudWidget.IsValid())
     {
         HudWidget->PushToast(FString::Printf(TEXT("显示设置已应用：%dx%d"), UserPrefs.ResolutionX, UserPrefs.ResolutionY));
@@ -1409,9 +1499,25 @@ void AAftertoneClinicCharacter::ResetAllUserPrefsToDefaults()
 {
     PendingRebindAction = NAME_None;
     UserPrefs.ResetDefaults();
-    SetGraphicsQualityPreset(UserPrefs.GraphicsPreset, false);
+    ApplyGraphicsQualityPresetInternal(UserPrefs.GraphicsPreset, false);
     SetWorldFovDeg(UserPrefs.WorldFovDeg, false);
     ApplyAudioVolumesNow();
+    if (!bQAScenarioMode)
+    {
+        int32 ConfirmedMode = UserPrefs.WindowMode;
+        int32 ConfirmedX = UserPrefs.ResolutionX;
+        int32 ConfirmedY = UserPrefs.ResolutionY;
+        FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(
+            UserPrefs.WindowMode, UserPrefs.ResolutionX, UserPrefs.ResolutionY,
+            &ConfirmedMode, &ConfirmedX, &ConfirmedY);
+        UserPrefs.WindowMode = FMath::Clamp(ConfirmedMode, 0, 2);
+        UserPrefs.ResolutionX = FMath::Clamp(ConfirmedX, 1280, 3840);
+        UserPrefs.ResolutionY = FMath::Clamp(ConfirmedY, 720, 2160);
+    }
+    else
+    {
+        SyncDisplayPrefsFromActiveViewport();
+    }
     FAftertoneUserSettingsStore::Save(UserPrefs);
     if (HudWidget.IsValid())
     {
@@ -1435,7 +1541,7 @@ void AAftertoneClinicCharacter::ResetKeyBindingsToDefaults()
 void AAftertoneClinicCharacter::ReloadUserPrefsFromDisk()
 {
     FAftertoneUserSettingsStore::Load(UserPrefs);
-    FAftertoneUserSettingsStore::ApplyGraphicsPresetCVars(UserPrefs.GraphicsPreset);
+    ApplyGraphicsQualityPresetInternal(UserPrefs.GraphicsPreset, false);
     if (Eyes && !bLockFovForABCapture)
     {
         Eyes->SetFieldOfView(UserPrefs.WorldFovDeg);
@@ -2520,6 +2626,7 @@ void AAftertoneClinicCharacter::HandleSpacePressed()
 
 void AAftertoneClinicCharacter::HandleSpaceReleased()
 {
+    if (bSettingsMenuOpen) return;
     if (HoldHud.bHolding && HoldInputSource == 2)
     {
         HoldHud.bHolding = false;
@@ -3616,13 +3723,9 @@ void AAftertoneClinicCharacter::OnAcousticEchoTriggered(const FString& Title, co
     {
         if (USoundBase* Sfx = GetCachedSound(SfxPath, !SfxPath.Contains(TEXT("/Voices/"))))
         {
-            const float Gain = SfxPath.Contains(TEXT("/Voices/")) ? GetEffectiveVoiceGain() : GetEffectiveSfxGain();
-            const float Vol = 0.72f * Gain;
-            if (Vol > 0.001f)
-            {
-                // Play at haunted slightly lowered pitch for authentic spatial memory resonance!
-                UGameplayStatics::PlaySound2D(this, Sfx, Vol, 0.90f);
-            }
+            const bool bVoiceEcho = SfxPath.Contains(TEXT("/Voices/"));
+            // Play at haunted slightly lowered pitch for authentic spatial memory resonance, live-tracked for slider scaling!
+            SpawnTrackedSound2D(Sfx, 0.72f, 0.90f, bVoiceEcho);
         }
     }
 }
@@ -5367,12 +5470,8 @@ void AAftertoneClinicCharacter::PlaySurfaceFootstep(bool bInVent)
     }
     if (USoundBase* Sfx = GetCachedSound(Path))
     {
-        const float EffectiveVol = BaseVol * GetEffectiveSfxGain();
-        if (EffectiveVol > 0.001f)
-        {
-            const float Pitch = FMath::FRandRange(0.95f, 1.05f);
-            UGameplayStatics::PlaySound2D(this, Sfx, EffectiveVol, Pitch);
-        }
+        const float Pitch = FMath::FRandRange(0.95f, 1.05f);
+        SpawnTrackedSound2D(Sfx, BaseVol, Pitch, false);
     }
 }
 
@@ -6339,11 +6438,7 @@ void AAftertoneClinicCharacter::PlayOneShotSfx(const TCHAR* AssetPath, float Vol
             VoiceAudio->Play();
             return;
         }
-        const float EffectiveSfx = Volume * GetEffectiveSfxGain();
-        if (EffectiveSfx > 0.001f)
-        {
-            UGameplayStatics::PlaySound2D(this, Sfx, EffectiveSfx);
-        }
+        SpawnTrackedSound2D(Sfx, Volume, 1.0f, false);
     }
 }
 

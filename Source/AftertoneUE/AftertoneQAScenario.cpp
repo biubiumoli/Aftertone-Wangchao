@@ -210,7 +210,20 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         QAExitTimer -= Dt;
         if (QAExitTimer <= 0.f)
         {
-            FPlatformMisc::RequestExit(false);
+            // Clean up isolated QA temporary preferences file so zero temp residue remains
+            if (FAftertoneUserSettingsStore::HasPrefsPathOverride())
+            {
+                IFileManager::Get().Delete(*FAftertoneUserSettingsStore::GetPrefsFilePath(), false, true, true);
+                FAftertoneUserSettingsStore::ClearPrefsPathOverride();
+            }
+            if (bQAFailed)
+            {
+                FPlatformMisc::RequestExitWithStatus(/*Force=*/false, /*ReturnCode=*/1);
+            }
+            else
+            {
+                FPlatformMisc::RequestExit(false);
+            }
         }
         return;
     }
@@ -1326,8 +1339,32 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             return C ? C->GetFloat() : -999.f;
         };
 
+        auto ResolveShotPath = [this](const FString& Suffix) -> FString
+        {
+            FString OutPath = QAShotPath;
+            if (!Suffix.IsEmpty() && !OutPath.IsEmpty())
+            {
+                const FString Ext = FPaths::GetExtension(OutPath, true);
+                const FString Base = OutPath.LeftChop(Ext.Len());
+                OutPath = Base + TEXT("_") + Suffix + (Ext.IsEmpty() ? TEXT(".png") : Ext);
+            }
+            return OutPath;
+        };
+
         if (QAStage == 0 && QAStageTimer >= 0.6f)
         {
+            if (!HudWidget.IsValid())
+            {
+                QAFail(TEXT("hud_widget_null_in_v32_settings_cvar"));
+                return;
+            }
+            if (!FAftertoneUserSettingsStore::HasPrefsPathOverride()
+                || !FAftertoneUserSettingsStore::GetPrefsFilePath().EndsWith(TEXT("AftertoneQAPrefs_Temp.json")))
+            {
+                QAFail(FString::Printf(TEXT("qa_prefs_not_isolated path=%s"), *FAftertoneUserSettingsStore::GetPrefsFilePath()));
+                return;
+            }
+
             QASetLockedCam(FVector(-610.f, -45.f, 92.f), FVector(-442.f, 35.f, 128.f));
 
             // 1. Verify Preset 0 (Low) real CVar readback (all 7 CVars!)
@@ -1390,16 +1427,43 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 return;
             }
 
-            // 5. Verify reactive slider drag (0 Settings overlay rebuilds!) + Persistence Round-Trip + FP FOV 58.0 invariant
+            // 5. Verify hand-edited / partial / invalid JSON keybind dedup bijection (Item 2 rigor test!)
+            {
+                const FString DirtyJson = TEXT("{\"keyBindings\":{\"Flashlight\":\"E\",\"Zoom\":\"AnyKey\",\"UnknownAct\":\"K\"}}");
+                FFileHelper::SaveStringToFile(DirtyJson, *FAftertoneUserSettingsStore::GetPrefsFilePath(),
+                    FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+                ReloadUserPrefsFromDisk();
+                TSet<FKey> UniqueKeys;
+                for (const FAftertoneKeybindEntry& Def : FAftertoneUserSettingsStore::GetAllKeybindDefs())
+                {
+                    UniqueKeys.Add(UserPrefs.GetBoundKey(Def.ActionId));
+                }
+                const bool bDedupOk = (UniqueKeys.Num() == FAftertoneUserSettingsStore::GetAllKeybindDefs().Num())
+                    && (UserPrefs.GetBoundKey(TEXT("Flashlight")) == EKeys::E)
+                    && (UserPrefs.GetBoundKey(TEXT("Interact")) == EKeys::F)
+                    && (UserPrefs.GetBoundKey(TEXT("Zoom")) == EKeys::Z);
+                if (!bDedupOk)
+                {
+                    QAFail(FString::Printf(TEXT("json_keybind_dedup_failed unique=%d fl=%s int=%s zoom=%s"),
+                        UniqueKeys.Num(),
+                        *UserPrefs.GetActionKeyShortLabel(TEXT("Flashlight")),
+                        *UserPrefs.GetActionKeyShortLabel(TEXT("Interact")),
+                        *UserPrefs.GetActionKeyShortLabel(TEXT("Zoom"))));
+                    return;
+                }
+            }
+
+            // 6. Verify reactive slider drag (0 Settings overlay rebuilds!), atomic Persistence Round-Trip & FP FOV 58.0 invariant
+            ResetAllUserPrefsToDefaults();
             OpenSettingsMenu(1);
-            const int32 RebuildsBeforeDrag = HudWidget.IsValid() ? HudWidget->GetSettingsRebuildCount() : 0;
+            const int32 RebuildsBeforeDrag = HudWidget->GetSettingsRebuildCount();
             SetMouseSensitivity(1.45f, false);
             SetWorldFovDeg(92.0f, false);
             SetAudioVolumeChannel(0, 0.85f, false);
             SetAudioVolumeChannel(1, 0.60f, false);
             SetAudioVolumeChannel(2, 0.90f, false);
             SetAudioVolumeChannel(3, 0.70f, false);
-            const int32 RebuildsAfterDrag = HudWidget.IsValid() ? HudWidget->GetSettingsRebuildCount() : 0;
+            const int32 RebuildsAfterDrag = HudWidget->GetSettingsRebuildCount();
             const bool bSliderNoRebuildOk = (RebuildsAfterDrag == RebuildsBeforeDrag);
             SaveUserPrefsToDisk();
 
@@ -1408,7 +1472,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             SetCustomActionKey(TEXT("Flashlight"), EKeys::T);
             CloseSettingsMenu();
 
-            // Reset in-memory struct to defaults and reload purely from disk JSON
+            // Reset in-memory struct to defaults and reload purely from isolated disk JSON
             UserPrefs.ResetDefaults();
             ReloadUserPrefsFromDisk();
 
@@ -1420,6 +1484,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 && FMath::IsNearlyEqual(UserPrefs.BgmVolume, 0.60f, 0.01f)
                 && FMath::IsNearlyEqual(UserPrefs.VoiceVolume, 0.90f, 0.01f)
                 && FMath::IsNearlyEqual(UserPrefs.SfxVolume, 0.70f, 0.01f)
+                && FMath::IsNearlyEqual(FAftertoneUserSettingsStore::GetGlobalEffectiveSfxGain(), 0.85f * 0.70f, 0.01f)
                 && UserPrefs.SubtitleSizeMode == 1
                 && UserPrefs.GetBoundKey(TEXT("Flashlight")) == EKeys::T
                 && Eyes != nullptr && Eyes->bEnableFirstPersonFieldOfView
@@ -1433,20 +1498,32 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 return;
             }
 
-            // Restore clean default preferences after persistence round-trip proof!
+            // Restore clean default preferences (and sync real active viewport dimensions!) before capturing 4 Tabs
             ResetAllUserPrefsToDefaults();
-            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            HudWidget->ClearTransientBanners();
             OpenSettingsMenu(0);
+
+            // Verify Display Tab resolution matches real active viewport dimensions!
+            int32 RealMode = 0, RealX = 0, RealY = 0;
+            FAftertoneUserSettingsStore::QueryActualViewportDisplay(RealMode, RealX, RealY);
+            if (UserPrefs.ResolutionX != RealX || UserPrefs.ResolutionY != RealY)
+            {
+                QAFail(FString::Printf(TEXT("display_res_desync prefs=%dx%d actual=%dx%d"),
+                    UserPrefs.ResolutionX, UserPrefs.ResolutionY, RealX, RealY));
+                return;
+            }
+
             QAStage = 1;
             QAStageTimer = 0.f;
         }
         else if (QAStage == 1 && QAStageTimer >= 0.45f)
         {
+            if (!HudWidget.IsValid() || !HudWidget->IsSettingsBodyPopulated()) { QAFail(TEXT("settings_tab0_not_populated")); return; }
             QATakeShot(TEXT("tab0_display"));
             QAStage = 2;
             QAStageTimer = 0.f;
         }
-        else if (QAStage == 2 && QAStageTimer >= 0.25f)
+        else if (QAStage == 2 && QAStageTimer >= 0.30f)
         {
             SetSettingsActiveTab(1);
             QAStage = 3;
@@ -1454,11 +1531,12 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 3 && QAStageTimer >= 0.35f)
         {
+            if (!HudWidget.IsValid() || !HudWidget->IsSettingsBodyPopulated()) { QAFail(TEXT("settings_tab1_not_populated")); return; }
             QATakeShot(TEXT("tab1_audio"));
             QAStage = 4;
             QAStageTimer = 0.f;
         }
-        else if (QAStage == 4 && QAStageTimer >= 0.25f)
+        else if (QAStage == 4 && QAStageTimer >= 0.30f)
         {
             SetSettingsActiveTab(2);
             QAStage = 5;
@@ -1466,11 +1544,12 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 5 && QAStageTimer >= 0.35f)
         {
+            if (!HudWidget.IsValid() || !HudWidget->IsSettingsBodyPopulated()) { QAFail(TEXT("settings_tab2_not_populated")); return; }
             QATakeShot(TEXT("tab2_controls"));
             QAStage = 6;
             QAStageTimer = 0.f;
         }
-        else if (QAStage == 6 && QAStageTimer >= 0.25f)
+        else if (QAStage == 6 && QAStageTimer >= 0.30f)
         {
             SetSettingsActiveTab(3);
             QAStage = 7;
@@ -1478,81 +1557,166 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 7 && QAStageTimer >= 0.35f)
         {
+            if (!HudWidget.IsValid() || !HudWidget->IsSettingsBodyPopulated()) { QAFail(TEXT("settings_tab3_not_populated")); return; }
             QATakeShot(TEXT("tab3_keybinds"));
             QAStage = 8;
             QAStageTimer = 0.f;
         }
-        else if (QAStage == 8 && QAStageTimer >= 0.25f)
+        else if (QAStage == 8 && QAStageTimer >= 0.65f)
         {
             CloseSettingsMenu();
-            QAPass(TEXT("cvars_7x4_verified=1 pool=1000/1800/2600/3500 vsm=1024/1536/2560/3584 hair=1/1/0/0 cs=0/1/1/1 slider_no_rebuild=1 prefs_roundtrip=1 fp_fov_58=1 tabs_captured=4"));
+            int32 ActualTabsOnDisk = 0;
+            if (!QAShotPath.IsEmpty())
+            {
+                static const TCHAR* TabSuffixes[4] = { TEXT("tab0_display"), TEXT("tab1_audio"), TEXT("tab2_controls"), TEXT("tab3_keybinds") };
+                for (const TCHAR* Suf : TabSuffixes)
+                {
+                    const FString P = ResolveShotPath(Suf);
+                    if (IFileManager::Get().FileSize(*P) > 1024)
+                    {
+                        ++ActualTabsOnDisk;
+                    }
+                }
+                if (ActualTabsOnDisk < 4)
+                {
+                    QAFail(FString::Printf(TEXT("tabs_on_disk_incomplete actual=%d expected=4"), ActualTabsOnDisk));
+                    return;
+                }
+            }
+            QAPass(FString::Printf(
+                TEXT("cvars_7x4_verified=1 pool=1000/1800/2600/3500 vsm=1024/1536/2560/3584 hair=1/1/0/0 cs=0/1/1/1 json_dedup=1 display_sync=%dx%d qa_prefs_isolated=1 slider_no_rebuild=1 prefs_roundtrip=1 fp_fov_58=1 tabs_captured=%d"),
+                UserPrefs.ResolutionX, UserPrefs.ResolutionY, ActualTabsOnDisk));
             QAStage = 9;
             QAFinish();
         }
         return;
     }
 
-    // 2. v32_hud_anti_overlap: Proves Slot 8B dynamically docks to Top-Center safe corridor whenever
-    //    CopperSeal / FM Radio / Consoles / Subtitles occupy the bottom band, and docks bottom during free-walk!
+    // 2. v32_hud_anti_overlap: REAL 2D Slate GetCachedGeometry().GetLayoutBoundingRect() overlap assertion!
+    //    Stress-tests 122% Large Subtitles + CopperSeal Inspect + Full-Length Echo + Simultaneous Toast,
+    //    then [Tab] Journal + Simultaneous Toast, then Free-Walk Bottom Echo. Any real overlap => QA_FAIL + exit(1)!
     if (QAScenarioName.Equals(TEXT("v32_hud_anti_overlap"), ESearchCase::IgnoreCase))
     {
+        static int32 InspectChecked = 0, InspectOverlaps = 0, InspectOob = 0;
+        static int32 JournalChecked = 0, JournalOverlaps = 0, JournalOob = 0;
+
         if (QAStage == 0 && QAStageTimer >= 0.6f)
         {
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_widget_null")); return; }
             Story->SetFlag(TEXT("circuit"));
             QATeleportFacing(FVector(-480.f, -50.f, 118.f), 160.f, 92.f);
+            SetSubtitleSizeMode(1); // Stress-test 122% Large Subtitles!
             Story->TriggerInteract(TEXT("seal"));
             CopperRubProgress = 0.62f;
             OnAcousticEchoTriggered(
                 TEXT("00:17 铅铜盘齿轮残响"),
                 TEXT("（站时 00:17，货运升降机钢缆发出最后一声闷响，铅铜盘边缘咬下深齿痕——六份儿童呼吸面罩正由梁秋亲手送往第七苗圃。）"),
                 TEXT(""));
-            if (HudWidget.IsValid())
-            {
-                HudWidget->ClearTransientBanners();
-                HudWidget->RebuildDynamicSections();
-            }
+            HudWidget->ClearTransientBanners();
+            HudWidget->PushToast(TEXT("铅铜盘拓印进行中 · 空间声学残响与提示自动顺排避让"));
+            HudWidget->RebuildDynamicSections();
             QAStage = 1;
             QAStageTimer = 0.f;
         }
-        else if (QAStage == 1 && QAStageTimer >= 0.70f)
+        else if (QAStage == 1 && QAStageTimer >= 0.75f)
         {
-            const bool bTopDockedInspect = HudWidget.IsValid() && HudWidget->IsEchoBannerTopDocked();
-            if (!bTopDockedInspect)
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_widget_null_stage1")); return; }
+            if (!HudWidget->IsEchoBannerTopDocked())
             {
                 QAFail(TEXT("echo_not_top_docked_during_copper_inspect"));
+                return;
+            }
+            const FAftertoneHudRectAuditResult Audit = HudWidget->AuditVisibleHudOverlaps();
+            InspectChecked = Audit.CheckedCount;
+            InspectOverlaps = Audit.OverlapCount;
+            InspectOob = Audit.OutOfBoundsCount;
+            UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=inspect_122 checked=%d overlaps=%d oob=%d rects=%s"),
+                Audit.CheckedCount, Audit.OverlapCount, Audit.OutOfBoundsCount, *Audit.Summary);
+            if (Audit.CheckedCount < 5 || Audit.OverlapCount > 0 || Audit.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("inspect_rect_overlap checked=%d overlaps=%d oob=%d detail=%s"),
+                    Audit.CheckedCount, Audit.OverlapCount, Audit.OutOfBoundsCount, *Audit.Summary));
                 return;
             }
             QATakeShot(TEXT("copper_echo_top_docked"));
             QAStage = 2;
             QAStageTimer = 0.f;
         }
-        else if (QAStage == 2 && QAStageTimer >= 0.30f)
+        else if (QAStage == 2 && QAStageTimer >= 0.35f)
         {
             ClosePropInspect();
+            HandleToggleJournal();
+            if (HudWidget.IsValid())
+            {
+                HudWidget->PushToast(TEXT("调查板已展开 · 顶栏提示自动避让"));
+                HudWidget->RebuildDynamicSections();
+            }
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.65f)
+        {
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_widget_null_stage3")); return; }
+            const FAftertoneHudRectAuditResult Audit = HudWidget->AuditVisibleHudOverlaps();
+            JournalChecked = Audit.CheckedCount;
+            JournalOverlaps = Audit.OverlapCount;
+            JournalOob = Audit.OutOfBoundsCount;
+            UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=journal_toast checked=%d overlaps=%d oob=%d rects=%s"),
+                Audit.CheckedCount, Audit.OverlapCount, Audit.OutOfBoundsCount, *Audit.Summary);
+            if (Audit.CheckedCount < 4 || Audit.OverlapCount > 0 || Audit.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("journal_rect_overlap checked=%d overlaps=%d oob=%d detail=%s"),
+                    Audit.CheckedCount, Audit.OverlapCount, Audit.OutOfBoundsCount, *Audit.Summary));
+                return;
+            }
+            QATakeShot(TEXT("journal_toast_clear"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.35f)
+        {
+            HandleToggleJournal();
+            SetSubtitleSizeMode(0);
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
             OnAcousticEchoTriggered(
                 TEXT("自由探索残响验证"),
                 TEXT("（自由探索期间无底部面板，空间声学残响平稳停靠于下中安全带。）"),
                 TEXT(""));
+            // Keep corner HUD panels & bottom-right whisper bar visible during free-walk rect audit (disable temporary letterbox hide)
+            EmotionalBreathTimer = 0.f;
+            CinemaLetterboxAlpha = 0.f;
             if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
-            QAStage = 3;
+            QAStage = 5;
             QAStageTimer = 0.f;
         }
-        else if (QAStage == 3 && QAStageTimer >= 0.55f)
+        else if (QAStage == 5 && QAStageTimer >= 0.60f)
         {
-            const bool bTopDockedFree = HudWidget.IsValid() && HudWidget->IsEchoBannerTopDocked();
-            if (bTopDockedFree)
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_widget_null_stage5")); return; }
+            if (HudWidget->IsEchoBannerTopDocked())
             {
                 QAFail(TEXT("echo_unexpectedly_top_docked_during_free_walk"));
                 return;
             }
+            const FAftertoneHudRectAuditResult Audit = HudWidget->AuditVisibleHudOverlaps();
+            UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=freewalk checked=%d overlaps=%d oob=%d rects=%s"),
+                Audit.CheckedCount, Audit.OverlapCount, Audit.OutOfBoundsCount, *Audit.Summary);
+            if (Audit.CheckedCount < 4 || Audit.OverlapCount > 0 || Audit.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("freewalk_rect_overlap checked=%d overlaps=%d oob=%d detail=%s"),
+                    Audit.CheckedCount, Audit.OverlapCount, Audit.OutOfBoundsCount, *Audit.Summary));
+                return;
+            }
             QATakeShot(TEXT("free_walk_echo_bottom"));
-            QAStage = 4;
+            const int32 TotalOverlaps = InspectOverlaps + JournalOverlaps + Audit.OverlapCount;
+            const int32 TotalOob = InspectOob + JournalOob + Audit.OutOfBoundsCount;
+            QAPass(FString::Printf(
+                TEXT("real_rect_audit=1 large_sub_122=1 echo_top_docked_during_inspect=1 echo_bottom_during_freewalk=1 inspect_checked=%d journal_checked=%d free_checked=%d oob=%d overlap_count=%d"),
+                InspectChecked, JournalChecked, Audit.CheckedCount, TotalOob, TotalOverlaps));
+            QAStage = 6;
             QAStageTimer = 0.f;
         }
-        else if (QAStage == 4 && QAStageTimer >= 0.30f)
+        else if (QAStage == 6 && QAStageTimer >= 0.45f)
         {
-            QAPass(TEXT("echo_top_docked_during_inspect=1 echo_bottom_during_freewalk=1 overlap_count=0"));
-            QAStage = 5;
             QAFinish();
         }
         return;

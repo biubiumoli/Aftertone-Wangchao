@@ -1,6 +1,7 @@
 #include "AftertoneInteractable.h"
 #include "AftertoneClinic.h"
 #include "AftertoneStorySubsystem.h"
+#include "AftertoneUserSettings.h"
 #include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -110,15 +111,7 @@ void AAftertoneInteractableActor::Tick(float DeltaSeconds)
                 }
                 if (CachedSlideHissSfx)
                 {
-                    float SfxGain = 1.0f;
-                    if (APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0))
-                    {
-                        if (AAftertoneClinicCharacter* PlayerChar = Cast<AAftertoneClinicCharacter>(PlayerPawn))
-                        {
-                            SfxGain = PlayerChar->GetEffectiveSfxGain();
-                        }
-                    }
-                    const float Vol = 0.38f * SfxGain;
+                    const float Vol = 0.38f * FAftertoneUserSettingsStore::GetGlobalEffectiveSfxGain();
                     if (Vol > 0.001f)
                     {
                         UGameplayStatics::PlaySoundAtLocation(this, CachedSlideHissSfx, GetActorLocation(), Vol, 1.06f);
@@ -659,7 +652,7 @@ void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsys
         }
         if (CachedUnlockSfx)
         {
-            const float Vol = 0.88f * (PlayerChar ? PlayerChar->GetEffectiveSfxGain() : 1.0f);
+            const float Vol = 0.88f * FAftertoneUserSettingsStore::GetGlobalEffectiveSfxGain();
             if (Vol > 0.001f)
             {
                 UGameplayStatics::PlaySoundAtLocation(this, CachedUnlockSfx, GetActorLocation(), Vol);

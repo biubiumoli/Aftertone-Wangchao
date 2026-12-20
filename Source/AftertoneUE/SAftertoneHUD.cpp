@@ -47,8 +47,8 @@ namespace AftertoneHudTokens
 
     static constexpr float SafeMarginX = 24.f;
     static constexpr float SafeMarginY = 20.f;
-    static constexpr float TopLeftMaxWidth = 320.f;    // Guarantees >=380px clear Top-Center corridor even at 1280x720!
-    static constexpr float TopCenterEchoMaxWidth = 520.f;
+    static constexpr float TopLeftMaxWidth = 280.f;      // Outer <=308px (right<=332px) -> >=72px clearance to Top-Center at 1280x720!
+    static constexpr float TopCenterEchoMaxWidth = 440.f;// Outer <=472px ([404..876] at 1280) -> >=55..120px clear of both corners!
 }
 
 namespace
@@ -1063,6 +1063,13 @@ static FSlateFontInfo MakeStaticCJKFont(int32 Size, EAftertoneFontRole Role = EA
     return FSlateFontInfo(GetOrCreateRoleCompositeFont(Role), static_cast<float>(Size));
 }
 
+static FSlateFontInfo MakeStaticSubtitleFont(int32 BaseSize, const TWeakObjectPtr<AAftertoneClinicCharacter>& WeakChar)
+{
+    const float Scale = WeakChar.IsValid() ? WeakChar->GetSubtitleFontScale() : 1.0f;
+    const int32 Scaled = FMath::RoundToInt(static_cast<float>(BaseSize) * Scale);
+    return MakeStaticCJKFont(FMath::Clamp(Scaled, BaseSize, BaseSize + 6), EAftertoneFontRole::BodyRegular);
+}
+
 // Phase 2 A3: Read-only 3D diegetic duplex carrier oscilloscope for COM/02 (L_Act1_Wangchao)
 class SDiegeticCom02Widget : public SLeafWidget
 {
@@ -1352,6 +1359,90 @@ FSlateFontInfo SAftertoneHUD::MakeSubtitleFont(int32 BaseSize) const
     return MakeStaticCJKFont(FMath::RoundToInt(static_cast<float>(BaseSize) * Scale), EAftertoneFontRole::BodyRegular);
 }
 
+bool SAftertoneHUD::IsSettingsBodyPopulated() const
+{
+    return SettingsBodyBox.IsValid() && SettingsBodyBox->GetChildren() && SettingsBodyBox->GetChildren()->Num() > 0;
+}
+
+FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
+{
+    FAftertoneHudRectAuditResult Res;
+    struct FNamedRect
+    {
+        FString Name;
+        FSlateRect Rect;
+    };
+    TArray<FNamedRect> ActiveRects;
+
+    auto Collect = [&](const TCHAR* Name, const TSharedPtr<SWidget>& Widget)
+    {
+        if (!Widget.IsValid()) return;
+        if (!Widget->GetVisibility().IsVisible()) return;
+        const FSlateRect R = Widget->GetCachedGeometry().GetLayoutBoundingRect();
+        const FVector2D Sz = R.GetSize();
+        if (Sz.X > 1.f && Sz.Y > 1.f)
+        {
+            ActiveRects.Add({ Name, R });
+        }
+    };
+
+    Collect(TEXT("TopLeft"), TopLeftCardWidget);
+    Collect(TEXT("TopRight"), TopRightCardWidget);
+    Collect(TEXT("BottomRight"), BottomRightCardWidget);
+    Collect(TEXT("TopCenterEcho"), TopCenterEchoCardWidget);
+    Collect(TEXT("TopCenterToast"), TopCenterToastCardWidget);
+    Collect(TEXT("BottomInspect"), BottomInspectCardWidget);
+    Collect(TEXT("BottomEcho"), BottomEchoCardWidget);
+    Collect(TEXT("Journal"), JournalCardWidget);
+
+    Res.CheckedCount = ActiveRects.Num();
+    const FSlateRect RootRect = GetCachedGeometry().GetLayoutBoundingRect();
+    const bool bHaveRootBounds = (RootRect.GetSize().X > 10.f && RootRect.GetSize().Y > 10.f);
+
+    TArray<FString> Notes;
+    for (int32 i = 0; i < ActiveRects.Num(); ++i)
+    {
+        const FSlateRect& A = ActiveRects[i].Rect;
+        if (bHaveRootBounds)
+        {
+            if (A.Left < RootRect.Left - 1.5f || A.Top < RootRect.Top - 1.5f
+                || A.Right > RootRect.Right + 1.5f || A.Bottom > RootRect.Bottom + 1.5f)
+            {
+                ++Res.OutOfBoundsCount;
+                Notes.Add(FString::Printf(TEXT("OOB:%s[%.0f,%.0f,%.0f,%.0f]"), *ActiveRects[i].Name, A.Left, A.Top, A.Right, A.Bottom));
+            }
+        }
+        for (int32 j = i + 1; j < ActiveRects.Num(); ++j)
+        {
+            const FSlateRect& B = ActiveRects[j].Rect;
+            const bool bOverlap = (A.Left < B.Right - 0.5f && A.Right > B.Left + 0.5f
+                && A.Top < B.Bottom - 0.5f && A.Bottom > B.Top + 0.5f);
+            if (bOverlap)
+            {
+                ++Res.OverlapCount;
+                Notes.Add(FString::Printf(TEXT("OVERLAP:%s[%.0f,%.0f,%.0f,%.0f]x%s[%.0f,%.0f,%.0f,%.0f]"),
+                    *ActiveRects[i].Name, A.Left, A.Top, A.Right, A.Bottom,
+                    *ActiveRects[j].Name, B.Left, B.Top, B.Right, B.Bottom));
+            }
+        }
+    }
+
+    if (Notes.Num() == 0)
+    {
+        TArray<FString> Bounds;
+        for (const FNamedRect& N : ActiveRects)
+        {
+            Bounds.Add(FString::Printf(TEXT("%s(%.0f,%.0f,%.0f,%.0f)"), *N.Name, N.Rect.Left, N.Rect.Top, N.Rect.Right, N.Rect.Bottom));
+        }
+        Res.Summary = FString::Join(Bounds, TEXT(";"));
+    }
+    else
+    {
+        Res.Summary = FString::Join(Notes, TEXT(";"));
+    }
+    return Res;
+}
+
 bool SAftertoneHUD::IsEchoBannerTopDocked() const
 {
     const bool bCharBottom = CharacterPtr.IsValid()
@@ -1638,7 +1729,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
         .VAlign(VAlign_Top)
         .Padding(FMargin(AftertoneHudTokens::SafeMarginX, AftertoneHudTokens::SafeMarginY))
         [
-            SNew(SBox)
+            SAssignNew(TopLeftCardWidget, SBox)
             .Visibility_Lambda([this]()
             {
                 const bool bHide = CharacterPtr.IsValid()
@@ -1687,7 +1778,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
         .VAlign(VAlign_Bottom)
         .Padding(FMargin(AftertoneHudTokens::SafeMarginX, AftertoneHudTokens::SafeMarginY))
         [
-            SNew(SBox)
+            SAssignNew(BottomRightCardWidget, SBox)
             .Visibility_Lambda([this]()
             {
                 if (!CharacterPtr.IsValid()) return EVisibility::Collapsed;
@@ -1733,7 +1824,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
         .VAlign(VAlign_Top)
         .Padding(FMargin(AftertoneHudTokens::SafeMarginX, AftertoneHudTokens::SafeMarginY))
         [
-            SNew(SBox)
+            SAssignNew(TopRightCardWidget, SBox)
             .Visibility_Lambda([this]()
             {
                 if (!CharacterPtr.IsValid()) return EVisibility::Collapsed;
@@ -1899,21 +1990,82 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             ]
         ]
 
-        // 3. TOP-CENTER: Atmospheric Opening Cold-Open Card & Transient Toast (clears Top-Docked Slot 8B Echo!)
+        // 3. TOP-CENTER UNIFIED ANTI-OVERLAP VERTICAL STACK:
+        //    Hosts Top-Docked Spatial Acoustic Echo (Slot 8B-TOP), Opening Cold-Open Card, Transient Toast & Area Banner
+        //    inside a SINGLE SVerticalBox so 122% Large Subtitles + multi-line Echo + Toast flow automatically with ZERO
+        //    hardcoded vertical offsets, >=55px clear of Top-Left & Top-Right even at 1280x720, and clear of [Tab] Journal!
         + SOverlay::Slot()
         .HAlign(HAlign_Center)
         .VAlign(VAlign_Top)
-        .Padding(TAttribute<FMargin>::CreateLambda([this]()
+        .Padding(TAttribute<FMargin>::CreateLambda([WeakChar = CharacterPtr]()
         {
-            const bool bEchoTop = CharacterPtr.IsValid() && CharacterPtr->HasActiveEchoMemory() && IsEchoBannerTopDocked();
-            return FMargin(0.f, bEchoTop ? 156.f : 104.f, 0.f, 0.f);
+            const bool bJournal = WeakChar.IsValid() && WeakChar->IsJournalOpen();
+            return FMargin(0.f, bJournal ? 10.f : AftertoneHudTokens::SafeMarginY, 0.f, 0.f);
         }))
         [
             SNew(SVerticalBox)
+            // 3A. Top-Docked Spatial Acoustic Echo (automatically docked here whenever any bottom panel occupies bottom band)
             + SVerticalBox::Slot().HAlign(HAlign_Center).AutoHeight()
             [
+                SAssignNew(TopCenterEchoCardWidget, SBorder)
+                .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
+                .Padding(0.f)
+                .Visibility_Lambda([this]()
+                {
+                    if (!CharacterPtr.IsValid() || !CharacterPtr->HasActiveEchoMemory()) return EVisibility::Collapsed;
+                    if (CharacterPtr->IsSystemOverlayActive() || CharacterPtr->IsJournalOpen() || !IsEchoBannerTopDocked()) return EVisibility::Collapsed;
+                    if (StoryPtr.IsValid() && StoryPtr->IsEndingActive()) return EVisibility::Collapsed;
+                    return EVisibility::HitTestInvisible;
+                })
+                .ColorAndOpacity_Lambda([WeakChar = CharacterPtr]()
+                {
+                    const float A = WeakChar.IsValid() ? WeakChar->GetEchoMemoryAlpha() : 0.f;
+                    return FLinearColor(1.f, 1.f, 1.f, A);
+                })
+                [
+                    WrapGlassPanel(
+                        SNew(SBox).MinDesiredWidth(320.f).MaxDesiredWidth(AftertoneHudTokens::TopCenterEchoMaxWidth)
+                        [
+                            SNew(SVerticalBox)
+                            + SVerticalBox::Slot().AutoHeight()
+                            [
+                                SNew(STextBlock)
+                                .Font(MakeMonoFont(11))
+                                .ColorAndOpacity(AccentAmber)
+                                .Text_Lambda([WeakChar = CharacterPtr]()
+                                {
+                                    return WeakChar.IsValid()
+                                        ? FText::FromString(TEXT("◎ 空间声学残响 // ") + WeakChar->GetEchoMemoryTitle())
+                                        : FText::GetEmpty();
+                                })
+                            ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+                            [
+                                SNew(STextBlock)
+                                .Font_Lambda([WeakChar = CharacterPtr]() { return MakeStaticSubtitleFont(13, WeakChar); })
+                                .ColorAndOpacity(TextPrimary)
+                                .AutoWrapText(true)
+                                .Text_Lambda([WeakChar = CharacterPtr]()
+                                {
+                                    return WeakChar.IsValid()
+                                        ? FText::FromString(FString::Printf(TEXT("「%s」"), *WeakChar->GetEchoMemoryQuote()))
+                                        : FText::GetEmpty();
+                                })
+                            ]
+                        ],
+                        FLinearColor(0.016f, 0.036f, 0.046f, 0.88f), AccentAmber, FMargin(16.f, 9.f), 6.0f, 8.f)
+                ]
+            ]
+            // 3B. Atmospheric Opening Cold-Open Card
+            + SVerticalBox::Slot().HAlign(HAlign_Center).AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+            [
                 SNew(SBox)
-                .Visibility_Lambda([this]() { return OpeningTimer > 0.f ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+                .Visibility_Lambda([this]()
+                {
+                    if (OpeningTimer <= 0.f) return EVisibility::Collapsed;
+                    if (CharacterPtr.IsValid() && CharacterPtr->IsJournalOpen()) return EVisibility::Collapsed;
+                    return EVisibility::HitTestInvisible;
+                })
                 [
                     WrapGlassPanel(
                         SNew(SVerticalBox)
@@ -1938,19 +2090,30 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                         13.f)
                 ]
             ]
-            + SVerticalBox::Slot().HAlign(HAlign_Center).AutoHeight().Padding(FMargin(0.f, 10.f, 0.f, 0.f))
+            // 3C. Transient Toast (flows automatically below Top-Docked Echo or sits compactly above [Tab] Journal!)
+            + SVerticalBox::Slot().HAlign(HAlign_Center).AutoHeight()
+            .Padding(TAttribute<FMargin>::CreateLambda([WeakChar = CharacterPtr]()
+            {
+                const bool bJournal = WeakChar.IsValid() && WeakChar->IsJournalOpen();
+                return FMargin(0.f, bJournal ? 0.f : 8.f, 0.f, 0.f);
+            }))
             [
-                SNew(SBox)
+                SAssignNew(TopCenterToastCardWidget, SBox)
                 .Visibility_Lambda([this]() { return ToastTimer > 0.f ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
                 [
                     WrapGlassPanel(
-                        SNew(STextBlock)
-                        .Font(MakeCJKFont(14))
-                        .ColorAndOpacity(AccentAmber)
-                        .Text_Lambda([this]() { return FText::FromString(ToastMessage); }),
-                        FLinearColor(0.025f, 0.06f, 0.072f, 0.82f),
+                        SNew(SBox).MaxDesiredWidth(AftertoneHudTokens::TopCenterEchoMaxWidth)
+                        [
+                            SNew(STextBlock)
+                            .Font(MakeCJKFont(13))
+                            .ColorAndOpacity(AccentAmber)
+                            .AutoWrapText(true)
+                            .Justification(ETextJustify::Center)
+                            .Text_Lambda([this]() { return FText::FromString(ToastMessage); })
+                        ],
+                        FLinearColor(0.025f, 0.06f, 0.072f, 0.84f),
                         AccentAmber,
-                        FMargin(20.f, 9.f),
+                        FMargin(16.f, 7.f),
                         5.5f,
                         8.f)
                 ]
@@ -2619,7 +2782,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
         .VAlign(VAlign_Bottom)
         .Padding(FMargin(32.f, 0.f, 32.f, 34.f))
         [
-            SNew(SBorder)
+            SAssignNew(BottomInspectCardWidget, SBorder)
             .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
             .Padding(0.f)
             .Visibility_Lambda([this]()
@@ -2638,20 +2801,20 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                             SNew(STextBlock)
                             .Font(MakeDisplayFont(17))
                             .ColorAndOpacity(AccentAmber)
-                            .Text_Lambda([this]()
+                            .Text_Lambda([WeakChar = CharacterPtr]()
                             {
-                                return CharacterPtr.IsValid() ? FText::FromString(CharacterPtr->GetInspectTitle()) : FText::GetEmpty();
+                                return WeakChar.IsValid() ? FText::FromString(WeakChar->GetInspectTitle()) : FText::GetEmpty();
                             })
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 0.f))
                         [
                             SNew(STextBlock)
-                            .Font_Lambda([this]() { return MakeSubtitleFont(14); })
+                            .Font_Lambda([WeakChar = CharacterPtr]() { return MakeStaticSubtitleFont(14, WeakChar); })
                             .ColorAndOpacity(TextPrimary)
                             .AutoWrapText(true)
-                            .Text_Lambda([this]()
+                            .Text_Lambda([WeakChar = CharacterPtr]()
                             {
-                                return CharacterPtr.IsValid() ? FText::FromString(CharacterPtr->GetInspectReadout()) : FText::GetEmpty();
+                                return WeakChar.IsValid() ? FText::FromString(WeakChar->GetInspectReadout()) : FText::GetEmpty();
                             })
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
@@ -2888,12 +3051,12 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                         + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 0.f))
                         [
                             SNew(STextBlock)
-                            .Font_Lambda([this]() { return MakeSubtitleFont(15); })
+                            .Font_Lambda([WeakChar = CharacterPtr]() { return MakeStaticSubtitleFont(15, WeakChar); })
                             .ColorAndOpacity(TextPrimary)
                             .AutoWrapText(true)
-                            .Text_Lambda([this]()
+                            .Text_Lambda([WeakStory = StoryPtr]()
                             {
-                                return StoryPtr.IsValid() ? FText::FromString(StoryPtr->GetActiveDialogue().Body) : FText::GetEmpty();
+                                return WeakStory.IsValid() ? FText::FromString(WeakStory->GetActiveDialogue().Body) : FText::GetEmpty();
                             })
                         ]
                     ],
@@ -2901,13 +3064,13 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             ]
         ]
 
-        // 8. FULL-CENTER: Tab 望潮号调查板 & 随身手记 (3-Section Case Board)
+        // 8. FULL-CENTER: Tab 望潮号调查板 & 随身手记 (3-Section Case Board; leaves Top>=64px clear for compact Toast at 720p!)
         + SOverlay::Slot()
         .HAlign(HAlign_Center)
         .VAlign(VAlign_Center)
-        .Padding(FMargin(60.f))
+        .Padding(FMargin(60.f, 64.f, 60.f, 20.f))
         [
-            SNew(SBorder)
+            SAssignNew(JournalCardWidget, SBorder)
             .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
             .Padding(0.f)
             .Visibility_Lambda([this]()
@@ -2918,7 +3081,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             .ColorAndOpacity_Lambda([this]() { return FLinearColor(1.f, 1.f, 1.f, JournalFadeAlpha); })
             [
                 WrapGlassPanel(
-                    SNew(SBox).WidthOverride(860.f).MaxDesiredHeight(610.f)
+                    SNew(SBox).WidthOverride(860.f).MaxDesiredHeight(592.f)
                     [
                         SNew(SVerticalBox)
                         + SVerticalBox::Slot().AutoHeight()
@@ -3063,7 +3226,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
         .VAlign(VAlign_Bottom)
         .Padding(FMargin(48.f, 0.f, 48.f, 92.f))
         [
-            SNew(SBorder)
+            SAssignNew(BottomEchoCardWidget, SBorder)
             .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
             .Padding(0.f)
             .Visibility_Lambda([this]()
@@ -3073,9 +3236,9 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                 if (StoryPtr.IsValid() && StoryPtr->IsEndingActive()) return EVisibility::Collapsed;
                 return EVisibility::HitTestInvisible;
             })
-            .ColorAndOpacity_Lambda([this]()
+            .ColorAndOpacity_Lambda([WeakChar = CharacterPtr]()
             {
-                const float A = CharacterPtr.IsValid() ? CharacterPtr->GetEchoMemoryAlpha() : 0.f;
+                const float A = WeakChar.IsValid() ? WeakChar->GetEchoMemoryAlpha() : 0.f;
                 return FLinearColor(1.f, 1.f, 1.f, A);
             })
             [
@@ -3088,86 +3251,28 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                             SNew(STextBlock)
                             .Font(MakeMonoFont(11))
                             .ColorAndOpacity(AccentAmber)
-                            .Text_Lambda([this]()
+                            .Text_Lambda([WeakChar = CharacterPtr]()
                             {
-                                return CharacterPtr.IsValid()
-                                    ? FText::FromString(TEXT("◎ 空间声学残响 // ") + CharacterPtr->GetEchoMemoryTitle())
+                                return WeakChar.IsValid()
+                                    ? FText::FromString(TEXT("◎ 空间声学残响 // ") + WeakChar->GetEchoMemoryTitle())
                                     : FText::GetEmpty();
                             })
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
                         [
                             SNew(STextBlock)
-                            .Font_Lambda([this]() { return MakeSubtitleFont(14); })
+                            .Font_Lambda([WeakChar = CharacterPtr]() { return MakeStaticSubtitleFont(14, WeakChar); })
                             .ColorAndOpacity(TextPrimary)
                             .AutoWrapText(true)
-                            .Text_Lambda([this]()
+                            .Text_Lambda([WeakChar = CharacterPtr]()
                             {
-                                return CharacterPtr.IsValid()
-                                    ? FText::FromString(FString::Printf(TEXT("「%s」"), *CharacterPtr->GetEchoMemoryQuote()))
+                                return WeakChar.IsValid()
+                                    ? FText::FromString(FString::Printf(TEXT("「%s」"), *WeakChar->GetEchoMemoryQuote()))
                                     : FText::GetEmpty();
                             })
                         ]
                     ],
                     FLinearColor(0.018f, 0.040f, 0.050f, 0.84f), AccentAmber, FMargin(18.f, 10.f), 6.0f, 9.f)
-            ]
-        ]
-
-        // 8B-TOP. GLOBAL ANTI-OVERLAP TOP-CENTER CORRIDOR: When CopperSeal Inspect / FM Radio / Consoles / Subtitles / Hold Bar
-        // occupy the bottom band, Spatial Acoustic Memory Echo automatically docks cleanly in the upper-center safe corridor
-        // (max 520px wide, between Top-Left <=356px & Top-Right >=995px -> 0 overlap & 0 clipping at BOTH 1280x720 and 1920x1080!)
-        + SOverlay::Slot()
-        .HAlign(HAlign_Center)
-        .VAlign(VAlign_Top)
-        .Padding(FMargin(0.f, AftertoneHudTokens::SafeMarginY, 0.f, 0.f))
-        [
-            SNew(SBorder)
-            .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
-            .Padding(0.f)
-            .Visibility_Lambda([this]()
-            {
-                if (!CharacterPtr.IsValid() || !CharacterPtr->HasActiveEchoMemory()) return EVisibility::Collapsed;
-                if (CharacterPtr->IsSystemOverlayActive() || !IsEchoBannerTopDocked()) return EVisibility::Collapsed;
-                if (StoryPtr.IsValid() && StoryPtr->IsEndingActive()) return EVisibility::Collapsed;
-                return EVisibility::HitTestInvisible;
-            })
-            .ColorAndOpacity_Lambda([this]()
-            {
-                const float A = CharacterPtr.IsValid() ? CharacterPtr->GetEchoMemoryAlpha() : 0.f;
-                return FLinearColor(1.f, 1.f, 1.f, A);
-            })
-            [
-                WrapGlassPanel(
-                    SNew(SBox).MinDesiredWidth(420.f).MaxDesiredWidth(AftertoneHudTokens::TopCenterEchoMaxWidth)
-                    [
-                        SNew(SVerticalBox)
-                        + SVerticalBox::Slot().AutoHeight()
-                        [
-                            SNew(STextBlock)
-                            .Font(MakeMonoFont(11))
-                            .ColorAndOpacity(AccentAmber)
-                            .Text_Lambda([this]()
-                            {
-                                return CharacterPtr.IsValid()
-                                    ? FText::FromString(TEXT("◎ 空间声学残响 // ") + CharacterPtr->GetEchoMemoryTitle())
-                                    : FText::GetEmpty();
-                            })
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
-                        [
-                            SNew(STextBlock)
-                            .Font_Lambda([this]() { return MakeSubtitleFont(13); })
-                            .ColorAndOpacity(TextPrimary)
-                            .AutoWrapText(true)
-                            .Text_Lambda([this]()
-                            {
-                                return CharacterPtr.IsValid()
-                                    ? FText::FromString(FString::Printf(TEXT("「%s」"), *CharacterPtr->GetEchoMemoryQuote()))
-                                    : FText::GetEmpty();
-                            })
-                        ]
-                    ],
-                    FLinearColor(0.016f, 0.036f, 0.046f, 0.88f), AccentAmber, FMargin(16.f, 9.f), 6.0f, 8.f)
             ]
         ]
 
@@ -6003,6 +6108,7 @@ TSharedRef<SWidget> SAftertoneHUD::BuildGraphicsQualityBar()
         TEXT("影视级 Lumen · 100% 缩放 · 3500MB 显存池 · 3584 VSM 页")
     };
 
+    const TWeakObjectPtr<AAftertoneClinicCharacter> WeakChar = CharacterPtr;
     TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
     for (int32 i = 0; i < 4; ++i)
     {
@@ -6012,9 +6118,9 @@ TSharedRef<SWidget> SAftertoneHUD::BuildGraphicsQualityBar()
             SNew(SButton)
             .ButtonColorAndOpacity(bActive ? AftertoneHudTokens::BtnActive : AftertoneHudTokens::BtnDefault)
             .ContentPadding(FMargin(6.f, 7.f))
-            .OnClicked_Lambda([this, i]()
+            .OnClicked_Lambda([WeakChar, i]()
             {
-                if (CharacterPtr.IsValid()) CharacterPtr->SetGraphicsQualityPreset(i, true);
+                if (WeakChar.IsValid()) WeakChar->SetGraphicsQualityPreset(i, true);
                 return FReply::Handled();
             })
             [
@@ -6032,7 +6138,7 @@ TSharedRef<SWidget> SAftertoneHUD::BuildGraphicsQualityBar()
         [
             SNew(SHorizontalBox)
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("GRAPHICS // "))) ]
+            [ SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("画质预设 // "))) ]
             + SHorizontalBox::Slot().FillWidth(1.f)
             [
                 SNew(STextBlock)
@@ -6130,6 +6236,9 @@ void SAftertoneHUD::RebuildSettingsOverlay()
     if (!CharacterPtr.IsValid() || !CharacterPtr->IsSettingsMenuOpen()) return;
     ++SettingsRebuildCount;
 
+    const TWeakObjectPtr<AAftertoneClinicCharacter> WeakChar = CharacterPtr;
+    const TWeakPtr<SAftertoneHUD> WeakSelf = StaticCastSharedRef<SAftertoneHUD>(AsShared());
+
     const FAftertoneUserPrefs& P = CharacterPtr->GetUserPrefs();
     const int32 ActiveTab = CharacterPtr->GetSettingsActiveTab();
     const FLinearColor Teal = AftertoneHudTokens::AccentTeal;
@@ -6154,9 +6263,9 @@ void SAftertoneHUD::RebuildSettingsOverlay()
             SNew(SButton)
             .ButtonColorAndOpacity(bSel ? AftertoneHudTokens::BtnActive : AftertoneHudTokens::BtnDefault)
             .ContentPadding(FMargin(8.f, 8.f))
-            .OnClicked_Lambda([this, t]()
+            .OnClicked_Lambda([WeakChar, t]()
             {
-                if (CharacterPtr.IsValid()) CharacterPtr->SetSettingsActiveTab(t);
+                if (WeakChar.IsValid()) WeakChar->SetSettingsActiveTab(t);
                 return FReply::Handled();
             })
             [
@@ -6196,11 +6305,20 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                 + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(4.f, 0.f))
                 [
                     SNew(SSlider)
-                    .Value_Lambda([GetNormVal]() { return FMath::Clamp(GetNormVal(), 0.f, 1.f); })
+                    .Value_Lambda([WeakSelf, GetNormVal]()
+                    {
+                        return WeakSelf.IsValid() ? FMath::Clamp(GetNormVal(), 0.f, 1.f) : 0.f;
+                    })
                     .SliderBarColor(FLinearColor(0.18f, 0.34f, 0.38f, 1.f))
                     .SliderHandleColor(Amber)
-                    .OnValueChanged_Lambda([OnNormChanged](float V) { OnNormChanged(V, false); })
-                    .OnMouseCaptureEnd_Lambda([this]() { if (CharacterPtr.IsValid()) CharacterPtr->SaveUserPrefsToDisk(); })
+                    .OnValueChanged_Lambda([WeakSelf, OnNormChanged](float V)
+                    {
+                        if (WeakSelf.IsValid()) OnNormChanged(V, false);
+                    })
+                    .OnMouseCaptureEnd_Lambda([WeakSelf, WeakChar]()
+                    {
+                        if (WeakSelf.IsValid() && WeakChar.IsValid()) WeakChar->SaveUserPrefsToDisk();
+                    })
                 ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.f, 0.f, 10.f, 0.f))
                 [
@@ -6216,7 +6334,10 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                         .Font(MakeMonoFont(13))
                         .Justification(ETextJustify::Right)
                         .ColorAndOpacity(Amber)
-                        .Text_Lambda([GetValueText]() { return FText::FromString(GetValueText()); })
+                        .Text_Lambda([WeakSelf, GetValueText]()
+                        {
+                            return WeakSelf.IsValid() ? FText::FromString(GetValueText()) : FText::GetEmpty();
+                        })
                     ]
                 ]
             ]
@@ -6229,7 +6350,7 @@ void SAftertoneHUD::RebuildSettingsOverlay()
         TabBody->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
         [ BuildGraphicsQualityBar() ];
 
-        // Display Mode
+        // Display Mode (synced to real active viewport!)
         static const TCHAR* WinModes[3] = { TEXT("独占全屏"), TEXT("无边框窗口"), TEXT("窗口化") };
         TSharedRef<SHorizontalBox> ModeRow = SNew(SHorizontalBox);
         for (int32 m = 0; m < 3; ++m)
@@ -6240,9 +6361,9 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                 SNew(SButton)
                 .ButtonColorAndOpacity(bSel ? AftertoneHudTokens::BtnActive : AftertoneHudTokens::BtnDefault)
                 .ContentPadding(FMargin(8.f, 7.f))
-                .OnClicked_Lambda([this, m, ResX = P.ResolutionX, ResY = P.ResolutionY]()
+                .OnClicked_Lambda([WeakChar, m, ResX = P.ResolutionX, ResY = P.ResolutionY]()
                 {
-                    if (CharacterPtr.IsValid()) CharacterPtr->SetDisplayConfig(m, ResX, ResY, true);
+                    if (WeakChar.IsValid()) WeakChar->SetDisplayConfig(m, ResX, ResY, true);
                     return FReply::Handled();
                 })
                 [
@@ -6256,11 +6377,11 @@ void SAftertoneHUD::RebuildSettingsOverlay()
         [
             SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 5.f))
-            [ SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("DISPLAY MODE // 显示模式"))) ]
+            [ SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("显示模式"))) ]
             + SVerticalBox::Slot().AutoHeight() [ ModeRow ]
         ];
 
-        // Resolution presets (common 16:9 + Native desktop)
+        // Resolution presets (common 16:9 + Native desktop; reflects real confirmed active viewport resolution!)
         FDisplayMetrics Metrics;
         FDisplayMetrics::RebuildDisplayMetrics(Metrics);
         const int32 NativeW = FMath::Clamp(Metrics.PrimaryDisplayWidth, 1280, 3840);
@@ -6282,9 +6403,9 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                 SNew(SButton)
                 .ButtonColorAndOpacity(bSel ? AftertoneHudTokens::BtnActive : AftertoneHudTokens::BtnDefault)
                 .ContentPadding(FMargin(4.f, 7.f))
-                .OnClicked_Lambda([this, Mode = P.WindowMode, W = ResList[r].W, H = ResList[r].H]()
+                .OnClicked_Lambda([WeakChar, Mode = P.WindowMode, W = ResList[r].W, H = ResList[r].H]()
                 {
-                    if (CharacterPtr.IsValid()) CharacterPtr->SetDisplayConfig(Mode, W, H, true);
+                    if (WeakChar.IsValid()) WeakChar->SetDisplayConfig(Mode, W, H, true);
                     return FReply::Handled();
                 })
                 [
@@ -6300,7 +6421,7 @@ void SAftertoneHUD::RebuildSettingsOverlay()
             + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 5.f))
             [
                 SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Teal)
-                .Text(FText::FromString(FString::Printf(TEXT("RESOLUTION // 分辨率预设（当前：%dx%d · 原生桌面：%dx%d）"), P.ResolutionX, P.ResolutionY, NativeW, NativeH)))
+                .Text(FText::FromString(FString::Printf(TEXT("分辨率预设（当前实机：%dx%d · 原生桌面：%dx%d）"), P.ResolutionX, P.ResolutionY, NativeW, NativeH)))
             ]
             + SVerticalBox::Slot().AutoHeight() [ ResRow ]
         ];
@@ -6315,9 +6436,9 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                 SNew(SButton)
                 .ButtonColorAndOpacity(bSel ? AftertoneHudTokens::BtnActive : AftertoneHudTokens::BtnDefault)
                 .ContentPadding(FMargin(10.f, 8.f))
-                .OnClicked_Lambda([this, s]()
+                .OnClicked_Lambda([WeakChar, s]()
                 {
-                    if (CharacterPtr.IsValid()) CharacterPtr->SetSubtitleSizeMode(s);
+                    if (WeakChar.IsValid()) WeakChar->SetSubtitleSizeMode(s);
                     return FReply::Handled();
                 })
                 [
@@ -6331,7 +6452,7 @@ void SAftertoneHUD::RebuildSettingsOverlay()
         [
             SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 5.f))
-            [ SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("SUBTITLE SCALE // 字幕与声学残响字号"))) ]
+            [ SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("字幕与声学残响字号"))) ]
             + SVerticalBox::Slot().AutoHeight() [ SubRow ]
         ];
     }
@@ -6340,36 +6461,36 @@ void SAftertoneHUD::RebuildSettingsOverlay()
         // TAB 1: 4-Channel Independent Audio Mixer (Master, BGM, Voice, SFX) — reactive sliders (zero rebuild mid-drag!)
         AddSliderRow(
             TEXT("主音量 · MASTER"),
-            [this]() { return FString::Printf(TEXT("%3d%%"), FMath::RoundToInt((CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().MasterVolume : 1.f) * 100.f)); },
-            [this]() { return CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().MasterVolume : 1.f; },
-            [this](float V, bool bSave) { if (CharacterPtr.IsValid()) CharacterPtr->SetAudioVolumeChannel(0, V, bSave); },
-            [this](int32 D) { if (CharacterPtr.IsValid()) CharacterPtr->SetAudioVolumeChannel(0, CharacterPtr->GetUserPrefs().MasterVolume + D * 0.05f, true); });
+            [WeakChar]() { return FString::Printf(TEXT("%3d%%"), FMath::RoundToInt((WeakChar.IsValid() ? WeakChar->GetUserPrefs().MasterVolume : 1.f) * 100.f)); },
+            [WeakChar]() { return WeakChar.IsValid() ? WeakChar->GetUserPrefs().MasterVolume : 1.f; },
+            [WeakChar](float V, bool bSave) { if (WeakChar.IsValid()) WeakChar->SetAudioVolumeChannel(0, V, bSave); },
+            [WeakChar](int32 D) { if (WeakChar.IsValid()) WeakChar->SetAudioVolumeChannel(0, WeakChar->GetUserPrefs().MasterVolume + D * 0.05f, true); });
 
         AddSliderRow(
             TEXT("背景配乐 · BGM"),
-            [this]() { return FString::Printf(TEXT("%3d%%"), FMath::RoundToInt((CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().BgmVolume : 1.f) * 100.f)); },
-            [this]() { return CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().BgmVolume : 1.f; },
-            [this](float V, bool bSave) { if (CharacterPtr.IsValid()) CharacterPtr->SetAudioVolumeChannel(1, V, bSave); },
-            [this](int32 D) { if (CharacterPtr.IsValid()) CharacterPtr->SetAudioVolumeChannel(1, CharacterPtr->GetUserPrefs().BgmVolume + D * 0.05f, true); });
+            [WeakChar]() { return FString::Printf(TEXT("%3d%%"), FMath::RoundToInt((WeakChar.IsValid() ? WeakChar->GetUserPrefs().BgmVolume : 1.f) * 100.f)); },
+            [WeakChar]() { return WeakChar.IsValid() ? WeakChar->GetUserPrefs().BgmVolume : 1.f; },
+            [WeakChar](float V, bool bSave) { if (WeakChar.IsValid()) WeakChar->SetAudioVolumeChannel(1, V, bSave); },
+            [WeakChar](int32 D) { if (WeakChar.IsValid()) WeakChar->SetAudioVolumeChannel(1, WeakChar->GetUserPrefs().BgmVolume + D * 0.05f, true); });
 
         AddSliderRow(
             TEXT("人物语音与广播 · VOICE"),
-            [this]() { return FString::Printf(TEXT("%3d%%"), FMath::RoundToInt((CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().VoiceVolume : 1.f) * 100.f)); },
-            [this]() { return CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().VoiceVolume : 1.f; },
-            [this](float V, bool bSave) { if (CharacterPtr.IsValid()) CharacterPtr->SetAudioVolumeChannel(2, V, bSave); },
-            [this](int32 D) { if (CharacterPtr.IsValid()) CharacterPtr->SetAudioVolumeChannel(2, CharacterPtr->GetUserPrefs().VoiceVolume + D * 0.05f, true); });
+            [WeakChar]() { return FString::Printf(TEXT("%3d%%"), FMath::RoundToInt((WeakChar.IsValid() ? WeakChar->GetUserPrefs().VoiceVolume : 1.f) * 100.f)); },
+            [WeakChar]() { return WeakChar.IsValid() ? WeakChar->GetUserPrefs().VoiceVolume : 1.f; },
+            [WeakChar](float V, bool bSave) { if (WeakChar.IsValid()) WeakChar->SetAudioVolumeChannel(2, V, bSave); },
+            [WeakChar](int32 D) { if (WeakChar.IsValid()) WeakChar->SetAudioVolumeChannel(2, WeakChar->GetUserPrefs().VoiceVolume + D * 0.05f, true); });
 
         AddSliderRow(
             TEXT("环境与交互音效 · SFX"),
-            [this]() { return FString::Printf(TEXT("%3d%%"), FMath::RoundToInt((CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().SfxVolume : 1.f) * 100.f)); },
-            [this]() { return CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().SfxVolume : 1.f; },
-            [this](float V, bool bSave) { if (CharacterPtr.IsValid()) CharacterPtr->SetAudioVolumeChannel(3, V, bSave); },
-            [this](int32 D) { if (CharacterPtr.IsValid()) CharacterPtr->SetAudioVolumeChannel(3, CharacterPtr->GetUserPrefs().SfxVolume + D * 0.05f, true); });
+            [WeakChar]() { return FString::Printf(TEXT("%3d%%"), FMath::RoundToInt((WeakChar.IsValid() ? WeakChar->GetUserPrefs().SfxVolume : 1.f) * 100.f)); },
+            [WeakChar]() { return WeakChar.IsValid() ? WeakChar->GetUserPrefs().SfxVolume : 1.f; },
+            [WeakChar](float V, bool bSave) { if (WeakChar.IsValid()) WeakChar->SetAudioVolumeChannel(3, V, bSave); },
+            [WeakChar](int32 D) { if (WeakChar.IsValid()) WeakChar->SetAudioVolumeChannel(3, WeakChar->GetUserPrefs().SfxVolume + D * 0.05f, true); });
 
         TabBody->AddSlot().AutoHeight().Padding(FMargin(2.f, 4.f, 2.f, 0.f))
         [
             SNew(STextBlock).Font(MakeCJKFont(12)).ColorAndOpacity(TextMuted).AutoWrapText(true)
-            .Text(FText::FromString(TEXT("四通道独立实时生效：覆盖场景配乐、角色全语音、轨道调频收音机、听诊器拾音、风道/蒸汽/脚步音效与过场影院音轨，并与航行存档（Save v5）独立持久化。")))
+            .Text(FText::FromString(TEXT("四通道独立实时生效，与游戏进度存档独立保存。覆盖场景配乐、角色语音、调频收音机、听诊器拾音与环境/脚步音效（注：过场影片混音归属语音通道）。")))
         ];
     }
     else if (ActiveTab == 2)
@@ -6377,17 +6498,17 @@ void SAftertoneHUD::RebuildSettingsOverlay()
         // TAB 2: Controls & Camera (Sensitivity, Invert Y, World FOV 75..100 preserving FP 58 deg)
         AddSliderRow(
             TEXT("鼠标 / 触控板灵敏度"),
-            [this]() { return FString::Printf(TEXT("%.2fx"), CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().MouseSensitivity : 1.f); },
-            [this]() { return ((CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().MouseSensitivity : 1.f) - 0.30f) / (2.50f - 0.30f); },
-            [this](float V, bool bSave) { if (CharacterPtr.IsValid()) CharacterPtr->SetMouseSensitivity(0.30f + V * 2.20f, bSave); },
-            [this](int32 D) { if (CharacterPtr.IsValid()) CharacterPtr->SetMouseSensitivity(CharacterPtr->GetUserPrefs().MouseSensitivity + D * 0.10f, true); });
+            [WeakChar]() { return FString::Printf(TEXT("%.2fx"), WeakChar.IsValid() ? WeakChar->GetUserPrefs().MouseSensitivity : 1.f); },
+            [WeakChar]() { return ((WeakChar.IsValid() ? WeakChar->GetUserPrefs().MouseSensitivity : 1.f) - 0.30f) / (2.50f - 0.30f); },
+            [WeakChar](float V, bool bSave) { if (WeakChar.IsValid()) WeakChar->SetMouseSensitivity(0.30f + V * 2.20f, bSave); },
+            [WeakChar](int32 D) { if (WeakChar.IsValid()) WeakChar->SetMouseSensitivity(WeakChar->GetUserPrefs().MouseSensitivity + D * 0.10f, true); });
 
         AddSliderRow(
             TEXT("世界视野角度 · FOV"),
-            [this]() { return FString::Printf(TEXT("%3.0f°"), CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().WorldFovDeg : 82.f); },
-            [this]() { return ((CharacterPtr.IsValid() ? CharacterPtr->GetUserPrefs().WorldFovDeg : 82.f) - 75.0f) / (100.0f - 75.0f); },
-            [this](float V, bool bSave) { if (CharacterPtr.IsValid()) CharacterPtr->SetWorldFovDeg(75.0f + V * 25.0f, bSave); },
-            [this](int32 D) { if (CharacterPtr.IsValid()) CharacterPtr->SetWorldFovDeg(CharacterPtr->GetUserPrefs().WorldFovDeg + D * 2.0f, true); });
+            [WeakChar]() { return FString::Printf(TEXT("%3.0f°"), WeakChar.IsValid() ? WeakChar->GetUserPrefs().WorldFovDeg : 82.f); },
+            [WeakChar]() { return ((WeakChar.IsValid() ? WeakChar->GetUserPrefs().WorldFovDeg : 82.f) - 75.0f) / (100.0f - 75.0f); },
+            [WeakChar](float V, bool bSave) { if (WeakChar.IsValid()) WeakChar->SetWorldFovDeg(75.0f + V * 25.0f, bSave); },
+            [WeakChar](int32 D) { if (WeakChar.IsValid()) WeakChar->SetWorldFovDeg(WeakChar->GetUserPrefs().WorldFovDeg + D * 2.0f, true); });
 
         // Invert Y toggle
         TabBody->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 10.f))
@@ -6411,7 +6532,7 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                     SNew(SButton)
                     .ButtonColorAndOpacity(!P.bInvertY ? AftertoneHudTokens::BtnActive : AftertoneHudTokens::BtnDefault)
                     .ContentPadding(FMargin(16.f, 7.f))
-                    .OnClicked_Lambda([this]() { if (CharacterPtr.IsValid()) CharacterPtr->SetInvertY(false); return FReply::Handled(); })
+                    .OnClicked_Lambda([WeakChar]() { if (WeakChar.IsValid()) WeakChar->SetInvertY(false); return FReply::Handled(); })
                     [ SNew(STextBlock).Font(MakeDisplayFont(12)).ColorAndOpacity(!P.bInvertY ? FLinearColor::White : TextMuted).Text(FText::FromString(TEXT("关闭 · 正常"))) ]
                 ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -6419,7 +6540,7 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                     SNew(SButton)
                     .ButtonColorAndOpacity(P.bInvertY ? AftertoneHudTokens::BtnActive : AftertoneHudTokens::BtnDefault)
                     .ContentPadding(FMargin(16.f, 7.f))
-                    .OnClicked_Lambda([this]() { if (CharacterPtr.IsValid()) CharacterPtr->SetInvertY(true); return FReply::Handled(); })
+                    .OnClicked_Lambda([WeakChar]() { if (WeakChar.IsValid()) WeakChar->SetInvertY(true); return FReply::Handled(); })
                     [ SNew(STextBlock).Font(MakeDisplayFont(12)).ColorAndOpacity(P.bInvertY ? FLinearColor::White : TextMuted).Text(FText::FromString(TEXT("开启 · 反转"))) ]
                 ]
             ]
@@ -6427,8 +6548,8 @@ void SAftertoneHUD::RebuildSettingsOverlay()
 
         TabBody->AddSlot().AutoHeight().Padding(FMargin(2.f, 2.f, 2.f, 0.f))
         [
-            SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Mint).AutoWrapText(true)
-            .Text(FText::FromString(TEXT("OPTICAL INVARIANT // 第一人称手部独立焦段锁定 58.0°（FirstPersonFieldOfView），调整世界 FOV（75°–100°）不会拉伸手臂或手电筒。")))
+            SNew(STextBlock).Font(MakeCJKFont(12)).ColorAndOpacity(Mint).AutoWrapText(true)
+            .Text(FText::FromString(TEXT("视角光学保护：第一人称手部焦距独立锁定，调整视野角度（75°–100°）不会拉伸手臂或手电筒。")))
         ];
     }
     else
@@ -6472,12 +6593,15 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                             SNew(SButton)
                             .ButtonColorAndOpacity(bListeningThis ? FLinearColor(0.56f, 0.36f, 0.08f, 1.f) : AftertoneHudTokens::BtnSecondary)
                             .ContentPadding(FMargin(10.f, 4.f))
-                            .OnClicked_Lambda([this, ActId = Def.ActionId]()
+                            .OnClicked_Lambda([WeakSelf, WeakChar, ActId = Def.ActionId]()
                             {
-                                if (CharacterPtr.IsValid()) CharacterPtr->BeginListeningForKeyRebind(ActId);
-                                if (FSlateApplication::IsInitialized())
+                                if (WeakChar.IsValid()) WeakChar->BeginListeningForKeyRebind(ActId);
+                                if (TSharedPtr<SAftertoneHUD> Self = WeakSelf.Pin())
                                 {
-                                    FSlateApplication::Get().SetKeyboardFocus(AsShared());
+                                    if (FSlateApplication::IsInitialized())
+                                    {
+                                        FSlateApplication::Get().SetKeyboardFocus(Self.ToSharedRef());
+                                    }
                                 }
                                 return FReply::Handled();
                             })
@@ -6500,13 +6624,13 @@ void SAftertoneHUD::RebuildSettingsOverlay()
             [
                 SNew(STextBlock).Font(MakeCJKFont(11)).ColorAndOpacity(TextMuted).AutoWrapText(true)
                 .Text(FText::FromString(Listening.IsNone()
-                    ? TEXT("固定键：WASD 移动 · 右键/双指点按 切换听诊耳机 · 滚轮/A·D 调频 · F5/F9 存读 · 冲突键自动互换")
-                    : TEXT("正在监听按键：请按下任意非保留键完成改键，或按 [Esc] 取消。")))
+                    ? TEXT("固定键：WASD 移动 · 方向键辅助视角 · 右键切换听诊耳机 · 滚轮/A·D 调频 · F5/F9 存读 · 冲突键自动互换")
+                    : TEXT("正在监听按键：请按下任意非保留键或鼠标辅助键完成改键，或按 [Esc] 取消。")))
             ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(10.f, 0.f, 0.f, 0.f))
             [
                 SNew(SButton).ButtonColorAndOpacity(AftertoneHudTokens::BtnDefault).ContentPadding(FMargin(12.f, 5.f))
-                .OnClicked_Lambda([this]() { if (CharacterPtr.IsValid()) CharacterPtr->ResetKeyBindingsToDefaults(); return FReply::Handled(); })
+                .OnClicked_Lambda([WeakChar]() { if (WeakChar.IsValid()) WeakChar->ResetKeyBindingsToDefaults(); return FReply::Handled(); })
                 [ SNew(STextBlock).Font(MakeCJKFont(12)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("恢复默认键位"))) ]
             ]
         ];
@@ -6525,14 +6649,14 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                     [
                         SNew(SVerticalBox)
                         + SVerticalBox::Slot().AutoHeight()
-                        [ SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("WANGCHAO // SYSTEM CONFIGURATION · PREFS PERSISTENT"))) ]
+                        [ SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(Teal).Text(FText::FromString(TEXT("望潮号 // 系统配置"))) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
                         [ SNew(STextBlock).Font(MakeDisplayFont(20)).ColorAndOpacity(TextPrimary).Text(FText::FromString(TEXT("系统设置中心"))) ]
                     ]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                     [
-                        SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(TextMuted)
-                        .Text(FText::FromString(TEXT("AftertoneUserPrefs.json")))
+                        SNew(STextBlock).Font(MakeCJKFont(12)).ColorAndOpacity(TextMuted)
+                        .Text(FText::FromString(TEXT("本地配置自动持久化")))
                     ]
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 12.f, 0.f, 14.f))
@@ -6548,14 +6672,14 @@ void SAftertoneHUD::RebuildSettingsOverlay()
                     + SHorizontalBox::Slot().AutoWidth()
                     [
                         SNew(SButton).ButtonColorAndOpacity(AftertoneHudTokens::BtnDefault).ContentPadding(FMargin(16.f, 9.f))
-                        .OnClicked_Lambda([this]() { if (CharacterPtr.IsValid()) CharacterPtr->ResetAllUserPrefsToDefaults(); return FReply::Handled(); })
+                        .OnClicked_Lambda([WeakChar]() { if (WeakChar.IsValid()) WeakChar->ResetAllUserPrefsToDefaults(); return FReply::Handled(); })
                         [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(TextMuted).Text(FText::FromString(TEXT("↺ 恢复全部默认"))) ]
                     ]
                     + SHorizontalBox::Slot().FillWidth(1.f) [ SNew(SSpacer) ]
                     + SHorizontalBox::Slot().AutoWidth()
                     [
                         SNew(SButton).ButtonColorAndOpacity(AftertoneHudTokens::BtnActive).ContentPadding(FMargin(24.f, 9.f))
-                        .OnClicked_Lambda([this]() { if (CharacterPtr.IsValid()) CharacterPtr->CloseSettingsMenu(); return FReply::Handled(); })
+                        .OnClicked_Lambda([WeakChar]() { if (WeakChar.IsValid()) WeakChar->CloseSettingsMenu(); return FReply::Handled(); })
                         [ SNew(STextBlock).Font(MakeDisplayFont(14)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(TEXT("✓ 保存并返回 [Esc]"))) ]
                     ]
                 ],
