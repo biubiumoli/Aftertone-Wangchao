@@ -84,6 +84,10 @@ public:
     float GetCinemaSfxEffectiveVolume() const;
     float GetCinemaVoEffectiveVolume() const;
     int32 GetCinemaLoadedSplitTrackMask() const { return CinemaSplitTrackMask; }
+    bool IsCinemaPaused() const { return bCinemaPaused; }
+    void SetCinemaPaused(bool bPaused);
+    bool AreCinemaSplitTracksBoundAndPlaying(const FString& ExpectedFilmId, FString& OutDetail) const;
+    bool AreAllCinemaAudioStopped(FString& OutDetail, bool bRequireVoiceIdle = false) const;
     void StartNewGameWithIntro();
     void StartNewGameSkipIntro();
     void ContinueSavedGameFromTitle();
@@ -307,11 +311,15 @@ private:
     void HandleCinemaMediaOpenFailed(FString FailedUrl);
 
     UFUNCTION()
+    void HandleCinemaMediaEndReached();
+
     void HandleEndingMediaEnded();
 
     void OpenCinemaMovieWithFallback(const FString& MoviePath, const FString& FilmId, float PlaybackFallbackSec, bool bIsIntro);
-    void StopCinemaAudioTracks();
-    void HandleCinemaOpenWatchdogTimeout();
+    void StopAndResetCinemaPlayback();
+    bool ShouldPauseCinemaPlayback() const;
+    void SyncCinemaPauseState(bool bShouldPause);
+    void HandleCinemaOpenWatchdogTimeout(uint32 ExpectedSeq);
     void HandleApplicationActivationChanged(bool bIsActive);
     uint32 GetEffectivePsoPrecompilesRemaining() const;
     void SetPsoBatchModeSafe(bool bFast);
@@ -558,12 +566,30 @@ private:
     FName ActiveAcousticSourceId = NAME_None;
     float AcousticLockTimer = 0.f;
     float AcousticLockFlashTimer = 0.f;
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> PreloadedCinemaBgmWav = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> PreloadedCinemaSfxWav = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> PreloadedCinemaVoWav = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> PreloadedCinemaCombinedWav = nullptr;
+
     FString PendingCinemaAudioPath;
     FString PendingCinemaFilmId;
     FString ActiveCinemaFilmId;
     float CinemaMonotonicSec = 0.f;
     float CinemaDebugTimeOverrideSec = -1.f;
     bool bCinemaTracksStarted = false;
+    bool bCinemaUseSplitTracks = false;
+    bool bCinemaVoiceActive = false;
+    bool bCinemaPaused = false;
+    bool bCinemaPausedRequested = false;
+    uint32 CinemaSessionSeq = 0;
+    uint32 ActiveCinemaOpenSeq = 0;
     int32 CinemaSplitTrackMask = 0; // bit0=bgm, bit1=sfx, bit2=vo
     FString ActiveBgmPath;
     FString LastLoggedWalkthroughBgm;
@@ -736,6 +762,7 @@ private:
     bool bQAFailed = false;
     int32 QAAux = 0;
     float QAAuxF = 0.f;
+    float QAAuxF2 = 0.f;
 
     float DoorThresholdCooldown = 0.f;
 

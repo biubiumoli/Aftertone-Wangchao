@@ -13,6 +13,7 @@ struct FAftertoneHudRectAuditResult
     int32 CheckedCount = 0;
     int32 OverlapCount = 0;
     int32 OutOfBoundsCount = 0;
+    TArray<FString> CheckedNames;
     FString Summary;
 };
 

@@ -8,6 +8,7 @@
 #include "Components/LocalLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -3538,7 +3539,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             return true;
         };
 
-        auto AuditFilmFrame = [&](const TCHAR* StageTag, bool bExpectEnglish, int32 MinRects) -> bool
+        auto AuditFilmFrame = [&](const TCHAR* StageTag, bool bExpectEnglish, int32 MinRects, const TArray<FString>& RequiredNames) -> bool
         {
             const FAftertoneHudRectAuditResult RA = HudWidget->AuditVisibleHudOverlaps();
             const FAftertoneCjkAuditResult CA = HudWidget->AuditVisibleCjkLeaks();
@@ -3550,6 +3551,15 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             {
                 QAFail(FString::Printf(TEXT("%s_too_few_rects_%d_lt_%d"), StageTag, RA.CheckedCount, MinRects));
                 return false;
+            }
+            for (const FString& Req : RequiredNames)
+            {
+                if (!RA.CheckedNames.Contains(Req))
+                {
+                    QAFail(FString::Printf(TEXT("%s_missing_required_widget_%s checked=[%s]"),
+                        StageTag, *Req, *FString::Join(RA.CheckedNames, TEXT(","))));
+                    return false;
+                }
             }
             if (RA.OverlapCount > 0 || RA.OutOfBoundsCount > 0)
             {
@@ -3572,6 +3582,12 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 return false;
             }
             return true;
+        };
+
+        const TArray<FString> SubtitleReqNames = { TEXT("CinemaVideoBox"), TEXT("CinemaSubtitle"), TEXT("CinemaSkipBtn") };
+        const TArray<FString> TitleCardReqNames = {
+            TEXT("CinemaVideoBox"), TEXT("CinemaTitleCard"), TEXT("CinemaTitleKicker"),
+            TEXT("CinemaTitleMain"), TEXT("CinemaTitleSub"), TEXT("CinemaSkipBtn")
         };
 
         if (QAStage == 0 && QAStageTimer >= 0.40f)
@@ -3641,13 +3657,25 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 1)
         {
-            if (GetCinemaLoadedSplitTrackMask() == 7 && QAStageTimer >= 0.35f)
+            if (GetCinemaLoadedSplitTrackMask() == 7 && QAStageTimer >= 0.15f)
             {
+                FString PlayDetail;
+                if (!AreCinemaSplitTracksBoundAndPlaying(TEXT("intro"), PlayDetail))
+                {
+                    QAFail(FString::Printf(TEXT("intro_tracks_not_playing_pre_iso %s"), *PlayDetail));
+                    return;
+                }
                 if (!VerifyVolumeIsolation(TEXT("intro"))) return;
-                const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("intro"));
-                const float CueT = (Meta && Meta->Cues.Num() >= 2) ? (Meta->Cues[1].StartSec + 0.6f) : 3.5f;
-                SetCinemaDebugTimeOverride(CueT);
-                QAStage = 2;
+                if (!AreCinemaSplitTracksBoundAndPlaying(TEXT("intro"), PlayDetail))
+                {
+                    QAFail(FString::Printf(TEXT("intro_tracks_not_playing_post_iso %s"), *PlayDetail));
+                    return;
+                }
+                UE_LOG(LogTemp, Display, TEXT("[QA_C2_AUDIO] intro real IsPlaying PASS (%s)"), *PlayDetail);
+
+                // P1-7: Verify real-clock subtitle triggering (no debug time override!)
+                ClearCinemaDebugTimeOverride();
+                QAStage = 12;
                 QAStageTimer = 0.f;
             }
             else if (QAStageTimer > 12.0f)
@@ -3656,9 +3684,50 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 return;
             }
         }
+        else if (QAStage == 12)
+        {
+            const float LiveT = GetActiveCinemaPlaybackTimeSec();
+            FAftertoneCinemaSubtitleCue LiveCue;
+            const bool bHaveLiveCue = FAftertoneLoc::GetActiveCinemaSubtitle(TEXT("intro"), LiveT, LiveCue);
+            if (bHaveLiveCue && LiveT >= 0.55f && QAStageTimer >= 0.20f)
+            {
+                if (!AuditFilmFrame(TEXT("00_c2_intro_realclock_sub_zh"), false, 4, SubtitleReqNames)) return;
+                UE_LOG(LogTemp, Display, TEXT("[QA_C2_REALCLOCK] intro real-clock subtitle PASS (live_t=%.3fs cue='%s')"),
+                    LiveT, *LiveCue.Text.Left(40));
+
+                // P1-5: Verify lockstep pause freezes cinema clock cleanly
+                QAAuxF2 = LiveT;
+                SetCinemaPaused(true);
+                QAStage = 13;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStageTimer > 6.0f)
+            {
+                QAFail(FString::Printf(TEXT("intro_realclock_sub_timeout live_t=%.3f have_cue=%d"), LiveT, bHaveLiveCue ? 1 : 0));
+                return;
+            }
+        }
+        else if (QAStage == 13 && QAStageTimer >= 0.30f)
+        {
+            const float PausedT = GetActiveCinemaPlaybackTimeSec();
+            if (!IsCinemaPaused() || FMath::Abs(PausedT - QAAuxF2) > 0.08f)
+            {
+                QAFail(FString::Printf(TEXT("intro_pause_freeze_failed paused=%d t0=%.3f t1=%.3f"),
+                    IsCinemaPaused() ? 1 : 0, QAAuxF2, PausedT));
+                return;
+            }
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_PAUSE] intro pause clock-freeze PASS (t0=%.3fs t1=%.3fs)"), QAAuxF2, PausedT);
+            SetCinemaPaused(false);
+
+            const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("intro"));
+            const float CueT = (Meta && Meta->Cues.Num() >= 2) ? (Meta->Cues[1].StartSec + 0.6f) : 3.5f;
+            SetCinemaDebugTimeOverride(CueT);
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
         else if (QAStage == 2 && QAStageTimer >= 0.40f)
         {
-            if (!AuditFilmFrame(TEXT("01_c2_intro_sub_zh"), false, 4)) return;
+            if (!AuditFilmFrame(TEXT("01_c2_intro_sub_zh"), false, 4, SubtitleReqNames)) return;
             QATakeShot(TEXT("01_c2_intro_sub_zh"));
             QAStage = 20;
             QAStageTimer = 0.f;
@@ -3671,7 +3740,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 3 && QAStageTimer >= 0.40f)
         {
-            if (!AuditFilmFrame(TEXT("02_c2_intro_sub_en"), true, 4)) return;
+            if (!AuditFilmFrame(TEXT("02_c2_intro_sub_en"), true, 4, SubtitleReqNames)) return;
             QATakeShot(TEXT("02_c2_intro_sub_en"));
             QAStage = 30;
             QAStageTimer = 0.f;
@@ -3686,7 +3755,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 4 && QAStageTimer >= 0.40f)
         {
-            if (!AuditFilmFrame(TEXT("03_c2_intro_titlecard_en"), true, 6)) return;
+            if (!AuditFilmFrame(TEXT("03_c2_intro_titlecard_en"), true, 6, TitleCardReqNames)) return;
             QATakeShot(TEXT("03_c2_intro_titlecard_en"));
             QAStage = 40;
             QAStageTimer = 0.f;
@@ -3699,7 +3768,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 5 && QAStageTimer >= 0.40f)
         {
-            if (!AuditFilmFrame(TEXT("04_c2_intro_titlecard_zh"), false, 6)) return;
+            if (!AuditFilmFrame(TEXT("04_c2_intro_titlecard_zh"), false, 6, TitleCardReqNames)) return;
             QATakeShot(TEXT("04_c2_intro_titlecard_zh"));
             QAStage = 50;
             QAStageTimer = 0.f;
@@ -3707,11 +3776,13 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         else if (QAStage == 50 && QAStageTimer >= 0.22f)
         {
             SkipIntroFilm();
-            if (IsIntroFilmPlaying() || GetCinemaLoadedSplitTrackMask() != 0)
+            FString StopDetail;
+            if (IsIntroFilmPlaying() || !AreAllCinemaAudioStopped(StopDetail))
             {
-                QAFail(TEXT("intro_skip_cleanup_failed"));
+                QAFail(FString::Printf(TEXT("intro_skip_cleanup_failed intro_playing=%d %s"), IsIntroFilmPlaying() ? 1 : 0, *StopDetail));
                 return;
             }
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_AUDIO] intro Skip teardown PASS (%s)"), *StopDetail);
             // Now trigger Ending Film ("public") with bPlayingFilm=true!
             Story->ResetNewVoyage();
             Story->CommitArmedDecision(TEXT("relay"));
@@ -3723,9 +3794,21 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 6)
         {
-            if (GetCinemaLoadedSplitTrackMask() == 7 && Story->GetEndingReport().bPlayingFilm && QAStageTimer >= 0.35f)
+            if (GetCinemaLoadedSplitTrackMask() == 7 && Story->GetEndingReport().bPlayingFilm && QAStageTimer >= 0.25f)
             {
+                FString PlayDetail;
+                if (!AreCinemaSplitTracksBoundAndPlaying(TEXT("public"), PlayDetail))
+                {
+                    QAFail(FString::Printf(TEXT("ending_public_tracks_not_playing_pre_iso %s"), *PlayDetail));
+                    return;
+                }
                 if (!VerifyVolumeIsolation(TEXT("ending_public"))) return;
+                if (!AreCinemaSplitTracksBoundAndPlaying(TEXT("public"), PlayDetail))
+                {
+                    QAFail(FString::Printf(TEXT("ending_public_tracks_not_playing_post_iso %s"), *PlayDetail));
+                    return;
+                }
+                UE_LOG(LogTemp, Display, TEXT("[QA_C2_AUDIO] ending_public real IsPlaying PASS (%s)"), *PlayDetail);
                 const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("public"));
                 const float CueT = (Meta && Meta->Cues.Num() >= 1) ? (Meta->Cues[0].StartSec + 0.8f) : 2.0f;
                 SetCinemaDebugTimeOverride(CueT);
@@ -3741,7 +3824,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 7 && QAStageTimer >= 0.40f)
         {
-            if (!AuditFilmFrame(TEXT("05_c2_ending_public_sub_zh"), false, 4)) return;
+            if (!AuditFilmFrame(TEXT("05_c2_ending_public_sub_zh"), false, 4, SubtitleReqNames)) return;
             QATakeShot(TEXT("05_c2_ending_public_sub_zh"));
             QAStage = 70;
             QAStageTimer = 0.f;
@@ -3754,7 +3837,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 8 && QAStageTimer >= 0.40f)
         {
-            if (!AuditFilmFrame(TEXT("06_c2_ending_public_sub_en"), true, 4)) return;
+            if (!AuditFilmFrame(TEXT("06_c2_ending_public_sub_en"), true, 4, SubtitleReqNames)) return;
             QATakeShot(TEXT("06_c2_ending_public_sub_en"));
             QAStage = 80;
             QAStageTimer = 0.f;
@@ -3769,7 +3852,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         else if (QAStage == 9 && QAStageTimer >= 0.40f)
         {
-            if (!AuditFilmFrame(TEXT("07_c2_ending_public_titlecard_en"), true, 6)) return;
+            if (!AuditFilmFrame(TEXT("07_c2_ending_public_titlecard_en"), true, 6, TitleCardReqNames)) return;
             QATakeShot(TEXT("07_c2_ending_public_titlecard_en"));
             QAStage = 90;
             QAStageTimer = 0.f;
@@ -3777,11 +3860,14 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         else if (QAStage == 90 && QAStageTimer >= 0.22f)
         {
             SkipEndingFilm();
-            if (Story->GetEndingReport().bPlayingFilm || GetCinemaLoadedSplitTrackMask() != 0)
+            FString StopDetail;
+            if (Story->GetEndingReport().bPlayingFilm || !AreAllCinemaAudioStopped(StopDetail, true))
             {
-                QAFail(TEXT("ending_skip_cleanup_failed"));
+                QAFail(FString::Printf(TEXT("ending_skip_cleanup_failed playing=%d %s"),
+                    Story->GetEndingReport().bPlayingFilm ? 1 : 0, *StopDetail));
                 return;
             }
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_AUDIO] ending_public Skip teardown PASS (%s)"), *StopDetail);
             HudWidget->RebuildDynamicSections();
             QAStage = 10;
             QAStageTimer = 0.f;
@@ -3798,7 +3884,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             QATakeShot(TEXT("08_c2_ending_public_arrival_en"));
             QAPass(FString::Printf(
-                TEXT("split_tracks=24/24 max_dur_delta=%.4fs iso_intro=1 iso_ending=1 bplayingfilm_hard_rects=1 overlap=0 oob=0 cjk_leaks=0 sub_hotswitch=1 titlecard_en_clean=1"),
+                TEXT("split_tracks=24/24 max_dur_delta=%.4fs real_isplaying=1 real_clock_sub=1 pause_freeze=1 skip_stop=1 explicit_widgets=1 iso_intro=1 iso_ending=1 overlap=0 oob=0 cjk_leaks=0 sub_hotswitch=1 titlecard_en_clean=1"),
                 QAAuxF));
             QAStage = 11;
             QAStageTimer = 0.f;

@@ -46,6 +46,7 @@
 #include "MediaPlayer.h"
 #include "MediaSoundComponent.h"
 #include "MediaTexture.h"
+#include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
@@ -328,7 +329,7 @@ void AAftertoneClinicCharacter::BeginPlay()
         EndingMediaPlayer->SetLooping(false);
         EndingMediaPlayer->OnMediaOpened.AddDynamic(this, &AAftertoneClinicCharacter::HandleCinemaMediaOpened);
         EndingMediaPlayer->OnMediaOpenFailed.AddDynamic(this, &AAftertoneClinicCharacter::HandleCinemaMediaOpenFailed);
-        EndingMediaPlayer->OnEndReached.AddDynamic(this, &AAftertoneClinicCharacter::HandleEndingMediaEnded);
+        EndingMediaPlayer->OnEndReached.AddDynamic(this, &AAftertoneClinicCharacter::HandleCinemaMediaEndReached);
         EndingMediaTexture = NewObject<UMediaTexture>(this);
         EndingMediaTexture->AutoClear = true;
         EndingMediaTexture->SetMediaPlayer(EndingMediaPlayer);
@@ -1233,6 +1234,7 @@ void AAftertoneClinicCharacter::StartNewGameWithIntro()
 void AAftertoneClinicCharacter::StartNewGameSkipIntro()
 {
     if (!Story) return;
+    StopAndResetCinemaPlayback();
     Story->ResetNewVoyage();
     Story->MarkTitleScreenDismissed();
     bTitleScreenActive = false;
@@ -1256,15 +1258,7 @@ void AAftertoneClinicCharacter::ContinueSavedGameFromTitle()
 void AAftertoneClinicCharacter::FinishIntroFilm()
 {
     if (!bIntroFilmPlaying) return;
-    GetWorldTimerManager().ClearTimer(IntroFilmFallbackTimer);
-    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
-    StopCinemaAudioTracks();
-    ActiveCinemaMoviePath.Empty();
-    bTriedCinemaElectraFallback = false;
-    if (EndingMediaPlayer)
-    {
-        EndingMediaPlayer->Close();
-    }
+    StopAndResetCinemaPlayback();
     bIntroFilmPlaying = false;
     RefreshAllInteractables(false);
     BeginDockGameplayAfterTitle();
@@ -1281,6 +1275,7 @@ void AAftertoneClinicCharacter::ResumeFromPauseMenu()
 {
     if (!bPauseMenuOpen) return;
     bPauseMenuOpen = false;
+    SyncCinemaPauseState(bCinemaPausedRequested || ShouldPauseCinemaPlayback());
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
     UpdateCursorMode();
 }
@@ -1311,8 +1306,7 @@ void AAftertoneClinicCharacter::StartTimelineBranchFromUI(FName BranchId)
 
 void AAftertoneClinicCharacter::QuitGameFromUI()
 {
-    StopCinemaAudioTracks();
-    if (EndingMediaPlayer) EndingMediaPlayer->Close();
+    StopAndResetCinemaPlayback();
     UKismetSystemLibrary::QuitGame(this, Cast<APlayerController>(GetController()), EQuitPreference::Quit, false);
 }
 
@@ -1396,6 +1390,7 @@ void AAftertoneClinicCharacter::OpenSettingsMenu(int32 TabIdx)
     bSettingsMenuOpen = true;
     SettingsActiveTab = FMath::Clamp(TabIdx, 0, 3);
     PendingRebindAction = NAME_None;
+    SyncCinemaPauseState(bCinemaPausedRequested || ShouldPauseCinemaPlayback());
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
     UpdateCursorMode();
 }
@@ -1406,6 +1401,7 @@ void AAftertoneClinicCharacter::CloseSettingsMenu()
     bSettingsMenuOpen = false;
     PendingRebindAction = NAME_None;
     FAftertoneUserSettingsStore::Save(UserPrefs);
+    SyncCinemaPauseState(bCinemaPausedRequested || ShouldPauseCinemaPlayback());
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
     UpdateCursorMode();
 }
@@ -1768,6 +1764,7 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
     }
     CadenceTimers.Empty();
 
+    StopAndResetCinemaPlayback();
     if (VoiceAudio)
     {
         VoiceAudio->OnAudioSingleEnvelopeValue.RemoveAll(this);
@@ -2417,6 +2414,8 @@ void AAftertoneClinicCharacter::PlayCenYaoVoiceAndLipSync(const FString& VoiceAs
         }
         if (VoiceAudio)
         {
+            bCinemaVoiceActive = false;
+            VoiceAudio->SetPaused(false);
             if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
             VoiceAudio->SetSound(Voice);
             CurrentVoiceBaseVol = 1.0f;
@@ -2512,9 +2511,8 @@ void AAftertoneClinicCharacter::OnRequestTravel(FName TargetMapName)
     GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
     GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
     if (ActiveCenYaoPlayer) ActiveCenYaoPlayer->Pause();
-    if (VoiceAudio && VoiceAudio->IsPlaying()) VoiceAudio->Stop();
-    if (EndingMediaPlayer) EndingMediaPlayer->Close();
-    PendingCinemaAudioPath.Empty();
+    StopAndResetCinemaPlayback();
+    bIntroFilmPlaying = false;
     InteractiveTravelWatchdogSec = 0.f;
 
     // CLI walkthrough remains instant; interactive play uses physical airlock seal & pressure-equalization sequence!
@@ -2623,14 +2621,14 @@ float AAftertoneClinicCharacter::GetActiveCinemaPlaybackTimeSec() const
     {
         return CinemaDebugTimeOverrideSec;
     }
-    if (EndingMediaPlayer && EndingMediaPlayer->IsPlaying())
+    if (!bCinemaTracksStarted)
+    {
+        return 0.f;
+    }
+    if (!bCinemaPaused && EndingMediaPlayer && EndingMediaPlayer->IsPlaying())
     {
         const float MediaSec = static_cast<float>(EndingMediaPlayer->GetTime().GetTotalSeconds());
-        if (MediaSec > 0.01f && FMath::Abs(MediaSec - CinemaMonotonicSec) < 2.5f)
-        {
-            return MediaSec;
-        }
-        if (MediaSec > CinemaMonotonicSec)
+        if (MediaSec > 0.01f)
         {
             return MediaSec;
         }
@@ -2653,26 +2651,185 @@ float AAftertoneClinicCharacter::GetCinemaVoEffectiveVolume() const
     return VoiceAudio ? VoiceAudio->VolumeMultiplier : 0.f;
 }
 
-void AAftertoneClinicCharacter::StopCinemaAudioTracks()
+bool AAftertoneClinicCharacter::ShouldPauseCinemaPlayback() const
 {
+    const bool bFocusLossPause = (!bAppWindowActive && !bQAScenarioMode && !FApp::IsUnattended()
+        && !(Story && Story->IsWalkthroughActive()));
+    return bPauseMenuOpen || bSettingsMenuOpen || UGameplayStatics::IsGamePaused(this) || bFocusLossPause;
+}
+
+void AAftertoneClinicCharacter::SetCinemaPaused(bool bPaused)
+{
+    bCinemaPausedRequested = bPaused;
+    SyncCinemaPauseState(bCinemaPausedRequested || ShouldPauseCinemaPlayback());
+}
+
+void AAftertoneClinicCharacter::SyncCinemaPauseState(bool bShouldPause)
+{
+    if (!IsAnyCinemaFilmPlaying())
+    {
+        bCinemaPaused = false;
+        return;
+    }
+    if (bCinemaPaused == bShouldPause)
+    {
+        return;
+    }
+    bCinemaPaused = bShouldPause;
+
+    if (EndingMediaPlayer)
+    {
+        if (bShouldPause)
+        {
+            if (EndingMediaPlayer->IsPlaying())
+            {
+                EndingMediaPlayer->Pause();
+            }
+        }
+        else if (bCinemaTracksStarted && !EndingMediaPlayer->IsPlaying() && (EndingMediaPlayer->IsPaused() || EndingMediaPlayer->IsReady()))
+        {
+            EndingMediaPlayer->Play();
+        }
+    }
+    if (CinemaBgmAudio && (CinemaSplitTrackMask & 1))
+    {
+        CinemaBgmAudio->SetPaused(bShouldPause);
+    }
+    if (CinemaSfxAudio && (CinemaSplitTrackMask & 2))
+    {
+        CinemaSfxAudio->SetPaused(bShouldPause);
+    }
+    if (VoiceAudio && bCinemaVoiceActive)
+    {
+        VoiceAudio->SetPaused(bShouldPause);
+    }
+    if (UWorld* W = GetWorld())
+    {
+        FTimerManager& TM = W->GetTimerManager();
+        if (bShouldPause)
+        {
+            if (TM.IsTimerActive(IntroFilmFallbackTimer)) TM.PauseTimer(IntroFilmFallbackTimer);
+            if (TM.IsTimerActive(EndingFilmFallbackTimer)) TM.PauseTimer(EndingFilmFallbackTimer);
+        }
+        else
+        {
+            if (TM.IsTimerPaused(IntroFilmFallbackTimer)) TM.UnPauseTimer(IntroFilmFallbackTimer);
+            if (TM.IsTimerPaused(EndingFilmFallbackTimer)) TM.UnPauseTimer(EndingFilmFallbackTimer);
+        }
+    }
+}
+
+bool AAftertoneClinicCharacter::AreCinemaSplitTracksBoundAndPlaying(const FString& ExpectedFilmId, FString& OutDetail) const
+{
+    const FString BgmTag = FString::Printf(TEXT("cinema_%s_bgm"), *ExpectedFilmId);
+    const FString SfxTag = FString::Printf(TEXT("cinema_%s_sfx"), *ExpectedFilmId);
+    const FString VoTag  = FString::Printf(TEXT("cinema_%s_vo"), *ExpectedFilmId);
+
+    const FString BgmName = (CinemaBgmAudio && CinemaBgmAudio->GetSound()) ? CinemaBgmAudio->GetSound()->GetPathName() : TEXT("null");
+    const FString SfxName = (CinemaSfxAudio && CinemaSfxAudio->GetSound()) ? CinemaSfxAudio->GetSound()->GetPathName() : TEXT("null");
+    const FString VoName  = (VoiceAudio && VoiceAudio->GetSound()) ? VoiceAudio->GetSound()->GetPathName() : TEXT("null");
+
+    const bool bBgmBound = BgmName.Contains(BgmTag);
+    const bool bSfxBound = SfxName.Contains(SfxTag);
+    const bool bVoBound  = VoName.Contains(VoTag);
+    const bool bBgmPlay  = CinemaBgmAudio && CinemaBgmAudio->IsPlaying();
+    const bool bSfxPlay  = CinemaSfxAudio && CinemaSfxAudio->IsPlaying();
+    const bool bVoPlay   = VoiceAudio && VoiceAudio->IsPlaying();
+
+    const bool bAllOk = (ActiveCinemaFilmId == ExpectedFilmId)
+        && bCinemaTracksStarted && bCinemaUseSplitTracks && (CinemaSplitTrackMask == 7)
+        && bBgmBound && bSfxBound && bVoBound
+        && bBgmPlay && bSfxPlay && bVoPlay;
+
+    OutDetail = FString::Printf(
+        TEXT("film=%s(exp=%s) started=%d split=%d mask=%d bgm[bound=%d play=%d] sfx[bound=%d play=%d] vo[bound=%d play=%d]"),
+        *ActiveCinemaFilmId, *ExpectedFilmId, bCinemaTracksStarted ? 1 : 0, bCinemaUseSplitTracks ? 1 : 0, CinemaSplitTrackMask,
+        bBgmBound ? 1 : 0, bBgmPlay ? 1 : 0, bSfxBound ? 1 : 0, bSfxPlay ? 1 : 0, bVoBound ? 1 : 0, bVoPlay ? 1 : 0);
+    return bAllOk;
+}
+
+bool AAftertoneClinicCharacter::AreAllCinemaAudioStopped(FString& OutDetail, bool bRequireVoiceIdle) const
+{
+    const bool bBgmPlay = CinemaBgmAudio && CinemaBgmAudio->IsPlaying();
+    const bool bSfxPlay = CinemaSfxAudio && CinemaSfxAudio->IsPlaying();
+    const bool bVoPlay  = VoiceAudio && VoiceAudio->IsPlaying();
+    const FString VoSoundPath = (VoiceAudio && VoiceAudio->GetSound()) ? VoiceAudio->GetSound()->GetPathName() : TEXT("null");
+    const bool bCinemaVoPlay = bVoPlay && (bCinemaVoiceActive || VoSoundPath.Contains(TEXT("/Audio/Cinema/")));
+    const bool bVidPlay = EndingMediaPlayer && EndingMediaPlayer->IsPlaying();
+    const bool bRefsCleared = !PreloadedCinemaBgmWav && !PreloadedCinemaSfxWav && !PreloadedCinemaVoWav && !PreloadedCinemaCombinedWav;
+    const bool bVoiceOk = bRequireVoiceIdle ? !bVoPlay : !bCinemaVoPlay;
+    const bool bOk = !bCinemaTracksStarted && !bCinemaVoiceActive && (CinemaSplitTrackMask == 0) && ActiveCinemaFilmId.IsEmpty()
+        && !bBgmPlay && !bSfxPlay && bVoiceOk && !bVidPlay && bRefsCleared;
+    OutDetail = FString::Printf(
+        TEXT("started=%d mask=%d film='%s' bgm=%d sfx=%d vo_play=%d cinema_vo=%d vo_sound='%s' vid=%d refs_cleared=%d"),
+        bCinemaTracksStarted ? 1 : 0, CinemaSplitTrackMask, *ActiveCinemaFilmId,
+        bBgmPlay ? 1 : 0, bSfxPlay ? 1 : 0, bVoPlay ? 1 : 0, bCinemaVoPlay ? 1 : 0, *VoSoundPath,
+        bVidPlay ? 1 : 0, bRefsCleared ? 1 : 0);
+    return bOk;
+}
+
+void AAftertoneClinicCharacter::StopAndResetCinemaPlayback()
+{
+    ++CinemaSessionSeq;
+    ActiveCinemaOpenSeq = 0;
+    bCinemaPaused = false;
+    bCinemaPausedRequested = false;
+    bCinemaTracksStarted = false;
+    bCinemaUseSplitTracks = false;
+    CinemaSplitTrackMask = 0;
+    CinemaMonotonicSec = 0.f;
+    CinemaDebugTimeOverrideSec = -1.f;
     PendingCinemaAudioPath.Empty();
     PendingCinemaFilmId.Empty();
     ActiveCinemaFilmId.Empty();
-    CinemaMonotonicSec = 0.f;
-    CinemaDebugTimeOverrideSec = -1.f;
-    bCinemaTracksStarted = false;
-    CinemaSplitTrackMask = 0;
-    if (CinemaBgmAudio && CinemaBgmAudio->IsPlaying())
+    ActiveCinemaMoviePath.Empty();
+    bTriedCinemaElectraFallback = false;
+
+    if (UWorld* W = GetWorld())
     {
-        CinemaBgmAudio->Stop();
+        FTimerManager& TM = W->GetTimerManager();
+        TM.ClearTimer(IntroFilmFallbackTimer);
+        TM.ClearTimer(EndingFilmFallbackTimer);
+        TM.ClearTimer(CinemaOpenWatchdogTimer);
     }
-    if (CinemaSfxAudio && CinemaSfxAudio->IsPlaying())
+
+    if (CinemaBgmAudio)
     {
-        CinemaSfxAudio->Stop();
+        CinemaBgmAudio->SetPaused(false);
+        if (CinemaBgmAudio->IsPlaying()) CinemaBgmAudio->Stop();
+        CinemaBgmAudio->SetSound(nullptr);
     }
-    if (VoiceAudio && VoiceAudio->IsPlaying())
+    if (CinemaSfxAudio)
     {
-        VoiceAudio->Stop();
+        CinemaSfxAudio->SetPaused(false);
+        if (CinemaSfxAudio->IsPlaying()) CinemaSfxAudio->Stop();
+        CinemaSfxAudio->SetSound(nullptr);
+    }
+    if (VoiceAudio)
+    {
+        VoiceAudio->SetPaused(false);
+        if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
+        if (bCinemaVoiceActive)
+        {
+            VoiceAudio->SetSound(nullptr);
+        }
+    }
+    bCinemaVoiceActive = false;
+
+    PreloadedCinemaBgmWav = nullptr;
+    PreloadedCinemaSfxWav = nullptr;
+    PreloadedCinemaVoWav = nullptr;
+    PreloadedCinemaCombinedWav = nullptr;
+
+    if (EndingMediaSound)
+    {
+        EndingMediaSound->Deactivate();
+        EndingMediaSound->SetMediaPlayer(nullptr);
+        EndingMediaSound->SetVolumeMultiplier(0.f);
+    }
+    if (EndingMediaPlayer)
+    {
+        EndingMediaPlayer->Close();
     }
 }
 
@@ -2680,14 +2837,10 @@ void AAftertoneClinicCharacter::OpenCinemaMovieWithFallback(
     const FString& MoviePath, const FString& FilmId, float PlaybackFallbackSec, bool bIsIntro)
 {
     if (!EndingMediaPlayer) return;
-    if (EndingMediaSound)
-    {
-        EndingMediaSound->Deactivate();
-        EndingMediaSound->SetMediaPlayer(nullptr);
-        EndingMediaSound->SetVolumeMultiplier(0.f);
-    }
 
-    StopCinemaAudioTracks();
+    StopAndResetCinemaPlayback();
+    const uint32 SessionSeq = CinemaSessionSeq;
+    ActiveCinemaOpenSeq = SessionSeq;
     ActiveCinemaMoviePath = MoviePath;
     ActiveCinemaFilmId = FilmId;
     PendingCinemaFilmId = FilmId;
@@ -2695,7 +2848,32 @@ void AAftertoneClinicCharacter::OpenCinemaMovieWithFallback(
     bTriedCinemaElectraFallback = false;
     FAftertoneLoc::EnsureCinemaSubtitlesLoaded(false);
 
-    EndingMediaPlayer->Close();
+    // P1-4: Preload all 3 split cinema tracks into UPROPERTY(Transient) strong refs BEFORE OpenFile().
+    // Enforce atomic 3-track contract: if any stem fails to load, reject partial split playback and fall back atomically to cinema_<id>.
+    const FString BgmPath = FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s_bgm"), *FilmId);
+    const FString SfxPath = FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s_sfx"), *FilmId);
+    const FString VoPath  = FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s_vo"), *FilmId);
+    PreloadedCinemaBgmWav = LoadObject<USoundBase>(nullptr, *BgmPath);
+    PreloadedCinemaSfxWav = LoadObject<USoundBase>(nullptr, *SfxPath);
+    PreloadedCinemaVoWav  = LoadObject<USoundBase>(nullptr, *VoPath);
+
+    if (PreloadedCinemaBgmWav && PreloadedCinemaSfxWav && PreloadedCinemaVoWav)
+    {
+        bCinemaUseSplitTracks = true;
+        PreloadedCinemaCombinedWav = nullptr;
+    }
+    else
+    {
+        UE_LOG(LogTemp, Error,
+            TEXT("[Cinema] Incomplete split audio set for '%s' (bgm=%d sfx=%d vo=%d) — rejecting partial split playback and falling back atomically to '%s'."),
+            *FilmId, PreloadedCinemaBgmWav ? 1 : 0, PreloadedCinemaSfxWav ? 1 : 0, PreloadedCinemaVoWav ? 1 : 0, *PendingCinemaAudioPath);
+        PreloadedCinemaBgmWav = nullptr;
+        PreloadedCinemaSfxWav = nullptr;
+        PreloadedCinemaVoWav = nullptr;
+        bCinemaUseSplitTracks = false;
+        PreloadedCinemaCombinedWav = LoadObject<USoundBase>(nullptr, *PendingCinemaAudioPath);
+    }
+
 #if PLATFORM_WINDOWS
     // Prefer native Windows Media Foundation (WmfMedia) for H.264 Main L4.0; automatically fall back to ElectraPlayer on failure.
     EndingMediaPlayer->SetDesiredPlayerName(FName(TEXT("WmfMedia")));
@@ -2704,15 +2882,34 @@ void AAftertoneClinicCharacter::OpenCinemaMovieWithFallback(
 #endif
     EndingMediaPlayer->SetNativeVolume(0.f);
 
+    TWeakObjectPtr<AAftertoneClinicCharacter> WeakSelf(this);
     if (bIsIntro)
     {
-        GetWorldTimerManager().SetTimer(IntroFilmFallbackTimer, this, &AAftertoneClinicCharacter::FinishIntroFilm, PlaybackFallbackSec, false);
+        GetWorldTimerManager().SetTimer(IntroFilmFallbackTimer, FTimerDelegate::CreateLambda([WeakSelf, SessionSeq]()
+        {
+            if (WeakSelf.IsValid() && WeakSelf->CinemaSessionSeq == SessionSeq)
+            {
+                WeakSelf->FinishIntroFilm();
+            }
+        }), PlaybackFallbackSec, false);
     }
     else
     {
-        GetWorldTimerManager().SetTimer(EndingFilmFallbackTimer, this, &AAftertoneClinicCharacter::HandleEndingMediaEnded, PlaybackFallbackSec, false);
+        GetWorldTimerManager().SetTimer(EndingFilmFallbackTimer, FTimerDelegate::CreateLambda([WeakSelf, SessionSeq]()
+        {
+            if (WeakSelf.IsValid() && WeakSelf->CinemaSessionSeq == SessionSeq)
+            {
+                WeakSelf->HandleEndingMediaEnded();
+            }
+        }), PlaybackFallbackSec, false);
     }
-    GetWorldTimerManager().SetTimer(CinemaOpenWatchdogTimer, this, &AAftertoneClinicCharacter::HandleCinemaOpenWatchdogTimeout, 7.0f, false);
+    GetWorldTimerManager().SetTimer(CinemaOpenWatchdogTimer, FTimerDelegate::CreateLambda([WeakSelf, SessionSeq]()
+    {
+        if (WeakSelf.IsValid())
+        {
+            WeakSelf->HandleCinemaOpenWatchdogTimeout(SessionSeq);
+        }
+    }), 7.0f, false);
 
     if (!EndingMediaPlayer->OpenFile(MoviePath))
     {
@@ -2721,32 +2918,42 @@ void AAftertoneClinicCharacter::OpenCinemaMovieWithFallback(
     }
 }
 
-void AAftertoneClinicCharacter::HandleCinemaOpenWatchdogTimeout()
+void AAftertoneClinicCharacter::HandleCinemaOpenWatchdogTimeout(uint32 ExpectedSeq)
 {
-    const bool bExpectingCinema = bIntroFilmPlaying || (Story && Story->IsEndingActive() && Story->GetEndingReport().bPlayingFilm);
-    if (!bExpectingCinema) return;
-    UE_LOG(LogTemp, Warning, TEXT("[Cinema] Open watchdog timed out (7.0s) for %s (triedElectra=%d)"),
-        *ActiveCinemaMoviePath, bTriedCinemaElectraFallback ? 1 : 0);
+    if (ExpectedSeq == 0 || ExpectedSeq != CinemaSessionSeq || ActiveCinemaOpenSeq != CinemaSessionSeq)
+    {
+        return;
+    }
+    if (!IsAnyCinemaFilmPlaying()) return;
+    UE_LOG(LogTemp, Warning, TEXT("[Cinema] Open watchdog timed out (7.0s) for %s (triedElectra=%d, seq=%u)"),
+        *ActiveCinemaMoviePath, bTriedCinemaElectraFallback ? 1 : 0, ExpectedSeq);
     HandleCinemaMediaOpenFailed(ActiveCinemaMoviePath);
 }
 
 void AAftertoneClinicCharacter::HandleCinemaMediaOpenFailed(FString FailedUrl)
 {
-    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
-    const bool bExpectingCinema = bIntroFilmPlaying || (Story && Story->IsEndingActive() && Story->GetEndingReport().bPlayingFilm);
-    if (!bExpectingCinema)
+    if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq || !IsAnyCinemaFilmPlaying())
     {
         return;
     }
+    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
 
     if (!bTriedCinemaElectraFallback && EndingMediaPlayer && !ActiveCinemaMoviePath.IsEmpty())
     {
         bTriedCinemaElectraFallback = true;
-        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Primary player failed for %s -> falling back to ElectraPlayer"), *FailedUrl);
+        const uint32 SessionSeq = CinemaSessionSeq;
+        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Primary player failed for %s -> falling back to ElectraPlayer (seq=%u)"), *FailedUrl, SessionSeq);
         EndingMediaPlayer->Close();
         EndingMediaPlayer->SetDesiredPlayerName(FName(TEXT("ElectraPlayer")));
         EndingMediaPlayer->SetNativeVolume(0.f);
-        GetWorldTimerManager().SetTimer(CinemaOpenWatchdogTimer, this, &AAftertoneClinicCharacter::HandleCinemaOpenWatchdogTimeout, 7.0f, false);
+        TWeakObjectPtr<AAftertoneClinicCharacter> WeakSelf(this);
+        GetWorldTimerManager().SetTimer(CinemaOpenWatchdogTimer, FTimerDelegate::CreateLambda([WeakSelf, SessionSeq]()
+        {
+            if (WeakSelf.IsValid())
+            {
+                WeakSelf->HandleCinemaOpenWatchdogTimeout(SessionSeq);
+            }
+        }), 7.0f, false);
         if (EndingMediaPlayer->OpenFile(ActiveCinemaMoviePath))
         {
             return;
@@ -2774,13 +2981,13 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
 {
     GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
 
-    const bool bExpectingCinema = bIntroFilmPlaying || (Story && Story->IsEndingActive() && Story->GetEndingReport().bPlayingFilm);
-    if (!bExpectingCinema)
+    if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq || !IsAnyCinemaFilmPlaying() || bCinemaTracksStarted)
     {
-        // Guard against async WmfMedia/ElectraPlayer open callback arriving after user already pressed Skip!
-        if (EndingMediaPlayer) EndingMediaPlayer->Close();
-        PendingCinemaAudioPath.Empty();
-        ActiveCinemaMoviePath.Empty();
+        // Guard against stale async WmfMedia/ElectraPlayer/AvfMedia open callback arriving after Skip/Travel/Reset!
+        if (EndingMediaPlayer && (!IsAnyCinemaFilmPlaying() || ActiveCinemaOpenSeq == 0))
+        {
+            EndingMediaPlayer->Close();
+        }
         return;
     }
 
@@ -2791,77 +2998,82 @@ void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
         EndingMediaPlayer->SelectTrack(EMediaPlayerTrack::Audio, INDEX_NONE);
         EndingMediaPlayer->SetNativeVolume(0.f);
     }
-    if (!PendingCinemaFilmId.IsEmpty())
+
+    const FString Fid = PendingCinemaFilmId;
+    PendingCinemaFilmId.Empty();
+    PendingCinemaAudioPath.Empty();
+
+    // P1-4: Zero LoadObject calls here — bind only preloaded UPROPERTY(Transient) strong references synchronously!
+    if (bCinemaUseSplitTracks && PreloadedCinemaBgmWav && PreloadedCinemaSfxWav && PreloadedCinemaVoWav
+        && CinemaBgmAudio && CinemaSfxAudio && VoiceAudio)
     {
-        const FString Fid = PendingCinemaFilmId;
-        PendingCinemaFilmId.Empty();
-        PendingCinemaAudioPath.Empty();
+        const float BgmGain   = GetEffectiveBgmGain();
+        const float SfxGain   = GetEffectiveSfxGain();
+        const float VoiceGain = GetEffectiveVoiceGain();
 
-        const FString BgmPath = FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s_bgm"), *Fid);
-        const FString SfxPath = FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s_sfx"), *Fid);
-        const FString VoPath  = FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s_vo"), *Fid);
+        CinemaBgmAudio->SetPaused(false);
+        if (CinemaBgmAudio->IsPlaying()) CinemaBgmAudio->Stop();
+        CinemaBgmAudio->SetSound(PreloadedCinemaBgmWav);
+        CurrentCinemaBgmBaseVol = 1.0f;
+        CinemaBgmAudio->SetVolumeMultiplier(CurrentCinemaBgmBaseVol * BgmGain);
 
-        USoundBase* BgmWav = LoadObject<USoundBase>(nullptr, *BgmPath);
-        USoundBase* SfxWav = LoadObject<USoundBase>(nullptr, *SfxPath);
-        USoundBase* VoWav  = LoadObject<USoundBase>(nullptr, *VoPath);
+        CinemaSfxAudio->SetPaused(false);
+        if (CinemaSfxAudio->IsPlaying()) CinemaSfxAudio->Stop();
+        CinemaSfxAudio->SetSound(PreloadedCinemaSfxWav);
+        CurrentCinemaSfxBaseVol = 1.0f;
+        CinemaSfxAudio->SetVolumeMultiplier(CurrentCinemaSfxBaseVol * SfxGain);
 
-        if (BgmWav || SfxWav || VoWav)
-        {
-            const float BgmGain   = GetEffectiveBgmGain();
-            const float SfxGain   = GetEffectiveSfxGain();
-            const float VoiceGain = GetEffectiveVoiceGain();
+        VoiceAudio->SetPaused(false);
+        if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
+        VoiceAudio->SetSound(PreloadedCinemaVoWav);
+        CurrentVoiceBaseVol = 1.0f;
+        VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * VoiceGain);
 
-            CinemaSplitTrackMask = 0;
-            if (CinemaBgmAudio && BgmWav)
-            {
-                if (CinemaBgmAudio->IsPlaying()) CinemaBgmAudio->Stop();
-                CinemaBgmAudio->SetSound(BgmWav);
-                CurrentCinemaBgmBaseVol = 1.0f;
-                CinemaBgmAudio->SetVolumeMultiplier(CurrentCinemaBgmBaseVol * BgmGain);
-                CinemaSplitTrackMask |= 1;
-            }
-            if (CinemaSfxAudio && SfxWav)
-            {
-                if (CinemaSfxAudio->IsPlaying()) CinemaSfxAudio->Stop();
-                CinemaSfxAudio->SetSound(SfxWav);
-                CurrentCinemaSfxBaseVol = 1.0f;
-                CinemaSfxAudio->SetVolumeMultiplier(CurrentCinemaSfxBaseVol * SfxGain);
-                CinemaSplitTrackMask |= 2;
-            }
-            if (VoiceAudio && VoWav)
-            {
-                if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
-                VoiceAudio->SetSound(VoWav);
-                CurrentVoiceBaseVol = 1.0f;
-                VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * VoiceGain);
-                CinemaSplitTrackMask |= 4;
-            }
+        CinemaSplitTrackMask = 7;
+        bCinemaVoiceActive = true;
 
-            // Fire all three cinema stems on the exact same frame for sample-locked sync!
-            if (CinemaBgmAudio && (CinemaSplitTrackMask & 1)) CinemaBgmAudio->Play();
-            if (CinemaSfxAudio && (CinemaSplitTrackMask & 2)) CinemaSfxAudio->Play();
-            if (VoiceAudio && (CinemaSplitTrackMask & 4))     VoiceAudio->Play();
-            bCinemaTracksStarted = true;
-            CinemaMonotonicSec = 0.f;
-            UE_LOG(LogTemp, Log, TEXT("[Cinema] Started synced 3-track audio for '%s' (mask=%d bgm=%.2f sfx=%.2f vo=%.2f)"),
-                *Fid, CinemaSplitTrackMask, GetCinemaBgmEffectiveVolume(), GetCinemaSfxEffectiveVolume(), GetCinemaVoEffectiveVolume());
-        }
-        else if (VoiceAudio)
-        {
-            // Defensive fallback only if legacy single-track asset is present
-            const FString LegacyPath = FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s"), *Fid);
-            if (USoundBase* CinemaWav = LoadObject<USoundBase>(nullptr, *LegacyPath))
-            {
-                if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
-                VoiceAudio->SetSound(CinemaWav);
-                CurrentVoiceBaseVol = 1.0f;
-                VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * GetEffectiveVoiceGain());
-                VoiceAudio->Play();
-                bCinemaTracksStarted = true;
-                CinemaMonotonicSec = 0.f;
-            }
-        }
+        // Fire all three preloaded cinema stems synchronously on the exact same frame!
+        CinemaBgmAudio->Play();
+        CinemaSfxAudio->Play();
+        VoiceAudio->Play();
+        bCinemaTracksStarted = true;
+        CinemaMonotonicSec = 0.f;
+        UE_LOG(LogTemp, Log, TEXT("[Cinema] Started synced preloaded 3-track audio for '%s' (seq=%u mask=%d bgm=%.2f sfx=%.2f vo=%.2f)"),
+            *Fid, ActiveCinemaOpenSeq, CinemaSplitTrackMask, GetCinemaBgmEffectiveVolume(), GetCinemaSfxEffectiveVolume(), GetCinemaVoEffectiveVolume());
     }
+    else if (PreloadedCinemaCombinedWav && VoiceAudio)
+    {
+        VoiceAudio->SetPaused(false);
+        if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
+        VoiceAudio->SetSound(PreloadedCinemaCombinedWav);
+        CurrentVoiceBaseVol = 1.0f;
+        VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * GetEffectiveVoiceGain());
+        bCinemaVoiceActive = true;
+        VoiceAudio->Play();
+        bCinemaTracksStarted = true;
+        CinemaMonotonicSec = 0.f;
+        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Started atomic combined fallback audio for '%s' (seq=%u)"), *Fid, ActiveCinemaOpenSeq);
+    }
+    else
+    {
+        bCinemaTracksStarted = true;
+        CinemaMonotonicSec = 0.f;
+        UE_LOG(LogTemp, Error, TEXT("[Cinema] Opened '%s' with no valid preloaded audio tracks (seq=%u)"), *Fid, ActiveCinemaOpenSeq);
+    }
+
+    if (bCinemaPausedRequested || ShouldPauseCinemaPlayback())
+    {
+        SyncCinemaPauseState(true);
+    }
+}
+
+void AAftertoneClinicCharacter::HandleCinemaMediaEndReached()
+{
+    if (ActiveCinemaOpenSeq == 0 || ActiveCinemaOpenSeq != CinemaSessionSeq || !IsAnyCinemaFilmPlaying())
+    {
+        return;
+    }
+    HandleEndingMediaEnded();
 }
 
 void AAftertoneClinicCharacter::HandleEndingMediaEnded()
@@ -2871,19 +3083,13 @@ void AAftertoneClinicCharacter::HandleEndingMediaEnded()
         FinishIntroFilm();
         return;
     }
-    GetWorldTimerManager().ClearTimer(EndingFilmFallbackTimer);
-    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
-    StopCinemaAudioTracks();
-    ActiveCinemaMoviePath.Empty();
-    bTriedCinemaElectraFallback = false;
-    if (EndingMediaPlayer)
+    if (!(Story && Story->IsEndingActive() && Story->GetEndingReport().bPlayingFilm))
     {
-        EndingMediaPlayer->Close();
+        StopAndResetCinemaPlayback();
+        return;
     }
-    if (Story)
-    {
-        Story->FinishEndingFilm();
-    }
+    StopAndResetCinemaPlayback();
+    Story->FinishEndingFilm();
     UpdateCursorMode();
 }
 
@@ -3163,6 +3369,7 @@ void AAftertoneClinicCharacter::HandleEscapePressed()
         return;
     }
     bPauseMenuOpen = true;
+    SyncCinemaPauseState(bCinemaPausedRequested || ShouldPauseCinemaPlayback());
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
     UpdateCursorMode();
 }
@@ -4566,13 +4773,7 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     {
         ActiveCenYaoPlayer->Pause();
     }
-    StopCinemaAudioTracks();
-    ActiveCinemaMoviePath.Empty();
-    bTriedCinemaElectraFallback = false;
-    if (EndingMediaPlayer)
-    {
-        EndingMediaPlayer->Close();
-    }
+    StopAndResetCinemaPlayback();
 
     ActiveFPAction = NAME_None;
     FPActionTimer = 0.f;
@@ -6134,6 +6335,7 @@ void AAftertoneClinicCharacter::HandleApplicationActivationChanged(bool bIsActiv
         AppliedCursorMode = -1;
         UpdateCursorMode();
     }
+    SyncCinemaPauseState(bCinemaPausedRequested || ShouldPauseCinemaPlayback());
 }
 
 void AAftertoneClinicCharacter::BeginDisplaySyncWatch(
@@ -7170,6 +7372,8 @@ void AAftertoneClinicCharacter::PlayOneShotSfx(const TCHAR* AssetPath, float Vol
         // Route any /Voices/ cue through the single monophonic VoiceAudio channel so voices NEVER overlap!
         if (bIsVoice && VoiceAudio)
         {
+            bCinemaVoiceActive = false;
+            VoiceAudio->SetPaused(false);
             if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
             VoiceAudio->SetSound(Sfx);
             CurrentVoiceBaseVol = Volume;
@@ -7495,7 +7699,21 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
     UpdateRoomTracking();
     if (IsAnyCinemaFilmPlaying())
     {
-        CinemaMonotonicSec += FMath::Clamp(DeltaSeconds, 0.f, 0.1f);
+        SyncCinemaPauseState(bCinemaPausedRequested || ShouldPauseCinemaPlayback());
+        if (bCinemaTracksStarted && !bCinemaPaused && EndingMediaPlayer && EndingMediaPlayer->IsPlaying())
+        {
+            const float MediaSec = static_cast<float>(EndingMediaPlayer->GetTime().GetTotalSeconds());
+            if (MediaSec > 0.01f)
+            {
+                CinemaMonotonicSec = (FMath::Abs(MediaSec - CinemaMonotonicSec) < 1.5f)
+                    ? MediaSec
+                    : FMath::Max(CinemaMonotonicSec, MediaSec);
+            }
+            else
+            {
+                CinemaMonotonicSec += FMath::Clamp(DeltaSeconds, 0.f, 0.1f);
+            }
+        }
     }
     if (DoorThresholdCooldown > 0.f)
     {

@@ -63,6 +63,23 @@ LOOP_ASSETS = {
     "/Game/Audio/M4/Radio/radio_lift",
 }
 
+PRESERVE_PROPS = ("looping", "volume", "pitch", "sound_group", "attenuation_settings", "sound_class_object")
+
+# Snapshot existing SoundWave properties before overwrite so re-import never clobbers looping/routing!
+preserved_props: dict[str, dict] = {}
+for _, dest_path, dest_name in IMPORT_SPECS:
+    asset_path = f"{dest_path}/{dest_name}"
+    if unreal.EditorAssetLibrary.does_asset_exist(asset_path):
+        existing = unreal.EditorAssetLibrary.load_asset(asset_path)
+        if existing is not None:
+            snap = {}
+            for prop in PRESERVE_PROPS:
+                try:
+                    snap[prop] = existing.get_editor_property(prop)
+                except Exception:
+                    pass
+            preserved_props[asset_path] = snap
+
 tasks = []
 for rel_wav, dest_path, dest_name in IMPORT_SPECS:
     wav = PROJECT / rel_wav
@@ -73,7 +90,7 @@ for rel_wav, dest_path, dest_name in IMPORT_SPECS:
     t.destination_name = dest_name
     t.automated = True
     t.replace_existing = True
-    t.save = True
+    t.save = False
     tasks.append(t)
 
 unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(tasks)
@@ -83,13 +100,31 @@ for _, dest_path, dest_name in IMPORT_SPECS:
     asset_path = f"{dest_path}/{dest_name}"
     sw = unreal.EditorAssetLibrary.load_asset(asset_path)
     assert sw is not None, f"Failed to load imported SoundWave: {asset_path}"
+
+    # Restore preserved properties from pre-existing SoundWave first
+    snap = preserved_props.get(asset_path, {})
+    for prop, val in snap.items():
+        if val is not None:
+            try:
+                sw.set_editor_property(prop, val)
+            except Exception:
+                pass
+
+    # Guarantee looping radios stay True and cinema stems stay non-looping + PlayWhenSilent (keeps 3-track sync when muted!)
     if asset_path in LOOP_ASSETS:
         sw.set_editor_property("looping", True)
-    else:
+    elif dest_path == "/Game/Audio/Cinema":
         sw.set_editor_property("looping", False)
+        try:
+            sw.set_editor_property("virtualization_mode", unreal.SoundVirtualizationMode.PLAY_WHEN_SILENT)
+        except Exception:
+            pass
+
     dur = float(sw.get_editor_property("duration"))
     assert dur > 0.5, f"Invalid zero/tiny duration for {asset_path}: {dur}"
-    unreal.EditorAssetLibrary.save_asset(asset_path, only_if_is_dirty=False)
+    saved_ok = bool(unreal.EditorAssetLibrary.save_loaded_asset(sw, only_if_is_dirty=False))
+    if not saved_ok:
+        raise RuntimeError(f"save_loaded_asset() returned False for {asset_path}")
     results[asset_path] = round(dur, 3)
 
 # Verify exact duration sync across all 8 films' 3 split tracks

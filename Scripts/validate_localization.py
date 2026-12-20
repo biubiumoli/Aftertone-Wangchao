@@ -25,9 +25,20 @@ SRC_DIR = os.path.join(REPO, "Source", "AftertoneUE")
 EN_JSON = os.path.join(REPO, "Content", "Localization", "en.json")
 CINEMA_SUBS_JSON = os.path.join(REPO, "Content", "Localization", "cinema_subtitles.json")
 
-CJK_RE = re.compile(r'[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]')
-# Only genuine CJK ideographs trigger extraction (fullwidth punctuation alone without ideographs like "｜" or "·" is checked carefully)
-IDEO_RE = re.compile(r'[\u4e00-\u9fff]')
+REQUIRED_CINEMA_FILMS = (
+    "intro", "allhands", "lifeline", "nursery",
+    "public", "redacted", "ferrynursery", "ferrywell",
+)
+
+# Full Unicode Han (BMP + Ext A + Compat + Ext B..G) + CJK symbols/fullwidth punctuation
+CJK_RE = re.compile(
+    r'[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef'
+    r'\U00020000-\U0002a6df\U0002a700-\U0002ebef\U00030000-\U000323af]'
+)
+IDEO_RE = re.compile(
+    r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff'
+    r'\U00020000-\U0002a6df\U0002a700-\U0002ebef\U00030000-\U000323af]'
+)
 PRINTF_SPEC_RE = re.compile(r'%(?:%|[-+0 #]*\d*(?:\.\d*)?(?:hh|h|ll|l|z|t|j)?[diuoxXfFeEgGaAcsp])')
 
 # Exact strings intentionally excluded from English translation
@@ -174,32 +185,61 @@ def extract_all_strings():
                         'batch': batch,
                     }
 
-    # v4.0 C2: Also include every canonical Chinese subtitle cue & title card string from cinema_subtitles.json!
-    if os.path.exists(CINEMA_SUBS_JSON):
-        with open(CINEMA_SUBS_JSON, 'r', encoding='utf-8') as f:
-            cdata = json.load(f)
-        for fid, fmeta in cdata.items():
-            tc = fmeta.get('title_card', {})
-            for fld in ('kicker', 'main_title', 'subtitle'):
-                val = tc.get(fld, '')
-                if val and val not in EXACT_SKIP and (IDEO_RE.search(val) or val in PUNCT_KEYS_KEEP):
-                    if val not in found:
-                        found[val] = {
-                            'first_loc': f'cinema_subtitles.json:{fid}.title_card.{fld}',
-                            'has_printf': False,
-                            'specs': [],
-                            'batch': 'batch7_cinema_subtitles',
-                        }
-            for idx, cue in enumerate(fmeta.get('cues', [])):
-                val = cue.get('text', '')
-                if val and val not in EXACT_SKIP and (IDEO_RE.search(val) or val in PUNCT_KEYS_KEEP):
-                    if val not in found:
-                        found[val] = {
-                            'first_loc': f'cinema_subtitles.json:{fid}.cue[{idx}]',
-                            'has_printf': False,
-                            'specs': [],
-                            'batch': 'batch7_cinema_subtitles',
-                        }
+    # v4.0 C2: Strict validation & extraction of cinema_subtitles.json (fail hard if missing, empty, or malformed!)
+    if not os.path.exists(CINEMA_SUBS_JSON):
+        raise RuntimeError(f"Required cinema_subtitles.json is missing: {CINEMA_SUBS_JSON}")
+    with open(CINEMA_SUBS_JSON, 'r', encoding='utf-8') as f:
+        cdata = json.load(f)
+    if not isinstance(cdata, dict) or not cdata:
+        raise RuntimeError(f"cinema_subtitles.json is empty or not a JSON object: {CINEMA_SUBS_JSON}")
+    missing_films = [fid for fid in REQUIRED_CINEMA_FILMS if fid not in cdata]
+    if missing_films:
+        raise RuntimeError(f"cinema_subtitles.json missing required films: {missing_films}")
+    for fid in REQUIRED_CINEMA_FILMS:
+        fmeta = cdata[fid]
+        if not isinstance(fmeta, dict):
+            raise RuntimeError(f"cinema_subtitles.json:{fid} must be an object")
+        dur = fmeta.get('duration_sec')
+        if not isinstance(dur, (int, float)) or dur <= 0.0:
+            raise RuntimeError(f"cinema_subtitles.json:{fid} invalid duration_sec={dur}")
+        tc = fmeta.get('title_card')
+        if not isinstance(tc, dict):
+            raise RuntimeError(f"cinema_subtitles.json:{fid} missing title_card")
+        tc_s, tc_e = tc.get('start_sec'), tc.get('end_sec')
+        if not (isinstance(tc_s, (int, float)) and isinstance(tc_e, (int, float)) and 0.0 <= tc_s < tc_e <= dur + 0.25):
+            raise RuntimeError(f"cinema_subtitles.json:{fid} invalid title_card window [{tc_s}, {tc_e}] vs dur={dur}")
+        for fld in ('kicker', 'main_title', 'subtitle'):
+            val = tc.get(fld, '')
+            if not isinstance(val, str) or not val.strip():
+                raise RuntimeError(f"cinema_subtitles.json:{fid}.title_card.{fld} is empty")
+            if val not in EXACT_SKIP and (IDEO_RE.search(val) or val in PUNCT_KEYS_KEEP):
+                if val not in found:
+                    found[val] = {
+                        'first_loc': f'cinema_subtitles.json:{fid}.title_card.{fld}',
+                        'has_printf': False,
+                        'specs': [],
+                        'batch': 'batch7_cinema_subtitles',
+                    }
+        cues = fmeta.get('cues')
+        if not isinstance(cues, list) or len(cues) < 1:
+            raise RuntimeError(f"cinema_subtitles.json:{fid} must contain at least 1 subtitle cue")
+        for idx, cue in enumerate(cues):
+            if not isinstance(cue, dict):
+                raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] is not an object")
+            cs, ce = cue.get('start_sec'), cue.get('end_sec')
+            if not (isinstance(cs, (int, float)) and isinstance(ce, (int, float)) and 0.0 <= cs < ce <= dur + 0.25):
+                raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] invalid timing [{cs}, {ce}] vs dur={dur}")
+            val = cue.get('text', '')
+            if not isinstance(val, str) or not val.strip():
+                raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] has empty text")
+            if val not in EXACT_SKIP and (IDEO_RE.search(val) or val in PUNCT_KEYS_KEEP):
+                if val not in found:
+                    found[val] = {
+                        'first_loc': f'cinema_subtitles.json:{fid}.cue[{idx}]',
+                        'has_printf': False,
+                        'specs': [],
+                        'batch': 'batch7_cinema_subtitles',
+                    }
     return found
 
 def cmd_extract(out_dir: str):
@@ -294,6 +334,11 @@ def cmd_validate():
             dst_ok, dst_specs = parse_strict_printf(v)
             if not dst_ok or src_specs != dst_specs:
                 printf_mismatch.append((loc, k, v, src_specs, dst_specs if dst_ok else ['INVALID_DIRECTIVE']))
+        else:
+            # Guard against stray printf placeholders (e.g. %s/%d/%f) accidentally injected into non-format EN strings!
+            stray_specs = [m.group(0) for m in PRINTF_SPEC_RE.finditer(v) if m.group(0) != '%%']
+            if stray_specs:
+                printf_mismatch.append((loc, k, v, [], ['STRAY_IN_NON_FORMAT:' + ','.join(stray_specs)]))
 
     print(f"=== AftertoneUE Localization Validation ===")
     print(f"Source canonical strings : {len(found)}")

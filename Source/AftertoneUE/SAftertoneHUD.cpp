@@ -1684,6 +1684,15 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
     }
 
     Res.CheckedCount = ActiveRects.Num() + BranchStripContainers.Num();
+    Res.CheckedNames.Reserve(Res.CheckedCount);
+    for (const FNamedRect& S : BranchStripContainers)
+    {
+        Res.CheckedNames.Add(S.Name);
+    }
+    for (const FNamedRect& N : ActiveRects)
+    {
+        Res.CheckedNames.Add(N.Name);
+    }
     const FSlateRect RootRect = GetCachedGeometry().GetLayoutBoundingRect();
     const bool bHaveRootBounds = (RootRect.GetSize().X > 10.f && RootRect.GetSize().Y > 10.f);
     const float DpiScale = FMath::Max(1.f, GetCachedGeometry().GetAccumulatedLayoutTransform().GetScale());
@@ -6334,6 +6343,19 @@ TSharedRef<SWidget> SAftertoneHUD::BuildCinemaViewportWidget(float Width, float 
     const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
     const float SubWrapWidth = FMath::Max(520.f, Width - 120.f);
 
+    // P1-6: Guard EN cinema subtitles & title cards against raw CJK fallback if any translation key is ever missing.
+    auto ResolveCinemaTextSafe = [](const FString& ZhKey) -> FString
+    {
+        if (ZhKey.IsEmpty()) return FString();
+        const FString Localized = ALOC(ZhKey);
+        if (FAftertoneLoc::IsEnglish() && FAftertoneLoc::ContainsCjk(Localized) && !FAftertoneLoc::IsAllowedCjkInEnglishMode(Localized))
+        {
+            UE_LOG(LogTemp, Error, TEXT("[AftertoneLoc] Missing EN cinema translation for key '%s'; suppressing raw CJK fallback."), *ZhKey.Left(64));
+            return FString();
+        }
+        return Localized;
+    };
+
     return SAssignNew(CinemaVideoBoxWidget, SBox).WidthOverride(Width).HeightOverride(Height)
     [
         SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor::Black).Padding(FMargin(2.f))
@@ -6391,14 +6413,14 @@ TSharedRef<SWidget> SAftertoneHUD::BuildCinemaViewportWidget(float Width, float 
                             .Justification(ETextJustify::Center)
                             .AutoWrapText(true)
                             .WrapTextAt(SubWrapWidth)
-                            .Text_Lambda([this]()
+                            .Text_Lambda([this, ResolveCinemaTextSafe]()
                             {
                                 if (!CharacterPtr.IsValid()) return FText::GetEmpty();
                                 FAftertoneCinemaTitleCard TC;
                                 float Alpha = 0.f;
                                 if (FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha))
                                 {
-                                    return FText::FromString(ALOC(TC.Kicker));
+                                    return FText::FromString(ResolveCinemaTextSafe(TC.Kicker));
                                 }
                                 return FText::GetEmpty();
                             })
@@ -6427,14 +6449,14 @@ TSharedRef<SWidget> SAftertoneHUD::BuildCinemaViewportWidget(float Width, float 
                             .Justification(ETextJustify::Center)
                             .AutoWrapText(true)
                             .WrapTextAt(SubWrapWidth)
-                            .Text_Lambda([this]()
+                            .Text_Lambda([this, ResolveCinemaTextSafe]()
                             {
                                 if (!CharacterPtr.IsValid()) return FText::GetEmpty();
                                 FAftertoneCinemaTitleCard TC;
                                 float Alpha = 0.f;
                                 if (FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha))
                                 {
-                                    return FText::FromString(ALOC(TC.MainTitle));
+                                    return FText::FromString(ResolveCinemaTextSafe(TC.MainTitle));
                                 }
                                 return FText::GetEmpty();
                             })
@@ -6456,14 +6478,14 @@ TSharedRef<SWidget> SAftertoneHUD::BuildCinemaViewportWidget(float Width, float 
                             .Justification(ETextJustify::Center)
                             .AutoWrapText(true)
                             .WrapTextAt(SubWrapWidth)
-                            .Text_Lambda([this]()
+                            .Text_Lambda([this, ResolveCinemaTextSafe]()
                             {
                                 if (!CharacterPtr.IsValid()) return FText::GetEmpty();
                                 FAftertoneCinemaTitleCard TC;
                                 float Alpha = 0.f;
                                 if (FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha))
                                 {
-                                    return FText::FromString(ALOC(TC.Subtitle));
+                                    return FText::FromString(ResolveCinemaTextSafe(TC.Subtitle));
                                 }
                                 return FText::GetEmpty();
                             })
@@ -6478,12 +6500,15 @@ TSharedRef<SWidget> SAftertoneHUD::BuildCinemaViewportWidget(float Width, float 
                 .BorderImage(WhiteBrush)
                 .BorderBackgroundColor(FLinearColor(0.015f, 0.030f, 0.045f, 0.82f))
                 .Padding(FMargin(22.f, 10.f))
-                .Visibility_Lambda([this]()
+                .Visibility_Lambda([this, ResolveCinemaTextSafe]()
                 {
                     if (!CharacterPtr.IsValid()) return EVisibility::Collapsed;
                     FAftertoneCinemaSubtitleCue Cue;
-                    return FAftertoneLoc::GetActiveCinemaSubtitle(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), Cue)
-                        ? EVisibility::Visible : EVisibility::Collapsed;
+                    if (!FAftertoneLoc::GetActiveCinemaSubtitle(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), Cue))
+                    {
+                        return EVisibility::Collapsed;
+                    }
+                    return ResolveCinemaTextSafe(Cue.Text).IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible;
                 })
                 [
                     SNew(STextBlock)
@@ -6504,13 +6529,13 @@ TSharedRef<SWidget> SAftertoneHUD::BuildCinemaViewportWidget(float Width, float 
                     .Justification(ETextJustify::Center)
                     .AutoWrapText(true)
                     .WrapTextAt(SubWrapWidth - 40.f)
-                    .Text_Lambda([this]()
+                    .Text_Lambda([this, ResolveCinemaTextSafe]()
                     {
                         if (!CharacterPtr.IsValid()) return FText::GetEmpty();
                         FAftertoneCinemaSubtitleCue Cue;
                         if (FAftertoneLoc::GetActiveCinemaSubtitle(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), Cue))
                         {
-                            return FText::FromString(ALOC(Cue.Text));
+                            return FText::FromString(ResolveCinemaTextSafe(Cue.Text));
                         }
                         return FText::GetEmpty();
                     })

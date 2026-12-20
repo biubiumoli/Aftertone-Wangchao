@@ -64,6 +64,52 @@ def run_ff(args: list[str], capture: bool = False) -> subprocess.CompletedProces
     return res
 
 
+def probe_video_exact(path: Path) -> tuple[float, int]:
+    """Decode video stream to null with FFmpeg to get exact frame count and container/stream duration."""
+    p = subprocess.run(
+        [FFMPEG, "-hide_banner", "-i", str(path), "-map", "0:v:0", "-c", "copy", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    )
+    n_frames = 0
+    dur_s = 0.0
+    for ln in p.stderr.splitlines():
+        if "Duration:" in ln and dur_s <= 0.0:
+            ts = ln.split("Duration:")[1].split(",")[0].strip()
+            hh, mm, ss = ts.split(":")
+            dur_s = int(hh) * 3600.0 + int(mm) * 60.0 + float(ss)
+        m = re.search(r"frame=\s*(\d+)", ln)
+        if m:
+            n_frames = int(m.group(1))
+    if n_frames > 0:
+        return round(n_frames / float(FPS), 6), n_frames
+    return dur_s, int(round(dur_s * FPS))
+
+
+def detect_speech_bounds(sig: np.ndarray, sr: int = SR, thresh_db: float = -32.0) -> tuple[float, float]:
+    """Return exact (start_sec, end_sec) of active vocal energy via 20ms RMS envelope (excludes leading silence & reverb tail)."""
+    n = len(sig)
+    if n < int(0.04 * sr):
+        return 0.0, n / float(sr)
+    win = max(1, int(0.020 * sr))
+    hop = max(1, int(0.010 * sr))
+    n_win = max(1, (n - win) // hop + 1)
+    rms = np.empty(n_win, dtype=np.float32)
+    for k in range(n_win):
+        seg = sig[k * hop : k * hop + win]
+        rms[k] = float(np.sqrt(np.mean(seg * seg))) if len(seg) else 0.0
+    pk = float(np.max(rms))
+    if pk <= 1e-6:
+        return 0.0, n / float(sr)
+    thr = pk * (10.0 ** (thresh_db / 20.0))
+    active = np.where(rms >= thr)[0]
+    if len(active) == 0:
+        return 0.0, n / float(sr)
+    t0 = max(0.0, (int(active[0]) * hop) / float(sr))
+    t1 = min(n / float(sr), (int(active[-1]) * hop + win) / float(sr))
+    return t0, max(t0 + 0.25, t1)
+
+
 def probe_duration(path: Path) -> float:
     p = subprocess.run([FFMPEG, "-i", str(path)], capture_output=True, text=True)
     for ln in p.stderr.splitlines():
@@ -535,15 +581,233 @@ def make_cinema_score(total_samples: int, mood: str, silence_window: tuple[float
     return sl * env, sr * env
 
 
-def make_boom_hit(dur_sec: float = 3.2) -> np.ndarray:
+def make_boom_hit(dur_sec: float = 3.2, seed: int = 9901) -> np.ndarray:
+    """100% non-musical physical hull pressure-drop thud + damped broadband metallic transient (ZERO pitched chords)."""
+    rng = np.random.default_rng(seed)
     n = int(round(dur_sec * SR))
     t = np.linspace(0.0, dur_sec, n, endpoint=False, dtype=np.float32)
-    freq = 64.0 * np.exp(-t * 1.45) + 30.0
+    # Deep downward sub-pressure drop (54 Hz -> 22 Hz) with fast physical damping
+    freq = 32.0 * np.exp(-t * 2.4) + 22.0
     phase = 2.0 * np.pi * np.cumsum(freq) / SR
-    sub = np.sin(phase) * np.exp(-t * 1.10)
-    clang = (0.30 * np.sin(2 * np.pi * 146.8 * t) + 0.18 * np.sin(2 * np.pi * 220.0 * t)) * np.exp(-t * 2.5)
-    atk = np.minimum(t / 0.015, 1.0)
-    return (0.76 * sub + 0.28 * clang) * atk
+    sub = np.sin(phase) * np.exp(-t * 1.45)
+    # Broadband metallic bulkhead impact transient (pure filtered noise, zero musical intervals!)
+    raw_n = rng.standard_normal(n).astype(np.float32)
+    thud_n = butter_filter(raw_n, "bandpass", (75.0, 420.0), order=3) * np.exp(-t * 3.8)
+    metal_n = butter_filter(raw_n, "bandpass", (550.0, 2100.0), order=3) * np.exp(-t * 11.5)
+    atk = np.minimum(t / 0.012, 1.0)
+    out = (0.68 * sub + 0.42 * thud_n + 0.16 * metal_n) * atk
+    fo = min(int(0.35 * SR), n // 4)
+    if fo > 0:
+        out[-fo:] *= np.linspace(1.0, 0.0, fo, dtype=np.float32)
+    return out.astype(np.float32)
+
+
+# =============================================================================
+# 100% Pure Non-Musical Physical Cinema SFX Generator (ZERO Google Flow MP4 audio!)
+# =============================================================================
+
+_FOLEY_CACHE: dict[str, np.ndarray] = {}
+
+
+def load_foley_mono(rel_path: str) -> np.ndarray:
+    if rel_path in _FOLEY_CACHE:
+        return _FOLEY_CACHE[rel_path]
+    p = UE_ROOT / rel_path
+    if not p.exists():
+        _FOLEY_CACHE[rel_path] = np.zeros(0, dtype=np.float32)
+        return _FOLEY_CACHE[rel_path]
+    arr = decode_audio_mono(p, SR)
+    pk = float(np.max(np.abs(arr))) if len(arr) else 0.0
+    if pk > 1e-6:
+        arr = (arr / pk).astype(np.float32)
+    _FOLEY_CACHE[rel_path] = arr
+    return arr
+
+
+def overlay_foley(buf_l: np.ndarray, buf_r: np.ndarray, rel_path: str, t_sec: float, gain: float, pan: float = 0.0, lpf_hz: float = 0.0) -> None:
+    sig = load_foley_mono(rel_path)
+    if len(sig) == 0:
+        return
+    if lpf_hz > 100.0:
+        sig = butter_filter(sig, "lowpass", lpf_hz, order=3)
+    i0 = int(round(t_sec * SR))
+    if i0 >= len(buf_l):
+        return
+    if i0 < 0:
+        sig = sig[-i0:]
+        i0 = 0
+    n = min(len(sig), len(buf_l) - i0)
+    if n <= 0:
+        return
+    gl = gain * float(math.sqrt(0.5 * (1.0 - pan)))
+    gr = gain * float(math.sqrt(0.5 * (1.0 + pan)))
+    buf_l[i0 : i0 + n] += sig[:n] * gl
+    buf_r[i0 : i0 + n] += sig[:n] * gr
+
+
+def _band_noise_stereo(n: int, rng: np.random.Generator, lo: float, hi: float, order: int = 3) -> tuple[np.ndarray, np.ndarray]:
+    nl = butter_filter(rng.standard_normal(n).astype(np.float32), "bandpass", (lo, hi), order=order)
+    nr = butter_filter(rng.standard_normal(n).astype(np.float32), "bandpass", (lo, hi), order=order)
+    rl = float(np.sqrt(np.mean(nl * nl))) or 1.0
+    rr = float(np.sqrt(np.mean(nr * nr))) or 1.0
+    return (nl / rl).astype(np.float32), (nr / rr).astype(np.float32)
+
+
+def _add_thermal_hull_ticks(bl: np.ndarray, br: np.ndarray, rng: np.random.Generator, count: int, amp: float = 0.08) -> None:
+    n = len(bl)
+    if n < SR:
+        return
+    for _ in range(count):
+        pos = int(rng.uniform(0.4, max(0.5, (n / float(SR)) - 0.4)) * SR)
+        tk_n = int(0.055 * SR)
+        if pos + tk_n >= n:
+            continue
+        tt = np.arange(tk_n, dtype=np.float32) / SR
+        crk = butter_filter(rng.standard_normal(tk_n).astype(np.float32), "bandpass", (600.0, 2900.0), order=3)
+        crk *= np.exp(-tt * 72.0) * (amp / (float(np.max(np.abs(crk))) or 1.0))
+        pan = float(rng.uniform(-0.55, 0.55))
+        bl[pos : pos + tk_n] += crk * float(math.sqrt(0.5 * (1.0 - pan)))
+        br[pos : pos + tk_n] += crk * float(math.sqrt(0.5 * (1.0 + pan)))
+
+
+def synthesize_pure_cinema_sfx_shot(clip_name: str, n_samples: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Synthesize 100% pure non-musical environmental Foley & mechanical SFX per shot (ZERO music/chords/MP4 audio!)."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(n_samples, dtype=np.float32) / SR
+    dur = n_samples / float(SR)
+    bl = np.zeros(n_samples, dtype=np.float32)
+    br = np.zeros(n_samples, dtype=np.float32)
+
+    def add_orbital_hull(level: float = 0.14):
+        rl, rr = _band_noise_stereo(n_samples, rng, 36.0, 125.0, order=3)
+        dl, dr = _band_noise_stereo(n_samples, rng, 190.0, 720.0, order=2)
+        mod = (0.86 + 0.14 * np.sin(2.0 * np.pi * 0.19 * t + rng.uniform(0, 6.28))).astype(np.float32)
+        bl[:] += (0.78 * rl + 0.22 * dl) * level * mod
+        br[:] += (0.78 * rr + 0.22 * dr) * level * mod
+
+    def add_corridor_vent(level: float = 0.12):
+        vl, vr = _band_noise_stereo(n_samples, rng, 85.0, 620.0, order=2)
+        al, ar = _band_noise_stereo(n_samples, rng, 650.0, 1900.0, order=2)
+        sw = (0.88 + 0.12 * np.sin(2.0 * np.pi * 0.27 * t + rng.uniform(0, 6.28))).astype(np.float32)
+        bl[:] += (0.75 * vl + 0.18 * al) * level * sw
+        br[:] += (0.75 * vr + 0.18 * ar) * level * sw
+
+    def add_thruster_roar(level: float = 0.20):
+        tl, tr = _band_noise_stereo(n_samples, rng, 34.0, 380.0, order=3)
+        hl, hr = _band_noise_stereo(n_samples, rng, 380.0, 1450.0, order=2)
+        turb = (0.72 + 0.28 * np.sin(2.0 * np.pi * 0.65 * t + 0.3) * np.cos(2.0 * np.pi * 0.21 * t)).astype(np.float32)
+        bl[:] += (0.82 * tl + 0.24 * hl) * level * turb
+        br[:] += (0.82 * tr + 0.24 * hr) * level * turb
+
+    def add_harbor_ocean(level: float = 0.16, wind_level: float = 0.08):
+        # Stereo decorrelated surf swells + gentle dawn sea breeze (pure broadband noise, zero tonal notes!)
+        sl, sr = _band_noise_stereo(n_samples, rng, 110.0, 1750.0, order=2)
+        wl, wr = _band_noise_stereo(n_samples, rng, 260.0, 1050.0, order=2)
+        dl, dr = _band_noise_stereo(n_samples, rng, 45.0, 150.0, order=2)
+        wave_l = (0.48 + 0.52 * np.maximum(0.0, np.sin(2.0 * np.pi * 0.19 * t + 0.2)) ** 1.6).astype(np.float32)
+        wave_r = (0.48 + 0.52 * np.maximum(0.0, np.sin(2.0 * np.pi * 0.17 * t + 1.5)) ** 1.6).astype(np.float32)
+        gust = (0.65 + 0.35 * np.sin(2.0 * np.pi * 0.13 * t + 0.8)).astype(np.float32)
+        bl[:] += (sl * wave_l * level) + (wl * gust * wind_level) + (dl * level * 0.35)
+        br[:] += (sr * wave_r * level) + (wr * gust * wind_level) + (dr * level * 0.35)
+
+    def add_radio_static_burst(t_sec: float, burst_dur: float = 0.28, gain: float = 0.12):
+        i0 = int(round(t_sec * SR))
+        bn = min(int(round(burst_dur * SR)), n_samples - i0)
+        if i0 < 0 or bn <= 16:
+            return
+        st = butter_filter(rng.standard_normal(bn).astype(np.float32), "bandpass", (420.0, 3100.0), order=3)
+        st /= (float(np.sqrt(np.mean(st * st))) or 1.0)
+        env = np.maximum(0.0, np.sin(np.linspace(0.0, np.pi, bn, dtype=np.float32))) ** 1.2
+        bl[i0 : i0 + bn] += st * env * gain
+        br[i0 : i0 + bn] += st * env * gain
+
+    # Shot-specific authentic physical acoustics & mechanical Foley staging
+    if clip_name == "intro_s01.mp4":
+        add_orbital_hull(0.15)
+        _add_thermal_hull_ticks(bl, br, rng, 3, amp=0.07)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_hyd_hiss.wav", 0.9, 0.16, pan=-0.25, lpf_hz=1800.0)
+        add_radio_static_burst(2.4, 0.24, 0.08)
+    elif clip_name == "intro_s02_dock_sealed.mp4":
+        add_orbital_hull(0.13)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_airlock_seal.wav", 0.55, 0.36, pan=0.0)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_hyd_hiss.wav", 2.35, 0.22, pan=0.22, lpf_hz=2200.0)
+        _add_thermal_hull_ticks(bl, br, rng, 2, amp=0.09)
+    elif clip_name == "intro_s03.mp4":
+        add_corridor_vent(0.13)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_flashlight_on.wav", 0.35, 0.24, pan=0.18)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_step_grate_01.wav", 1.20, 0.20, pan=-0.10)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_step_grate_02.wav", 2.15, 0.18, pan=0.10)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_step_grate_03.wav", 3.25, 0.19, pan=-0.08)
+        _add_thermal_hull_ticks(bl, br, rng, 3, amp=0.08)
+    elif clip_name == "intro_s04.mp4":
+        add_corridor_vent(0.12)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_airlock_open.wav", 0.45, 0.34, pan=0.0)
+        overlay_foley(bl, br, "RawAssets/M4/Audio/SFX/sfx_tape_reel.wav", 2.80, 0.16, pan=-0.18)
+        overlay_foley(bl, br, "RawAssets/Audio/SFX/sfx_rec_click.wav", 4.65, 0.22, pan=0.15)
+    elif clip_name == "intro_s05_dry_knock.mp4":
+        # Quiet dry bulkhead room tone so the three-short-one-long steel knock dominates dramatically!
+        add_corridor_vent(0.05)
+        _add_thermal_hull_ticks(bl, br, rng, 1, amp=0.05)
+    elif clip_name == "allhands_s01.mp4":
+        add_thruster_roar(0.19)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_pod_launch.wav", 0.30, 0.34, pan=0.0, lpf_hz=1200.0)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_diverter_vent.wav", max(1.8, dur * 0.55), 0.18, pan=0.15, lpf_hz=2000.0)
+    elif clip_name == "allhands_s02.mp4":
+        add_harbor_ocean(0.17, wind_level=0.08)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_hyd_hiss.wav", 2.90, 0.15, pan=-0.20, lpf_hz=1600.0)
+    elif clip_name == "allhands_s03.mp4":
+        add_harbor_ocean(0.14, wind_level=0.07)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_step_grate_01.wav", 1.35, 0.14, pan=-0.15)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_step_grate_02.wav", 2.25, 0.13, pan=0.12)
+        overlay_foley(bl, br, "RawAssets/Audio/SFX/sfx_paper_flip.wav", max(2.8, dur * 0.52), 0.22, pan=0.08)
+    elif clip_name == "lifeline_handprints.mp4":
+        add_orbital_hull(0.10)
+        add_corridor_vent(0.08)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_hyd_hiss.wav", 2.10, 0.14, pan=0.18, lpf_hz=1500.0)
+        _add_thermal_hull_ticks(bl, br, rng, 2, amp=0.06)
+    elif clip_name == "nursery_chairs.mp4":
+        add_harbor_ocean(0.11, wind_level=0.06)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_nursery_unlatch.wav", 0.85, 0.20, pan=-0.12)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_step_grate_03.wav", 3.10, 0.12, pan=0.15)
+    elif clip_name == "public_s01.mp4":
+        add_orbital_hull(0.14)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_winch_hoist.wav", 0.35, 0.22, pan=-0.15, lpf_hz=950.0)
+        overlay_foley(bl, br, "RawAssets/M4/Audio/SFX/sfx_breaker_main.wav", 2.10, 0.28, pan=0.05)
+        overlay_foley(bl, br, "RawAssets/M4/Audio/SFX/sfx_rf_lock.wav", 3.40, 0.22, pan=0.18, lpf_hz=2600.0)
+        overlay_foley(bl, br, "RawAssets/M4/Audio/SFX/sfx_uplink_transmit.wav", 4.45, 0.20, pan=-0.12, lpf_hz=2800.0)
+        add_radio_static_burst(1.6, 0.22, 0.09)
+    elif clip_name == "public_s02.mp4":
+        add_harbor_ocean(0.15, wind_level=0.08)
+        overlay_foley(bl, br, "RawAssets/M4/Audio/SFX/sfx_tape_reel.wav", 0.85, 0.22, pan=-0.15)
+        overlay_foley(bl, br, "RawAssets/Audio/SFX/sfx_rec_click.wav", 2.85, 0.26, pan=0.12)
+        add_radio_static_burst(4.2, 0.30, 0.10)
+    elif clip_name == "public_s03.mp4":
+        add_harbor_ocean(0.15, wind_level=0.09)
+        add_thruster_roar(0.14)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_pod_launch.wav", 1.15, 0.30, pan=0.0, lpf_hz=720.0)
+    elif clip_name == "redacted_whale.mp4":
+        add_harbor_ocean(0.13, wind_level=0.07)
+        overlay_foley(bl, br, "RawAssets/Audio/SFX/sfx_paper_flip.wav", 1.95, 0.24, pan=0.08)
+        overlay_foley(bl, br, "RawAssets/Audio/SFX/sfx_rec_click.wav", max(3.5, dur * 0.65), 0.18, pan=-0.15)
+    elif clip_name == "ferry_tender.mp4":
+        add_orbital_hull(0.15)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_pod_launch.wav", 0.30, 0.20, pan=-0.20, lpf_hz=680.0)
+        overlay_foley(bl, br, "RawAssets/V23/Audio/sfx_airlock_seal.wav", 2.45, 0.30, pan=0.0)
+        overlay_foley(bl, br, "RawAssets/Audio/SFX/sfx_door_unlock.wav", 4.10, 0.24, pan=0.15)
+        overlay_foley(bl, br, "RawAssets/M3/Audio/SFX/sfx_diverter_vent.wav", 5.05, 0.18, pan=-0.10, lpf_hz=1800.0)
+    else:
+        add_orbital_hull(0.14)
+
+    # Smooth shot boundary crossfade envelope (0.30s fade-in/out)
+    xf = min(int(0.30 * SR), n_samples // 4)
+    if xf > 8:
+        fi = np.linspace(0.0, 1.0, xf, dtype=np.float32)
+        fo = np.linspace(1.0, 0.0, xf, dtype=np.float32)
+        bl[:xf] *= fi
+        br[:xf] *= fi
+        bl[-xf:] *= fo
+        br[-xf:] *= fo
+    return bl.astype(np.float32), br.astype(np.float32)
 
 
 def render_clean_dark_title_plate(out_png: Path) -> None:
@@ -895,39 +1159,57 @@ FILMS = [
 ]
 
 
-def shape_cinema_voice(raw_wav: Path, style: str, seed: int) -> tuple[np.ndarray, np.ndarray, float]:
+def shape_cinema_voice(raw_wav: Path, style: str, seed: int) -> tuple[np.ndarray, np.ndarray, float, float, float]:
+    """Return (vl, vr, total_dur_s, speech_start_s, speech_end_s) where speech_start/end track actual vocal onset/offset
+    excluding PTT clicks, leading silence, and trailing RT60 reverb decay!
+    """
     raw = decode_audio_mono(raw_wav, SR)
-    active_dur = len(raw) / float(SR)
+    raw_t0, raw_t1 = detect_speech_bounds(raw, SR, thresh_db=-32.0)
     if style == "shortwave_radio":
         proc = apply_shortwave_radio(raw, seed=seed, add_ptt=True)
-        active_dur = len(proc) / float(SR)
-        # Normalize cleanly to -16 LUFS-equivalent RMS (~0.16)
+        # PTT click-in (0.085s) + squelch pre-gap (0.055s) = 0.140s before actual speech begins
+        ptt_prefix_s = 0.085 + 0.055
+        speech_t0 = ptt_prefix_s + raw_t0
+        speech_t1 = ptt_prefix_s + raw_t1
         rms = float(np.sqrt(np.mean(proc**2))) or 1.0
         proc = proc * (0.155 / rms)
         vl, vr = stereo_reverb(proc, proc, wet=0.08, decay=0.30)
+        total_dur = len(proc) / float(SR)
     elif style == "analog_tape":
         proc = apply_analog_tape(raw, seed=seed, wow_depth=0.008)
+        speech_t0, speech_t1 = raw_t0, raw_t1
         rms = float(np.sqrt(np.mean(proc**2))) or 1.0
         proc = proc * (0.155 / rms)
         vl, vr = stereo_reverb(proc, proc, wet=0.08, decay=0.30)
+        total_dur = len(proc) / float(SR)
     elif style == "memory":
         proc = apply_nearfield_cabin(raw, wet=0.14)
+        speech_t0, speech_t1 = raw_t0, raw_t1
         rms = float(np.sqrt(np.mean(proc**2))) or 1.0
         proc = proc * (0.165 / rms)
         vl, vr = stereo_reverb(proc, proc, wet=0.18, decay=0.45)
+        total_dur = len(raw) / float(SR)
     else:  # narrator (nearfield steel cabin studio VO!)
         proc = apply_nearfield_cabin(raw, wet=0.10)
+        speech_t0, speech_t1 = raw_t0, raw_t1
         rms = float(np.sqrt(np.mean(proc**2))) or 1.0
         proc = proc * (0.185 / rms)
         vl, vr = proc.copy(), proc.copy()
-    return vl.astype(np.float32), vr.astype(np.float32), active_dur
+        total_dur = len(raw) / float(SR)
+    return vl.astype(np.float32), vr.astype(np.float32), total_dur, speech_t0, speech_t1
 
 
 def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -> tuple[dict, dict]:
     fid = film["id"]
-    title_dur = float(film["title_dur"])
+    # Quantize title plate and every shot to EXACT integer 24 fps frames BEFORE building audio OR video!
+    # At 48 kHz / 24 fps, 1 video frame == EXACTLY 2000 audio samples (0.000s A/V drift!).
+    samples_per_frame = SR // FPS
+    assert SR % FPS == 0
+    title_frames = max(1, int(round(float(film["title_dur"]) * FPS)))
+    title_dur = title_frames / float(FPS)
+
     resolved_shots = []
-    cur_t = 0.0
+    cur_frame = 0
     silence_win = None
 
     for s_idx, s in enumerate(film["shots"]):
@@ -942,38 +1224,46 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
             if c[0] == "vo":
                 lid = c[1]
                 meta = vo_manifest[lid]
-                vl, vr, d = shape_cinema_voice(Path(meta["wav"]), style="narrator", seed=8000 + s_idx * 10 + c_idx)
-                cue_objs.append(("voice", vl, vr, d, "narrative", meta["text"]))
+                vl, vr, d, sp0, sp1 = shape_cinema_voice(Path(meta["wav"]), style="narrator", seed=8000 + s_idx * 10 + c_idx)
+                cue_objs.append(("voice", vl, vr, d, sp0, sp1, "narrative", meta["text"]))
                 cues_total += d + 0.30
             elif c[0] == "char":
                 _, lid, vstyle, sub_style, txt = c
                 meta = vo_manifest[lid]
-                vl, vr, d = shape_cinema_voice(Path(meta["wav"]), style=vstyle, seed=8100 + s_idx * 10 + c_idx)
-                cue_objs.append(("voice", vl, vr, d, sub_style, txt))
+                vl, vr, d, sp0, sp1 = shape_cinema_voice(Path(meta["wav"]), style=vstyle, seed=8100 + s_idx * 10 + c_idx)
+                cue_objs.append(("voice", vl, vr, d, sp0, sp1, sub_style, txt))
                 cues_total += d + 0.36
             elif c[0] == "knock":
                 knock = decode_audio_mono(HULL_KNOCK_WAV, SR)
                 pk = float(np.max(np.abs(knock))) or 1.0
                 knock = knock * (0.72 / pk)
                 d = len(knock) / float(SR)
-                cue_objs.append(("knock", knock, knock, d, "radio", c[1]))
+                sp0, sp1 = detect_speech_bounds(knock, SR, thresh_db=-36.0)
+                cue_objs.append(("knock", knock, knock, d, sp0, min(d, sp1 + 0.25), "radio", c[1]))
                 cues_total += d + 0.32
 
-        shot_dur = max(float(s["min_dur"]), cues_total + 0.70)
+        raw_shot_dur = max(float(s["min_dur"]), cues_total + 0.70)
+        n_frames = max(1, int(round(raw_shot_dur * FPS)))
+        shot_dur = n_frames / float(FPS)
         resolved_shots.append({
+            "clip_name": s["clip"],
             "clip_path": clip_path,
             "native_dur": native_dur,
+            "n_frames": n_frames,
             "shot_dur": shot_dur,
-            "t_start": cur_t,
+            "start_frame": cur_frame,
+            "t_start": cur_frame / float(FPS),
             "sfx_gain": float(s["sfx_gain"]),
             "cues": cue_objs,
             "drop_music_for_knock": bool(s.get("drop_music_for_knock", False)),
         })
-        cur_t += shot_dur
+        cur_frame += n_frames
 
-    shots_total = cur_t
-    total_sec = shots_total + title_dur
-    total_samples = int(round(total_sec * SR))
+    shots_frames = cur_frame
+    shots_total = shots_frames / float(FPS)
+    total_frames = shots_frames + title_frames
+    total_sec = total_frames / float(FPS)
+    total_samples = total_frames * samples_per_frame
 
     sfx_l = np.zeros(total_samples, dtype=np.float32)
     sfx_r = np.zeros(total_samples, dtype=np.float32)
@@ -982,27 +1272,22 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
     vo_env = np.zeros(total_samples, dtype=np.float32)
     subtitle_cues = []
 
-    for rs in resolved_shots:
-        # 1) Native Google Flow atmospheric SFX -> SFX stem
-        raw_sfx = decode_audio_mono(rs["clip_path"], SR)
-        n_shot = int(round(rs["shot_dur"] * SR))
-        seg = np.zeros(n_shot, dtype=np.float32)
-        copy_n = min(len(raw_sfx), n_shot)
-        if copy_n > 0:
-            s_rms = float(np.sqrt(np.mean(raw_sfx[:copy_n] ** 2))) or 1.0
-            seg[:copy_n] = raw_sfx[:copy_n] * min(rs["sfx_gain"], 0.14 / max(s_rms, 0.05))
-        if copy_n > 16:
-            xf = min(int(0.35 * SR), copy_n // 4)
-            seg[:xf] *= np.linspace(0.0, 1.0, xf, dtype=np.float32)
-            seg[copy_n - xf : copy_n] *= np.linspace(1.0, 0.0, xf, dtype=np.float32)
-        i0 = int(round(rs["t_start"] * SR))
+    for s_idx, rs in enumerate(resolved_shots):
+        # 1) 100% Pure Non-Musical Physical Foley & Environment Bed -> SFX stem (ZERO Google Flow MP4 audio!)
+        n_shot = rs["n_frames"] * samples_per_frame
+        sl_shot, sr_shot = synthesize_pure_cinema_sfx_shot(
+            rs["clip_name"], n_shot, seed=9100 + abs(hash(fid)) % 1000 + s_idx * 37
+        )
+        i0 = rs["start_frame"] * samples_per_frame
         i1 = min(i0 + n_shot, total_samples)
-        sfx_l[i0:i1] += seg[: i1 - i0]
-        sfx_r[i0:i1] += seg[: i1 - i0]
+        gain_s = float(rs["sfx_gain"])
+        sfx_l[i0:i1] += sl_shot[: i1 - i0] * gain_s
+        sfx_r[i0:i1] += sr_shot[: i1 - i0] * gain_s
 
-        # 2) Voice & Knock placement + millisecond-exact subtitle timeline
+        # 2) Voice & Knock placement + real speech-envelope aligned subtitle timeline
         c_cursor = rs["t_start"] + 0.35
-        for kind, al, ar, dur, sub_style, txt in rs["cues"]:
+        shot_end_t = rs["t_start"] + rs["shot_dur"]
+        for c_idx, (kind, al, ar, dur, sp0, sp1, sub_style, txt) in enumerate(rs["cues"]):
             a0 = int(round(c_cursor * SR))
             a1 = min(a0 + len(al), total_samples)
             if kind == "knock":
@@ -1015,16 +1300,26 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
                 if a1 > a0:
                     vo_l[a0:a1] += al[: a1 - a0]
                     vo_r[a0:a1] += ar[: a1 - a0]
-                    act_end = min(a0 + int(round(dur * SR)), total_samples)
-                    vo_env[a0:act_end] = 1.0
-            sub_end = min(rs["t_start"] + rs["shot_dur"] - 0.12, c_cursor + dur + 0.22)
+                    act_s = min(a0 + int(round(sp0 * SR)), total_samples)
+                    act_e = min(a0 + int(round(sp1 * SR)), total_samples)
+                    if act_e > act_s:
+                        vo_env[act_s:act_e] = 1.0
+            # Align subtitle tightly to actual spoken vocal envelope (excluding PTT click prefix & RT60 tail!)
+            next_cue_start = c_cursor + dur + 0.32
+            sub_start = max(rs["t_start"] + 0.05, c_cursor + sp0 - 0.04)
+            max_end = min(shot_end_t - 0.08, next_cue_start - 0.06) if (c_idx + 1 < len(rs["cues"])) else (shot_end_t - 0.08)
+            sub_end = min(max_end, c_cursor + sp1 + 0.14)
+            if subtitle_cues and sub_start < subtitle_cues[-1]["end_sec"] + 0.02:
+                sub_start = subtitle_cues[-1]["end_sec"] + 0.02
+            sub_end = max(sub_start + 0.45, sub_end)
+            sub_end = min(sub_end, shots_total - 0.05)
             subtitle_cues.append({
-                "start_sec": round(c_cursor, 3),
-                "end_sec": round(max(c_cursor + 0.6, sub_end), 3),
+                "start_sec": round(sub_start, 3),
+                "end_sec": round(sub_end, 3),
                 "style": sub_style,
                 "text": txt,
             })
-            c_cursor += dur + 0.32
+            c_cursor = next_cue_start
 
     # 3) Cinema orchestral score -> BGM stem (with smooth sidechain ducking around VO!)
     score_l, score_r = make_cinema_score(total_samples, film["mood"], silence_window=silence_win)
@@ -1032,19 +1327,19 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
     kernel = np.ones(win, dtype=np.float32) / float(win)
     smooth_vo = np.convolve(vo_env, kernel, mode="same")
 
-    # Sidechain duck BGM by ~ -5.5 dB (0.52x) and atmospheric SFX by ~ -6 dB (0.48x) during active VO
+    # Sidechain duck BGM by ~ -5.5 dB and environmental SFX by ~ -5 dB during active VO
     bgm_l = score_l * 0.48 * (1.0 - 0.48 * smooth_vo)
     bgm_r = score_r * 0.48 * (1.0 - 0.48 * smooth_vo)
-    sfx_l = sfx_l * 0.55 * (1.0 - 0.52 * smooth_vo)
-    sfx_r = sfx_r * 0.55 * (1.0 - 0.52 * smooth_vo)
+    sfx_l = sfx_l * 0.65 * (1.0 - 0.44 * smooth_vo)
+    sfx_r = sfx_r * 0.65 * (1.0 - 0.44 * smooth_vo)
 
-    # Theatrical title slam boom -> SFX stem
-    boom = make_boom_hit(min(title_dur, 3.2))
-    bm0 = int(round(shots_total * SR))
+    # Pure non-musical theatrical pressure-drop thud on title card -> SFX stem
+    boom = make_boom_hit(min(title_dur, 3.2), seed=9900 + abs(hash(fid)) % 100)
+    bm0 = shots_frames * samples_per_frame
     bm1 = min(bm0 + len(boom), total_samples)
     if bm1 > bm0:
-        sfx_l[bm0:bm1] += boom[: bm1 - bm0] * 0.48
-        sfx_r[bm0:bm1] += boom[: bm1 - bm0] * 0.48
+        sfx_l[bm0:bm1] += boom[: bm1 - bm0] * 0.46
+        sfx_r[bm0:bm1] += boom[: bm1 - bm0] * 0.46
 
     # Normalize each cinema stem to ideal theatrical stem targets BEFORE combining so BGM/SFX/VO are
     # independently rich when soloed AND sum cleanly to ~ -16.0 LUFS with TP <= -1.2 dBTP!
@@ -1059,7 +1354,6 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
             if m["integrated_lufs"] > -55.0:
                 g = 10.0 ** (max(-14.0, min(20.0, target_lufs - m["integrated_lufs"])) / 20.0)
                 arr = arr * g
-            # Soft-limit any spiky transient in a single stem gently at -2.5 dBFS
             arr = np.tanh(arr * 1.15) / math.tanh(1.15) * 0.82 if float(np.max(np.abs(arr))) > 0.82 else arr
             return arr.astype(np.float32)
 
@@ -1088,7 +1382,6 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
         vo_st  = (vo_st  * g_lin).astype(np.float32)
         sum_st = (bgm_st + sfx_st + vo_st).astype(np.float32)
 
-        # Write ALL 3 sample-locked stems + legacy combined WAV (for compatibility/preview)
         UE_CINEMA_WAV.mkdir(parents=True, exist_ok=True)
         p_bgm = UE_CINEMA_WAV / f"cinema_{fid}_bgm.wav"
         p_sfx = UE_CINEMA_WAV / f"cinema_{fid}_sfx.wav"
@@ -1107,34 +1400,42 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
 
     assert qc_bgm["frames"] == qc_sfx["frames"] == qc_vo["frames"] == total_samples, "Stem sample length mismatch!"
 
-    # 4) Re-encode 100% CLEAN NO-HARDSUB 1080p 24fps MP4 into Content/Movies/<fid>.mp4
+    # 4) Re-encode 100% CLEAN NO-HARDSUB 1080p 24fps MP4 with EXACT integer frame-count trim (0.000s A/V drift!)
     ff_in: list[str] = []
     for rs in resolved_shots:
         ff_in += ["-i", str(rs["clip_path"])]
-    ff_in += ["-loop", "1", "-framerate", str(FPS), "-t", f"{title_dur:.3f}", "-i", str(blank_title_png)]
+    ff_in += ["-loop", "1", "-framerate", str(FPS), "-t", f"{title_dur + 1.0:.3f}", "-i", str(blank_title_png)]
 
     n_clips = len(resolved_shots)
     title_idx = n_clips
     fc_parts: list[str] = []
     concat_inputs = ""
     for i, rs in enumerate(resolved_shots):
+        nf = rs["n_frames"]
         d = rs["shot_dur"]
         nat = rs["native_dur"]
-        fade_in = ",fade=t=in:st=0:d=0.55" if i == 0 else ",fade=t=in:st=0:d=0.20"
-        fade_out = f",fade=t=out:st={d - 0.45:.3f}:d=0.45" if i == n_clips - 1 else f",fade=t=out:st={d - 0.20:.3f}:d=0.20"
-        pts_scale = (d / max(nat - 0.08, 1.0)) if d > nat - 0.08 else 1.0
-        pts_expr = f"setpts=(PTS-STARTPTS)*{pts_scale:.4f}" if pts_scale > 1.005 else "setpts=PTS-STARTPTS"
+        fade_in_f = 13 if i == 0 else 5
+        fade_out_f = 11 if i == n_clips - 1 else 5
+        fade_in = f",fade=t=in:s=0:n={fade_in_f}"
+        fade_out = f",fade=t=out:s={max(0, nf - fade_out_f)}:n={fade_out_f}"
+        pts_scale = (d / max(nat - 0.12, 1.0)) if d > nat - 0.12 else 1.0
+        pts_expr = f"setpts=(PTS-STARTPTS)*{pts_scale:.5f}" if pts_scale > 1.005 else "setpts=PTS-STARTPTS"
+        # Convert to exact 24 fps FIRST, clone-pad safety margin, then exact integer end_frame cut!
         fc_parts.append(
-            f"[{i}:v]{pts_expr},trim=duration={d:.3f},"
+            f"[{i}:v]{pts_expr},"
             f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
-            f"fps={FPS},format=yuv420p,setsar=1{fade_in}{fade_out}[v{i}]"
+            f"fps={FPS},tpad=stop_mode=clone:stop_duration=2.0,"
+            f"trim=start_frame=0:end_frame={nf},setpts=PTS-STARTPTS,"
+            f"format=yuv420p,setsar=1{fade_in}{fade_out}[v{i}]"
         )
         concat_inputs += f"[v{i}]"
 
+    t_in_f = 13
+    t_out_f = 17
     fc_parts.append(
-        f"[{title_idx}:v]trim=duration={title_dur:.3f},setpts=PTS-STARTPTS,"
-        f"fps={FPS},format=yuv420p,setsar=1,"
-        f"fade=t=in:st=0:d=0.55,fade=t=out:st={title_dur - 0.70:.3f}:d=0.70[vtitle]"
+        f"[{title_idx}:v]fps={FPS},trim=start_frame=0:end_frame={title_frames},setpts=PTS-STARTPTS,"
+        f"format=yuv420p,setsar=1,"
+        f"fade=t=in:s=0:n={t_in_f},fade=t=out:s={max(0, title_frames - t_out_f)}:n={t_out_f}[vtitle]"
     )
     concat_inputs += "[vtitle]"
     fc_parts.append(f"{concat_inputs}concat=n={n_clips + 1}:v=1:a=0[vout]")
@@ -1145,6 +1446,7 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
         "-y", *ff_in,
         "-filter_complex", ";".join(fc_parts),
         "-map", "[vout]",
+        "-r", str(FPS),
         "-c:v", "libx264", "-preset", "medium", "-crf", "19",
         "-profile:v", "main", "-bf", "0", "-g", "24", "-pix_fmt", "yuv420p",
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
@@ -1152,6 +1454,8 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
         str(ue_mp4),
     ])
 
+    mp4_dur_s, mp4_frames = probe_video_exact(ue_mp4)
+    mp4_vs_wav_delta = round(abs(mp4_dur_s - total_sec), 4)
     sz_mb = round(ue_mp4.stat().st_size / (1024 * 1024), 2)
     kicker, main_t, sub_t = film["title_card"]
     sub_track = {
@@ -1169,8 +1473,13 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
         "id": fid,
         "mp4_mb": sz_mb,
         "duration_s": round(total_sec, 3),
+        "expected_frames": total_frames,
+        "mp4_frames": mp4_frames,
+        "mp4_duration_s": round(mp4_dur_s, 3),
+        "mp4_vs_wav_delta_s": mp4_vs_wav_delta,
         "samples": total_samples,
         "hardsub_free": True,
+        "pure_non_musical_sfx": True,
         "bgm": qc_bgm,
         "sfx": qc_sfx,
         "vo": qc_vo,
@@ -1178,7 +1487,7 @@ def assemble_cinema_film(film: dict, vo_manifest: dict, blank_title_png: Path) -
         "cues_count": len(subtitle_cues),
     }
     print(
-        f"  [CINEMA] {fid:13s} {total_sec:5.2f}s ({sz_mb:5.2f}MB, 0 hardsub) | "
+        f"  [CINEMA] {fid:13s} {total_sec:5.3f}s (mp4={mp4_dur_s:5.3f}s, {mp4_frames}/{total_frames}f, delta={mp4_vs_wav_delta:.4f}s, {sz_mb:5.2f}MB) | "
         f"MIX I={qc_mix['integrated_lufs']:5.1f} LUFS TP={qc_mix['true_peak_dbtp']:5.2f} | "
         f"BGM={qc_bgm['integrated_lufs']:5.1f} SFX={qc_sfx['integrated_lufs']:5.1f} VO={qc_vo['integrated_lufs']:5.1f}",
         flush=True,
@@ -1203,6 +1512,7 @@ def export_audit_samples() -> list[str]:
         (UE_CINEMA_WAV / "cinema_intro_bgm.wav", "12_cinema_intro_bgm_stem.wav"),
         (UE_CINEMA_WAV / "cinema_intro_sfx.wav", "13_cinema_intro_sfx_stem.wav"),
         (UE_CINEMA_WAV / "cinema_intro_vo.wav", "14_cinema_intro_vo_stem.wav"),
+        (UE_CINEMA_WAV / "cinema_public_sfx.wav", "15_cinema_public_sfx_stem.wav"),
     ]
     saved = []
     for src, dst_name in copies:
@@ -1258,7 +1568,26 @@ def main() -> None:
         if st["duration_s"] < 0.8:
             failures.append(f"ingame:{k} too short ({st['duration_s']}s)")
 
+    av_sync_table = {}
     for fid, fqc in cinema_qc.items():
+        wav_dur = fqc["duration_s"]
+        mp4_dur = fqc["mp4_duration_s"]
+        delta_s = fqc["mp4_vs_wav_delta_s"]
+        sub_dur = cinema_subs[fid]["duration_sec"]
+        av_sync_table[fid] = {
+            "expected_frames": fqc["expected_frames"],
+            "mp4_frames": fqc["mp4_frames"],
+            "mp4_duration_s": mp4_dur,
+            "wav_duration_s": wav_dur,
+            "subtitles_duration_s": sub_dur,
+            "mp4_vs_wav_delta_s": delta_s,
+            "max_stem_delta_s": round(max(
+                abs(fqc["bgm"]["duration_s"] - fqc["sfx"]["duration_s"]),
+                abs(fqc["bgm"]["duration_s"] - fqc["vo"]["duration_s"]),
+            ), 4),
+        }
+        if delta_s > 0.050 or fqc["mp4_frames"] != fqc["expected_frames"]:
+            failures.append(f"cinema:{fid}:av_sync mp4={mp4_dur}s ({fqc['mp4_frames']}f) vs wav={wav_dur}s ({fqc['expected_frames']}f) delta={delta_s}s > 0.050s")
         for track in ("bgm", "sfx", "vo", "sum_mix"):
             st = fqc[track]
             if st["true_peak_dbtp"] > -1.0:
@@ -1274,6 +1603,8 @@ def main() -> None:
         "ingame_count": len(ingame_qc),
         "cinema_films_count": len(cinema_qc),
         "cinema_split_stems_count": len(cinema_qc) * 3,
+        "max_mp4_vs_wav_delta_s": round(max(v["mp4_vs_wav_delta_s"] for v in av_sync_table.values()), 4),
+        "cinema_av_sync_table": av_sync_table,
         "audit_samples": samples,
         "ingame_qc": ingame_qc,
         "cinema_qc": cinema_qc,
