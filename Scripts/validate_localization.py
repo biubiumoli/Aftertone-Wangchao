@@ -16,17 +16,18 @@ import argparse
 import glob
 import json
 import os
+from pathlib import Path
 import re
 import sys
 
-REPO = "/Users/luolingrui/codex_project/AftertoneUE"
+REPO = str(Path(__file__).resolve().parent.parent)
 SRC_DIR = os.path.join(REPO, "Source", "AftertoneUE")
 EN_JSON = os.path.join(REPO, "Content", "Localization", "en.json")
 
 CJK_RE = re.compile(r'[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]')
 # Only genuine CJK ideographs trigger extraction (fullwidth punctuation alone without ideographs like "｜" or "·" is checked carefully)
 IDEO_RE = re.compile(r'[\u4e00-\u9fff]')
-PRINTF_SPEC_RE = re.compile(r'%(?:%|[-+0 #]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:ll|hh|l|h|z|t)?[diuoxXfFeEgGaAcspn])')
+PRINTF_SPEC_RE = re.compile(r'%(?:%|[-+0 #]*\d*(?:\.\d*)?(?:hh|h|ll|l|z|t|j)?[diuoxXfFeEgGaAcsp])')
 
 # Exact strings intentionally excluded from English translation
 EXACT_SKIP = {
@@ -134,11 +135,12 @@ def extract_all_strings():
         path = os.path.join(SRC_DIR, fn)
         with open(path, 'r', encoding='utf-8') as f:
             raw_src = f.read()
+        raw_lines = raw_src.splitlines()
         clean = strip_comments_preserving_lines(raw_src)
         lines = clean.splitlines()
 
         for lineno, line in enumerate(lines, 1):
-            if 'UE_LOG' in line:
+            if 'UE_LOG' in line or 'i18n-skip' in raw_lines[lineno - 1]:
                 continue
             for m in text_re.finditer(line):
                 val = unescape_cpp_string(m.group(1))
@@ -205,8 +207,31 @@ def cmd_merge(in_dir: str):
         json.dump(merged, f, ensure_ascii=False, indent=2)
     print(f"Wrote {len(merged)} total entries to {EN_JSON}")
 
-def normalize_specs(s: str):
-    return PRINTF_SPEC_RE.findall(s)
+def parse_strict_printf(s: str):
+    """Return (is_valid_printf, canonical_arg_specs). Rejects '*', '%n', unknown directives, and dangling '%'."""
+    specs = []
+    i = 0
+    n = len(s)
+    while i < n:
+        if s[i] != '%':
+            i += 1
+            continue
+        if i + 1 >= n:
+            return False, []
+        if s[i + 1] == '%':
+            i += 2
+            continue
+        m = PRINTF_SPEC_RE.match(s, i)
+        if not m:
+            return False, []
+        tok = m.group(0)
+        # Canonicalize length modifier + conversion char (ignoring width/flags/precision)
+        lm = re.search(r'(hh|h|ll|l|z|t|j)?([diuoxXfFeEgGaAcsp])$', tok)
+        if not lm:
+            return False, []
+        specs.append((lm.group(1) or '') + lm.group(2))
+        i = m.end()
+    return True, specs
 
 def cmd_validate():
     found = extract_all_strings()
@@ -225,21 +250,22 @@ def cmd_validate():
     for k, meta in found.items():
         if k not in en:
             missing.append((meta['first_loc'], k))
-            continue
-        v = en[k]
-        if not isinstance(v, str) or not v.strip():
-            empty.append((meta['first_loc'], k))
-            continue
-        if CJK_RE.search(v):
-            cjk_leaks.append((meta['first_loc'], k, v))
-        src_specs = normalize_specs(k)
-        dst_specs = normalize_specs(v)
-        if src_specs != dst_specs:
-            printf_mismatch.append((meta['first_loc'], k, v, src_specs, dst_specs))
 
-    for k in en.keys():
+    # Validate ALL entries present in en.json (including any extra/alias keys) for empty, CJK leaks, and strict printf safety
+    for k, v in en.items():
+        loc = found[k]['first_loc'] if k in found else 'en.json(extra)'
         if k not in found:
             unused.append(k)
+        if not isinstance(v, str) or not v.strip():
+            empty.append((loc, k))
+            continue
+        if CJK_RE.search(v):
+            cjk_leaks.append((loc, k, v))
+        src_ok, src_specs = parse_strict_printf(k)
+        if src_ok and src_specs:
+            dst_ok, dst_specs = parse_strict_printf(v)
+            if not dst_ok or src_specs != dst_specs:
+                printf_mismatch.append((loc, k, v, src_specs, dst_specs if dst_ok else ['INVALID_DIRECTIVE']))
 
     print(f"=== AftertoneUE Localization Validation ===")
     print(f"Source canonical strings : {len(found)}")

@@ -1947,8 +1947,8 @@ TSharedRef<SWidget> SAftertoneHUD::CreateDiegeticScreenWidget(FName ScreenId, UA
                             {
                                 const auto& O = WeakStory->GetOrbitDockState();
                                 return FText::FromString(FAftertoneLoc::IsEnglish()
-                                    ? FString::Printf(TEXT("Δr %+.0f m | Δx %+.0f m | v %+.2f m/s"), O.GetRadialOffsetMeters(), O.GetAlongTrackMeters(), O.GetRelativeVelocityMps())
-                                    : FString::Printf(TEXT("Δr %+.0f m ｜ Δx %+.0f m ｜ v %+.2f m/s"), O.GetRadialOffsetMeters(), O.GetAlongTrackMeters(), O.GetRelativeVelocityMps()));
+                                    ? FString::Printf(TEXT("Δr %+.0f m | Δx %+.0f m | v %+.2f m/s (x250)"), O.GetRadialOffsetMeters(), O.GetAlongTrackMeters(), O.GetRelativeVelocityMps())
+                                    : FString::Printf(TEXT("Δr %+.0f m ｜ Δx %+.0f m ｜ v %+.2f m/s（×250）"), O.GetRadialOffsetMeters(), O.GetAlongTrackMeters(), O.GetRelativeVelocityMps()));
                             }
                             const auto& S = WeakStory->GetSignalState();
                             return FText::FromString(FAftertoneLoc::Fmt(TEXT("阵列 A %+d° ｜ 阵列 B %+d° ｜ %s"),
@@ -2362,7 +2362,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
         [
             SNew(SVerticalBox)
             // 3A. Top-Docked Spatial Acoustic Echo (automatically docked here whenever any bottom panel occupies bottom band)
-            + SVerticalBox::Slot().HAlign(HAlign_Center).AutoHeight()
+            + SVerticalBox::Slot().HAlign(HAlign_Center).AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
             [
                 SAssignNew(TopCenterEchoCardWidget, SBorder)
                 .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
@@ -2384,7 +2384,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                         SNew(SBox).MinDesiredWidth(320.f).MaxDesiredWidth(AftertoneHudTokens::TopCenterEchoMaxWidth)
                         [
                             SNew(SVerticalBox)
-                            + SVerticalBox::Slot().AutoHeight()
+                            + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
                             [
                                 SNew(STextBlock)
                                 .Font(MakeMonoFont(11))
@@ -2398,7 +2398,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                         : FText::GetEmpty();
                                 })
                             ]
-                            + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+                            + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 5.f, 0.f, 0.f))
                             [
                                 SNew(STextBlock)
                                 .Font_Lambda([WeakChar = CharacterPtr]() { return MakeStaticSubtitleFont(13, WeakChar); })
@@ -2413,7 +2413,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                 })
                             ]
                         ],
-                        FLinearColor(0.016f, 0.036f, 0.046f, 0.88f), AccentAmber, FMargin(16.f, 9.f), 6.0f, 8.f)
+                        FLinearColor(0.016f, 0.036f, 0.046f, 0.88f), AccentAmber, FMargin(16.f, 13.f, 16.f, 10.f), 6.0f, 8.f)
                 ]
             ]
             // 3B. Atmospheric Opening Cold-Open Card
@@ -4703,11 +4703,11 @@ void SAftertoneHUD::RebuildPressurePanel()
             .OnClicked_Lambda([StoryWeak]() { if (StoryWeak.IsValid()) StoryWeak->PressureInjectN2(); return FReply::Handled(); })
             [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Blue).Text(FText::FromString(FAftertoneLoc::Fmt(TEXT("③ 注入 N2 瓶（余 %d）"), P.N2ChargesLeft))) ]
         ]
-        + SHorizontalBox::Slot().FillWidth(1.2f)
+        + SHorizontalBox::Slot().FillWidth(1.38f)
         [
             SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.48f, 0.34f, 1.f))
             .OnClicked_Lambda([StoryWeak]() { if (StoryWeak.IsValid()) StoryWeak->PressureEqualizeBoyle(); return FReply::Handled(); })
-            [ SNew(STextBlock).Font(MakeDisplayFont(13)).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(ALOC(TEXT("▶ ④ 打开双缸均压连通阀")))) ]
+            [ SNew(STextBlock).Font(MakeDisplayFont(13)).Justification(ETextJustify::Center).ColorAndOpacity(FLinearColor::White).Text(FText::FromString(ALOC(TEXT("▶ ④ 打开双缸均压连通阀")))) ]
         ]
     ];
 
@@ -5927,7 +5927,7 @@ void SAftertoneHUD::RebuildOrbitDockPanel()
         {
             if (!StoryPtr.IsValid()) return FText::GetEmpty();
             const auto& St = StoryPtr->GetOrbitDockState();
-            return FText::FromString(FAftertoneLoc::Fmt(TEXT("LVLH 径向偏移 Δr：%+.0f m ｜ 沿轨相对距离 Δx：%+.0f m ｜ 相对速度：%+.2f m/s ｜ 逼近：%.0f%%"),
+            return FText::FromString(FAftertoneLoc::Fmt(TEXT("LVLH 径向偏移 Δr：%+.0f m ｜ 沿轨相对距离 Δx：%+.0f m ｜ 相对速度：%+.2f m/s（×250 推演）｜ 逼近：%.0f%%"),
                 St.GetRadialOffsetMeters(), St.GetAlongTrackMeters(), St.GetRelativeVelocityMps(), St.ApproachProgress * 100.f));
         })
     ];
@@ -6335,7 +6335,7 @@ void SAftertoneHUD::RebuildEndingOverlay()
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
                 [ SNew(STextBlock).Font(MakeCJKFont(24)).ColorAndOpacity(Amber).Text(FText::FromString(FAftertoneLoc::Fmt(TEXT("归港结局 // 《%s》"), *ALOC(E.Title)))) ]
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 10.f, 0.f, 14.f))
-                [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(TextPrimary).AutoWrapText(true).Text(FText::FromString(E.EpilogueText)) ]
+                [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(TextPrimary).AutoWrapText(true).WrapTextAt(920.f).Text(FText::FromString(ALOC(E.EpilogueText))) ]
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
                 [
                     SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.24f, 0.26f, 1.f))

@@ -2882,22 +2882,27 @@ void UAftertoneStorySubsystem::TickOrbitDock(float DeltaSeconds)
     if (!OrbitDock.bOpen || OrbitDock.bSolved) return;
     const float Dt = FMath::Clamp(DeltaSeconds, 0.0f, 0.05f);
 
-    const float PhaseRateDegPerSec = OrbitDock.RelAltitudeKm * 0.65f;
-    OrbitDock.PhaseDeg = FMath::Clamp(OrbitDock.PhaseDeg + PhaseRateDegPerSec * Dt, -35.0f, 45.0f);
+    // Exact Clohessy-Wiltshire secular along-track integration driven by the exact displayed v_rel and explicit x250 time-warp:
+    // d(DeltaX)/dt = -v_rel * TimeWarpScale  (positive v_rel = closing toward DeltaX = 0)
+    const float DeltaXRateMps = -OrbitDock.GetRelativeVelocityMps() * FAftertoneOrbitDockState::TimeWarpScale;
+    const float NewDeltaX = FMath::Clamp(
+        OrbitDock.GetAlongTrackMeters() + DeltaXRateMps * Dt,
+        -35.0f * FAftertoneOrbitDockState::MetersPerPhaseDeg,
+        45.0f * FAftertoneOrbitDockState::MetersPerPhaseDeg);
+    OrbitDock.PhaseDeg = NewDeltaX / FAftertoneOrbitDockState::MetersPerPhaseDeg;
 
     const float AltErr = FMath::Abs(OrbitDock.RelAltitudeKm);
     const float PhaseErr = FMath::Abs(OrbitDock.PhaseDeg);
     const float TargetProg = FMath::Clamp(1.0f - (PhaseErr / 24.0f) * 0.65f - (AltErr / 10.0f) * 0.35f, 0.0f, 1.0f);
     OrbitDock.ApproachProgress = FMath::FInterpTo(OrbitDock.ApproachProgress, TargetProg, Dt, 3.0f);
-    OrbitDock.bOrbitSynced = (FMath::Abs(OrbitDock.GetRadialOffsetMeters()) <= 25.0f
-        && FMath::Abs(OrbitDock.GetAlongTrackMeters()) <= 25.0f
-        && FMath::Abs(OrbitDock.GetRelativeVelocityMps()) < 0.20f);
+    OrbitDock.bOrbitSynced = OrbitDock.IsInDockingGate();
 }
 
 void UAftertoneStorySubsystem::OrbitDockRetrograde()
 {
     if (!OrbitDock.bOpen || OrbitDock.bSolved) return;
     OrbitDock.RelAltitudeKm = FMath::Clamp(OrbitDock.RelAltitudeKm - 4.0f, -8.0f, 12.0f);
+    OrbitDock.bOrbitSynced = OrbitDock.IsInDockingGate();
     OrbitDock.bWarn = false;
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_hyd_valve"));
     if (OrbitDock.RelAltitudeKm < -0.5f)
@@ -2917,6 +2922,7 @@ void UAftertoneStorySubsystem::OrbitDockPrograde()
 {
     if (!OrbitDock.bOpen || OrbitDock.bSolved) return;
     OrbitDock.RelAltitudeKm = FMath::Clamp(OrbitDock.RelAltitudeKm + 4.0f, -8.0f, 12.0f);
+    OrbitDock.bOrbitSynced = OrbitDock.IsInDockingGate();
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_hyd_flow"));
     if (OrbitDock.RelAltitudeKm > 3.0f && OrbitDock.PhaseDeg > 6.0f)
     {
@@ -2924,7 +2930,7 @@ void UAftertoneStorySubsystem::OrbitDockPrograde()
         OrbitDock.StatusText = FAftertoneLoc::Fmt(TEXT("反直觉轨道警告！顺轨加速反而将潮汛号抬高至 Δr = %+.0f m 更慢外轨（相对速度 %+.2f m/s），沿轨距离正在拉大！"),
             OrbitDock.GetRadialOffsetMeters(), OrbitDock.GetRelativeVelocityMps());
     }
-    else if (FMath::Abs(OrbitDock.RelAltitudeKm) <= 2.2f && FMath::Abs(OrbitDock.PhaseDeg) <= 6.5f)
+    else if (OrbitDock.IsInRcsCaptureCorridor())
     {
         OrbitDock.bWarn = false;
         OrbitDock.StatusText = FAftertoneLoc::Fmt(TEXT("已进入 RCS 末段捕获走廊（Δr = %+.0f m, Δx = %+.0f m）！立即点击「◎ RCS 圆化定轨」制动锁入 ±25 m / < 0.2 m/s 靠泊门！"),
@@ -2942,9 +2948,20 @@ void UAftertoneStorySubsystem::OrbitDockPrograde()
 void UAftertoneStorySubsystem::OrbitDockFineTrim()
 {
     if (!OrbitDock.bOpen || OrbitDock.bSolved) return;
-    if (FMath::Abs(OrbitDock.PhaseDeg) > 6.5f)
+    if (FMath::Abs(OrbitDock.GetRadialOffsetMeters()) > FAftertoneOrbitDockState::RcsMaxRadialMeters)
     {
         OrbitDock.bWarn = true;
+        OrbitDock.bOrbitSynced = OrbitDock.IsInDockingGate();
+        OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"));
+        OrbitDock.StatusText = FAftertoneLoc::Fmt(TEXT("当前径向偏移过大（Δr = %+.0f m），RCS 末段无法直接消去！请先用顺/逆轨将径向收拢至 ±250 m 捕获走廊内。"),
+            OrbitDock.GetRadialOffsetMeters());
+        OnStateChanged.Broadcast();
+        return;
+    }
+    if (FMath::Abs(OrbitDock.GetAlongTrackMeters()) > FAftertoneOrbitDockState::RcsMaxAlongTrackMeters)
+    {
+        OrbitDock.bWarn = true;
+        OrbitDock.bOrbitSynced = OrbitDock.IsInDockingGate();
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"));
         OrbitDock.StatusText = FAftertoneLoc::Fmt(TEXT("当前沿轨相对距离过大（%+.0f m），RCS 末段制动够不到！请先借低轨追近至 ±430 m 捕获走廊内。"),
             OrbitDock.GetAlongTrackMeters());
@@ -2954,7 +2971,7 @@ void UAftertoneStorySubsystem::OrbitDockFineTrim()
     OrbitDock.RelAltitudeKm = 0.0f;
     OrbitDock.PhaseDeg = 0.0f;
     OrbitDock.ApproachProgress = 1.0f;
-    OrbitDock.bOrbitSynced = true;
+    OrbitDock.bOrbitSynced = OrbitDock.IsInDockingGate();
     OrbitDock.bWarn = false;
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_beacon_horn"));
     OnLampFlash.Broadcast(true, true);
@@ -2965,9 +2982,9 @@ void UAftertoneStorySubsystem::OrbitDockFineTrim()
 void UAftertoneStorySubsystem::OrbitDockConfirmLock()
 {
     if (!OrbitDock.bOpen || OrbitDock.bSolved) return;
-    const bool bInWindow = (FMath::Abs(OrbitDock.GetRadialOffsetMeters()) <= 25.0f
-        && FMath::Abs(OrbitDock.GetAlongTrackMeters()) <= 25.0f
-        && FMath::Abs(OrbitDock.GetRelativeVelocityMps()) < 0.20f) || OrbitDock.bOrbitSynced;
+    // Live gate recomputation — never trust a stale previous-frame boolean!
+    const bool bInWindow = OrbitDock.IsInDockingGate();
+    OrbitDock.bOrbitSynced = bInWindow;
     if (!bInWindow)
     {
         OrbitDock.bWarn = true;
@@ -3939,7 +3956,8 @@ bool UAftertoneStorySubsystem::DiscoverAcousticSignature(FName SignatureId)
     }
 
     NotifyToast(FAftertoneLoc::Fmt(TEXT("空间声纹残响已收录 [%d/12]：%s"), UnlockedAcoustics.Num(), *ALOC(FoundDef->Title)));
-    OnAcousticEcho.Broadcast(ALOC(FoundDef->Title), ALOC(FoundDef->EchoQuote), FoundDef->EchoSfxPath);
+    // Broadcast canonical Chinese so live hot-switching immediately re-translates any active echo banner
+    OnAcousticEcho.Broadcast(FoundDef->Title, FoundDef->EchoQuote, FoundDef->EchoSfxPath);
     OnStateChanged.Broadcast();
     return true;
 }
@@ -3951,7 +3969,7 @@ void UAftertoneStorySubsystem::ReplayAcousticEcho(FName SignatureId)
     {
         if (Def.Id == SignatureId)
         {
-            OnAcousticEcho.Broadcast(ALOC(Def.Title), ALOC(Def.EchoQuote), Def.EchoSfxPath);
+            OnAcousticEcho.Broadcast(Def.Title, Def.EchoQuote, Def.EchoSfxPath);
             return;
         }
     }

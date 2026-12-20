@@ -67,10 +67,10 @@ flowchart TD
 ### 1. Recovery Airlock (AX-01) & Ship-Wide Hull Sonar
 
 1. Pull the highlighted **Maintenance Power Cell** on the north console to unlock the inner airlock bulkhead into Tide Hall.
-2. Check the old locker tag to read the autonomous unmanned attitude-control record showing the last scheduled 420 km periodic reboost outside the quarantine perimeter (explaining how the centrifuge kept Wangchao Station in orbit for three years).
+2. Check the old locker tag to read the autonomous unmanned attitude-control record showing the last scheduled 420 km periodic reboost outside the quarantine perimeter (explaining how Wangchao Station avoided orbital decay for three years while its rotating centrifuge ring maintained simulated gravity).
 3. Press `R` to sample the recurring breath catch inside the *"All hands evacuated"* loop, and try `[Q]` Contact Mic + `LMB` wall knocks to locate directional sonar echoes across any of the four station maps.
 4. Operate the south **COM/02 Beacon Duplex Console**: click the red mute button to silence the looping broadcast speaker, then transmit **Short-Long-Short** and **Long-Short-Short** cadences. Compare the two paper tapes—one loops a dead `SSL` recording while the live line adapts to your rhythm. Connect the live line to clear COM/02.
-5. Press `G` to inspect A-Cheng's old badge, flip it with `LMB`, flatten the curled tape, and tilt it under the cold overhead light to reveal Cen Yao's handwritten line: *"Last ferry in, call me to meet you."*
+5. Press `G` to inspect A-Cheng's old badge, flip it with `LMB`, flatten the curled tape, and tilt it under the cold overhead light to reveal Cen Yao's handwritten line: *"When the last ferry docks, call me. I'll come get you."*
 
 ### 2. Crew Quarters (Q-04) & Dual-Track Voiceprint Aligner
 
@@ -106,7 +106,7 @@ Wait for the cryo pod to warm up, talk to Cen Yao, and choose whether to extingu
 3. In the Seventh Nursery vestibule, tune **ACU/12**: Channel 1 = 4 cycles (100 Hz), Phase 135°; Channel 2 = 6 cycles (150 Hz), Phase 225°. In Stage 2, step up to the steel door and tap **three short, one long (`SSSL`: short < 0.32 s, long ≥ 0.32 s)** using `Space` or `LMB`.
 4. **NUR-07 Visual ID & Weight-Balanced Grouping**:
    - **Ending 1 — *Eight Signatures*** (all 8 recovered): After viewing the beluga mural, backtrack to Crew Quarters for the **Folding Transfer Pod**, then open **NUR-07**. Visual ID left to right: **Xiaosui** (tallest, mustard raglan), **Douzi** (sage hoodie + terracotta beanie), **A-Zhao** (striped shirt, leaning left, shortest). Each group limit is **≤ 45 kg**; inner-room children (Douzi / Xiami / A-Zhao) must ride Pod A or B, and A-Zhao cannot be alone. Valid split: Pod A = **Xiaosui (24) + Douzi (17) = 41 kg**, Pod B = **Xiami (15) + A-Zhao (13) = 28 kg**, Walk = **Xiaonan (22) + Yanyan (19) = 41 kg**. Depart via **POD-04**.
-   - **Ending 2 — *Warmth of a Palm***: Evacuate immediately with Liang Qiu and the outer three children without retrieving the folding sling.
+   - **Ending 2 — *Warmth of a Palm***: Evacuate immediately with Liang Qiu and the outer three children without retrieving the folding transfer pod.
 
 ### 4. Branch A2: 3D Steam Vent & ECLSS-07 (Ending 3 — *Six Small Chairs*)
 
@@ -127,14 +127,16 @@ Press `E` on the **00:17 Lead-Copper Disc** atop the raised cargo platform. Scru
 ### 3. Voiceprint Archive (ARC-03) Channel Split
 
 - **Branch B1 · Public Incident Broadcast (Ending 4 — *An Irrevocable Recording* / Ending 5 — *Unlisted Names*)**:
-  1. Operate **MAG/09 1 kHz Bias-Erase Overdub Deck** (`0.0–8.0 s` = core evidence [1–3], NEVER erase; `8.0–16.0 s` = six children's real names [4–6]). Watch the **High-Frequency Bias Oscillator Coil Thermal Load** gauge (~5.0 s continuous hold trips a 1.2 s thermal cutoff; pulse-hold after `08.0 s`, or click **↺ Retry 07.0s** if you miss a track).
-     - At the final broadcast dish, if you redacted tracks `[4–6]` **or** hold both the Quarters Height Roster and Original Drill Tape, you can choose `[1]` **Redacted Copy → Ending 5 (*Unlisted Names*)** or `[2]` **Unredacted Master → Ending 4 (*An Irrevocable Recording*)**.
+  1. Operate **MAG/09 1 kHz Bias-Erase Overdub Deck** (`0.0–8.0 s` = core evidence [1–3], NEVER erase; `8.0–16.0 s` = six children's real names [4–6]):
+     - **Child-Safe Redaction Path**: Click **▶ Start Redaction (7.0s)** to cue 1 s before the children's voices, then hold `Space` / Bias-Erase over tracks `[4–6]`. Watch the **High-Frequency Bias Oscillator Coil Thermal Load** gauge (~5.0 s continuous hold trips a 1.2 s thermal cutoff; pulse-hold after `08.0 s`, or click **↺ Retry from 7.0s** if you miss a track). Once the pass finishes, click **▶ Verify 00:17 Proof · Seal [Child-Safe Dub]** at the bottom of the deck to seal the dub and unlock the east airlock to the 270° Outer Antenna Gallery.
+     - **Full Unredacted Path**: You may click **▶ Verify 00:17 Proof · Seal [Full Original Master]** directly (without erasing tracks `[4–6]`, or after listening through) to seal the read-only master and unlock the east airlock.
+     - At the final broadcast dish, if you sealed a redacted dub at MAG/09 **or** hold both the Quarters Height Roster and Original Drill Tape, you can choose `[1]` **Redacted Copy → Ending 5 (*Unlisted Names*)** or `[2]` **Unredacted Master → Ending 4 (*An Irrevocable Recording*)**.
   2. In the 270° Outer Antenna Gallery, operate **RF/17 Dual-Baseline Direction Finder**: tune Array A to **+54°** and Array B to **-54°**, log both bearings, and lock onto intersecting contact **K07**.
   3. Hold `E` / `Space` for **2.5 s** on the northeast dish dead-man switch, then depart via **POD-04**.
 - **Branch B2 · Guide Freight Barge *Chao Xun* (Ending 6 — *Spring in the Coordinates* / Ending 7 — *A Light Over Black Water*)**:
   1. Record *"the ship-calling song"* at the southeast Ferry Reel in Voiceprint Archive, then enter the 270° Observation Gallery.
   2. Operate the east window **MORSE-270 Brass Signal Lamp** and tap international Morse **R (`· — ·`, short < 0.35 s, long ≥ 0.35 s)**; *Chao Xun* flashes back twice in white.
-  3. Operate **CX-NAV Close-Range LVLH Rendezvous Console** (`420 km` LEO relative frame: initial radial offset `Δr = +600 m`, along-track range `Δx = +1,200 m / 1.20 km`): click **Retrograde (-400 m)** three times to drop into `Δr = -600 m` (CW closing speed `+1.02 m/s`); once `Δx` closes inside the `±430 m` capture corridor, raise orbit with **Prograde** and click **◎ RCS Circularize** to brake into the **`±25 m` / `< 0.2 m/s`** docking gate, then click **✓ Lock Docking Orbit**.
+  3. Operate **CX-NAV Close-Range LVLH Rendezvous Console** (`420 km` LEO relative frame integrated at explicit `×250` orbital time-warp: initial radial offset `Δr = +600 m`, along-track range `Δx = +1,200 m / 1.20 km`): click **▼ Retro (-400m)** three times to drop into `Δr = -600 m` (CW closing speed `+1.02 m/s`); once `Δx` closes inside `±430 m`, raise orbit with **▲ Prograde (+400m)** so radial offset enters `±250 m`, click **◎ RCS Circularize** to brake into the **`±25 m` / `< 0.2 m/s`** docking gate, then click **✓ Lock Docking Gate**.
   4. At the south Navigation Beacon, hold the lever for 1.5 s to guide *Chao Xun* to **Port / Seventh Nursery (Ending 6 — *Spring in the Coordinates*)** or **Starboard / Service Shaft (Ending 7 — *A Light Over Black Water*)**, then depart via **POD-04**.
 
 ## Quick Troubleshooting

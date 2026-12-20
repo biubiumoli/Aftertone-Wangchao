@@ -2965,19 +2965,32 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             if (!HudWidget.IsValid()) { QAFail(TEXT("hud_null")); return false; }
             const FAftertoneHudRectAuditResult RA = HudWidget->AuditVisibleHudOverlaps();
             FAftertoneCjkAuditResult CA = HudWidget->AuditVisibleCjkLeaks();
+            int32 ScreensChecked = 0;
             for (int32 di = 0; di < DiegeticScreenComps.Num(); ++di)
             {
                 if (UWidgetComponent* WC = DiegeticScreenComps[di].Get())
                 {
-                    if (TSharedPtr<SWidget> SW = WC->GetSlateWidget())
+                    TSharedPtr<SWidget> SW = WC->GetSlateWidget();
+                    if (!SW.IsValid())
                     {
-                        SAftertoneHUD::AuditWidgetTreeForCjkLeaks(SW.ToSharedRef(), CA, FString::Printf(TEXT("3D_%d"), di));
+                        QAFail(FString::Printf(TEXT("%s_3d_screen_%d_slate_null"), StageTag, di));
+                        return false;
                     }
+                    ++ScreensChecked;
+                    SAftertoneHUD::AuditWidgetTreeForCjkLeaks(SW.ToSharedRef(), CA, FString::Printf(TEXT("3D_%d"), di));
                 }
             }
-            UE_LOG(LogTemp, Display, TEXT("[QA_V40_EN_AUDIT] stage=%s rect_checked=%d overlaps=%d oob=%d cjk_checked=%d cjk_leaks=%d cjk_detail=%s rect_detail=%s"),
-                StageTag, RA.CheckedCount, RA.OverlapCount, RA.OutOfBoundsCount, CA.CheckedWidgets, CA.LeakedCount, *CA.Summary, *RA.Summary);
-            if (RA.OverlapCount > 0 || RA.OutOfBoundsCount > 0 || (bRequireBranches && RA.CheckedCount < 4))
+            UE_LOG(LogTemp, Display, TEXT("[QA_V40_EN_AUDIT] stage=%s rect_checked=%d overlaps=%d oob=%d cjk_checked=%d screens3d=%d cjk_leaks=%d cjk_detail=%s rect_detail=%s"),
+                StageTag, RA.CheckedCount, RA.OverlapCount, RA.OutOfBoundsCount, CA.CheckedWidgets, ScreensChecked, CA.LeakedCount, *CA.Summary, *RA.Summary);
+            // RIGOR GATE: Every stage MUST audit real visible HUD rects (>0) AND real Slate text nodes (>0)!
+            const int32 MinRects = bRequireBranches ? 4 : 1;
+            if (RA.CheckedCount < MinRects || CA.CheckedWidgets <= 0)
+            {
+                QAFail(FString::Printf(TEXT("%s_empty_audit rect_checked=%d min=%d cjk_checked=%d"),
+                    StageTag, RA.CheckedCount, MinRects, CA.CheckedWidgets));
+                return false;
+            }
+            if (RA.OverlapCount > 0 || RA.OutOfBoundsCount > 0)
             {
                 QAFail(FString::Printf(TEXT("%s_rect_fail checked=%d overlap=%d oob=%d detail=%s"),
                     StageTag, RA.CheckedCount, RA.OverlapCount, RA.OutOfBoundsCount, *RA.Summary));
@@ -3131,19 +3144,66 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             else if (QAStage == 14 && QAStageTimer >= 0.22f)
             {
                 Story->CloseVoiceprintConsole();
-                Story->RecordJournal(TEXT("reboost"), TEXT("同一张检修标签"),
-                    TEXT("隔离区外缘的无人姿控系统上周刚按自动星历完成了最近一次定期近地抬轨（420 km），站内旋转离心环因此三年未曾衰减坠毁、仍在维持模拟重力。紧挨着的最后一栏是七天前签发的港务封存回收工单，取件人签着阿澄的名字。"));
-                Story->SetFlag(TEXT("duplex"));
-                Story->SetFlag(TEXT("tape"));
-                Story->SetFlag(TEXT("uv_board"));
-                Story->SetFlag(TEXT("seal"));
-                Story->SetFlag(TEXT("manifest"));
-                Story->SetFlag(TEXT("roster"));
-                Story->SetFlag(TEXT("uv_whale"));
-                Story->SetFlag(TEXT("uv_archive"));
-                Story->SetFlag(TEXT("buoy"));
-                Story->SetFlag(TEXT("shortwave"));
-                Story->SetFlag(TEXT("toy_radio_1066"));
+
+                // RIGOR GATE: Write a genuine legacy v3.4 Chinese Save v5 JSON fixture (including legacy radio_914/1066,
+                // old Boyle/Kepler/reboost/stores journal entries & ASCII flags), LoadFromDisk() in EN mode, verify
+                // 0 CJK leaks in Journal Tab 0, and verify SaveToDisk() in EN mode keeps canonical Chinese intact!
+                const FString LegacyV34SaveJson = TEXT(
+                    "{\n"
+                    "  \"version\": 5,\n"
+                    "  \"room\": \"commons\",\n"
+                    "  \"route\": \"\",\n"
+                    "  \"channel\": \"\",\n"
+                    "  \"boardedMode\": \"\",\n"
+                    "  \"sentMode\": \"\",\n"
+                    "  \"recLampOn\": true,\n"
+                    "  \"earpieceMode\": \"contact\",\n"
+                    "  \"passTapePressed\": true,\n"
+                    "  \"chartCarbonLifted\": true,\n"
+                    "  \"manifestCarbonLifted\": true,\n"
+                    "  \"openingPlayed\": true,\n"
+                    "  \"flags\": [\"cell\",\"duplex\",\"tape\",\"uv_board\",\"seal\",\"manifest\",\"roster\",\"uv_whale\",\"uv_archive\",\"buoy\",\"shortwave\",\"toy_radio_1066\"],\n"
+                    "  \"log\": [\n"
+                    "    {\"id\":\"reboost\",\"room\":\"dock\",\"title\":\"同一张检修标签\",\"text\":\"上周，无人姿控完成了最近一次近地抬轨（420 km），旋转离心环仍在维持站内模拟重力。紧挨着的最后一栏是七天前签发的港务封存回收工单，取件人签着阿澄的名字。\"},\n" // i18n-skip
+                    "    {\"id\":\"stores\",\"room\":\"commons\",\"title\":\"三十六个月的领用格\",\"text\":\"大厅货运组物资袋背面印着“应急干粮七吨”。梁秋按月划掉三十六格，最后三格旁注着“滤芯清洗再用”。太阳翼与蓄电池一直在撑着空气再生和冷眠维持。\"},\n" // i18n-skip
+                    "    {\"id\":\"pressure\",\"room\":\"pumps\",\"title\":\"玻意耳双缸均压解锁\",\"text\":\"先封堵泵房两处漏汽红轮阀，再回收旁通余压并借助 N2 辅助瓶补齐 320 MPa·L 总气量，使 20L 主缸与 60L 副缸齐平于 4.0 MPa，右侧储气分流阀联锁解除。\"},\n" // i18n-skip
+                    "    {\"id\":\"signal\",\"room\":\"antenna\",\"title\":\"开普勒轨道交会完成\",\"text\":\"先发逆向脉冲令潮汛号降入低轨追平相位，再发顺向脉冲抬轨锁速，270° 落地窗外潮汛号实景逼近并转亮对接绿灯。\"},\n" // i18n-skip
+                    "    {\"id\":\"toy_radio_914\",\"room\":\"quarters\",\"title\":\"91.4 MHz · 旧港气象 // 过境窗口\",\"text\":\"“……东海回收港，东北风四到五级，近地轨道过境窗口 00:12 至 00:21，请各转运站留意补给舱调度……”\"},\n" // i18n-skip
+                    "    {\"id\":\"toy_radio_1066\",\"room\":\"quarters\",\"title\":\"106.6 MHz · 00:17 残缺求救 // 请不要报零\",\"text\":\"“……这里是第七苗圃……六个……请不要报零……”（信号在第 17 分钟断裂）\"}\n" // i18n-skip
+                    "  ]\n"
+                    "}\n");
+                const FString QaSavePath = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"),
+                    FString::Printf(TEXT("aftertone_qa_%u.json"), FPlatformProcess::GetCurrentProcessId()));
+                IFileManager::Get().MakeDirectory(*FPaths::GetPath(QaSavePath), true);
+                if (!FFileHelper::SaveStringToFile(LegacyV34SaveJson, *QaSavePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+                {
+                    QAFail(TEXT("v34_legacy_save_fixture_write_failed"));
+                    return;
+                }
+                FString LoadErr;
+                if (!Story->LoadFromDisk(&LoadErr, true) || Story->GetJournal().Num() < 6)
+                {
+                    QAFail(FString::Printf(TEXT("v34_legacy_save_load_failed err=%s count=%d"), *LoadErr, Story->GetJournal().Num()));
+                    return;
+                }
+                // Verify re-saving during EN mode keeps Save v5 canonical Chinese & free of any language key
+                FString SaveErr;
+                if (!Story->SaveToDisk(&SaveErr))
+                {
+                    QAFail(FString::Printf(TEXT("v34_en_resave_failed err=%s"), *SaveErr));
+                    return;
+                }
+                FString ResavedRaw;
+                if (!FFileHelper::LoadFileToString(ResavedRaw, *QaSavePath)
+                    || ResavedRaw.Contains(TEXT("\"language\""))
+                    || !ResavedRaw.Contains(TEXT("玻意耳双缸均压解锁")) // i18n-skip
+                    || !ResavedRaw.Contains(TEXT("91.4 MHz · 旧港气象 // 过境窗口"))) // i18n-skip
+                {
+                    QAFail(TEXT("v34_en_resave_corrupted_canonical_fields"));
+                    return;
+                }
+                IFileManager::Get().Delete(*QaSavePath, false, true, true);
+
                 Story->DiscoverUvClue(TEXT("uv_nursery"));
                 Story->TryDeducePair(TEXT("c_duplex"), TEXT("c_tape"));
                 Story->TryDeducePair(TEXT("c_board"), TEXT("c_0017"));
@@ -3283,6 +3343,14 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 Story->SetCurrentRoom(TEXT("antenna"));
                 QASetLockedCam(FVector(935.f, 0.f, 128.f), FVector(1220.f, 0.f, 138.f));
                 Story->OpenOrbitDockConsole();
+                // Physics sanity guard: at initial +600m/+1200m, RCS must reject large radial offset and Lock must reject!
+                Story->OrbitDockFineTrim();
+                Story->OrbitDockConfirmLock();
+                if (Story->GetOrbitDockState().bSolved || Story->GetOrbitDockState().IsInDockingGate())
+                {
+                    QAFail(TEXT("cxnav_rcs_or_lock_accepted_out_of_corridor"));
+                    return;
+                }
                 Story->OrbitDockRetrograde();
                 Story->OrbitDockRetrograde();
                 HudWidget->RebuildDynamicSections();
@@ -3302,11 +3370,12 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 UserPrefs.SubtitleSizeMode = 1;
                 OpenPropInspect(EAftertoneInspectProp::CopperSeal);
                 ApplyCopperRubDelta(0.55f);
+                // Pass canonical Chinese so live hot-switching translates echo dynamically at render time!
                 OnAcousticEchoTriggered(
-                    ALOC(TEXT("00:17 铅铜盘齿轮残响")),
-                    ALOC(TEXT("（站时 00:17，货运升降机钢缆发出最后一声闷响，铅铜盘边缘咬下深齿痕——六份儿童呼吸面罩正由梁秋亲手送往第七苗圃。）")),
+                    TEXT("00:17 铅铜盘齿轮残响"),
+                    TEXT("（站时 00:17，货运升降机钢缆发出最后一声闷响，铅铜盘边缘咬下深齿痕——六份儿童呼吸面罩正由梁秋亲手送往第七苗圃。）"),
                     TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
-                HudWidget->PushToast(ALOC(TEXT("铅铜盘拓印进行中 · 空间声学残响与提示自动顺排避让")));
+                HudWidget->PushToast(TEXT("铅铜盘拓印进行中 · 空间声学残响与提示自动顺排避让"));
                 HudWidget->RebuildDynamicSections();
                 QAStage = 5;
                 QAStageTimer = 0.f;
@@ -3339,6 +3408,14 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 Story->CommitArmedDecision(TEXT("relay"));
                 Story->SetFlag(TEXT("publicBroadcast"));
                 Story->CommitArmedDecision(TEXT("depart"));
+                // First pause on Ending Film overlay so we audit EpilogueText for 0 CJK leaks BEFORE skipping film!
+                HudWidget->RebuildDynamicSections();
+                QAStage = 7;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 7 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("16a_en_ending_film"))) return;
                 SkipEndingFilm();
                 if (!Story->GetEndingReport().bFullEvidenceVerified)
                 {
@@ -3346,23 +3423,38 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                     return;
                 }
                 HudWidget->RebuildDynamicSections();
-                QAStage = 7;
-                QAStageTimer = 0.f;
-            }
-            else if (QAStage == 7 && QAStageTimer >= 0.55f)
-            {
-                if (!RunStageAudits(TEXT("16_en_ending_full_forensics"), true)) return;
-                QATakeShot(TEXT("16_en_ending_full_forensics"));
                 QAStage = 8;
                 QAStageTimer = 0.f;
             }
-            else if (QAStage == 8 && QAStageTimer >= 0.25f)
+            else if (QAStage == 8 && QAStageTimer >= 0.55f)
             {
-                // Live zero-restart roundtrip check: EN -> ZH -> EN, then let Slate lay out on next tick!
+                if (!RunStageAudits(TEXT("16_en_ending_full_forensics"), true)) return;
+                QATakeShot(TEXT("16_en_ending_full_forensics"));
+                QAStage = 9;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 9 && QAStageTimer >= 0.25f)
+            {
+                // Multi-frame live zero-restart hot-switch: EN -> ZH (wait real layout frames to audit ZH!) -> EN
                 SetLanguage(TEXT("zh-CN"), false);
                 if (FAftertoneLoc::IsEnglish())
                 {
                     QAFail(TEXT("hotswitch_to_zh_failed"));
+                    return;
+                }
+                QAStage = 10;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 10 && QAStageTimer >= 0.40f)
+            {
+                const FAftertoneHudRectAuditResult ZhRA = HudWidget->AuditVisibleHudOverlaps();
+                const FAftertoneCjkAuditResult ZhCA = HudWidget->AuditVisibleCjkLeaks();
+                UE_LOG(LogTemp, Display, TEXT("[QA_V40_EN_AUDIT] stage=17a_zh_hotswitch_frame rect_checked=%d overlaps=%d oob=%d zh_cjk_widgets=%d"),
+                    ZhRA.CheckedCount, ZhRA.OverlapCount, ZhRA.OutOfBoundsCount, ZhCA.LeakedCount);
+                if (ZhRA.CheckedCount < 4 || ZhRA.OverlapCount > 0 || ZhRA.OutOfBoundsCount > 0 || ZhCA.LeakedCount <= 0)
+                {
+                    QAFail(FString::Printf(TEXT("17a_zh_hotswitch_fail checked=%d overlap=%d oob=%d zh_cjk=%d"),
+                        ZhRA.CheckedCount, ZhRA.OverlapCount, ZhRA.OutOfBoundsCount, ZhCA.LeakedCount));
                     return;
                 }
                 SetLanguage(TEXT("en"), false);
@@ -3371,19 +3463,19 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                     QAFail(TEXT("hotswitch_back_to_en_failed"));
                     return;
                 }
-                QAStage = 9;
+                QAStage = 11;
                 QAStageTimer = 0.f;
             }
-            else if (QAStage == 9 && QAStageTimer >= 0.35f)
+            else if (QAStage == 11 && QAStageTimer >= 0.40f)
             {
                 if (!RunStageAudits(TEXT("17_en_hotswitch_roundtrip"), true)) return;
                 QAPass(FString::Printf(
-                    TEXT("en_entries=%d stages_audited=17 overlap_count=0 oob=0 cjk_leaks=0 gold_badge=1 hotswitch_roundtrip=1"),
+                    TEXT("en_entries=%d stages_audited=18 v34_save_roundtrip=1 cxnav_gate_guard=1 ending_film_checked=1 overlap_count=0 oob=0 cjk_leaks=0 gold_badge=1 hotswitch_multiframe=1"),
                     FAftertoneLoc::GetLoadedEntryCount()));
-                QAStage = 10;
+                QAStage = 12;
                 QAStageTimer = 0.f;
             }
-            else if (QAStage == 10 && QAStageTimer >= 0.30f)
+            else if (QAStage == 12 && QAStageTimer >= 0.30f)
             {
                 QAFinish();
             }

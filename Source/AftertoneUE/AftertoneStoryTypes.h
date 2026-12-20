@@ -473,11 +473,20 @@ struct FAftertoneOrbitDockState
     UPROPERTY(BlueprintReadOnly)
     bool bWarn = false;
 
-    // Close-range LVLH state (420 km LEO, n ≈ 0.00113 rad/s):
+    // Close-range LVLH state (420 km LEO, n = 0.00113 rad/s, explicit x250 orbital time-warp):
     // - RelAltitudeKm * 100 = radial offset DeltaR in meters (starts +600 m higher -> slower secular rate, drifts further back)
     // - PhaseDeg * (1200/18) = along-track relative range DeltaX in meters (starts +1200 m / 1.20 km)
-    // - Retrograde drops DeltaR (< 0 m) -> positive CW closing velocity v_rel = -1.5 * n * DeltaR -> closes DeltaX toward 0 m
-    // - Prograde raises DeltaR back toward 0 m, then RCS fine trim nulls into +/-25 m & <0.20 m/s docking gate!
+    // - CW closing velocity v_rel = -1.5 * n * DeltaR; exact integration: d(DeltaX)/dt = -v_rel * TimeWarpScale (x250)
+    // - RCS circularization requires BOTH |DeltaR| <= 250 m AND |DeltaX| <= 435 m capture corridor before braking into +/-25 m & <0.20 m/s!
+    static constexpr float OrbitalMeanMotionRadPerSec = 0.00113f;
+    static constexpr float MetersPerPhaseDeg = 1200.0f / 18.0f;
+    static constexpr float TimeWarpScale = 250.0f;
+    static constexpr float RcsMaxRadialMeters = 250.0f;
+    static constexpr float RcsMaxAlongTrackMeters = 435.0f;
+    static constexpr float GateMaxRadialMeters = 25.0f;
+    static constexpr float GateMaxAlongTrackMeters = 25.0f;
+    static constexpr float GateMaxVelocityMps = 0.20f;
+
     UPROPERTY(BlueprintReadOnly)
     float RelAltitudeKm = 6.0f;
 
@@ -497,8 +506,19 @@ struct FAftertoneOrbitDockState
     FString StatusText;
 
     float GetRadialOffsetMeters() const { return RelAltitudeKm * 100.0f; }
-    float GetAlongTrackMeters() const { return PhaseDeg * (1200.0f / 18.0f); }
-    float GetRelativeVelocityMps() const { return -1.5f * 0.00113f * GetRadialOffsetMeters(); }
+    float GetAlongTrackMeters() const { return PhaseDeg * MetersPerPhaseDeg; }
+    float GetRelativeVelocityMps() const { return -1.5f * OrbitalMeanMotionRadPerSec * GetRadialOffsetMeters(); }
+    bool IsInRcsCaptureCorridor() const
+    {
+        return FMath::Abs(GetRadialOffsetMeters()) <= RcsMaxRadialMeters
+            && FMath::Abs(GetAlongTrackMeters()) <= RcsMaxAlongTrackMeters;
+    }
+    bool IsInDockingGate() const
+    {
+        return FMath::Abs(GetRadialOffsetMeters()) <= GateMaxRadialMeters
+            && FMath::Abs(GetAlongTrackMeters()) <= GateMaxAlongTrackMeters
+            && FMath::Abs(GetRelativeVelocityMps()) < GateMaxVelocityMps;
+    }
 };
 
 // NUR-07 // A1 Obra-Dinn-Style Seventh Nursery Environmental Identification & Sling Weight Deduction (V2.0)

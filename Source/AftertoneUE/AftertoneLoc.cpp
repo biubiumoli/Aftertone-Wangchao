@@ -19,42 +19,109 @@ static bool GbUserExplicitLangChange = false;
 static bool GbEnTableLoaded = false;
 static TMap<FString, FString> GEnTable;
 
-// Load-time printf specifier extractor so a hand-edited NonUFS en.json can never trigger format-string UB in Shipping.
-static TArray<FString> ExtractPrintfSpecs(const FString& Str)
+// Strict printf format parser: rejects dynamic '*' width/precision, '%n', and any malformed/unrecognized '%' directive.
+// Returns true iff EVERY '%' in Str is either '%%' or a valid conversion directive; fills OutArgSpecs with canonical
+// "(length_mod + conversion_type)" tokens for strict cross-language ABI parity before calling GET_TYPED_VARARGS_RESULT.
+static bool TryParsePrintfFormat(const FString& Str, TArray<FString>& OutArgSpecs)
 {
-    TArray<FString> Specs;
+    OutArgSpecs.Reset();
     const int32 Len = Str.Len();
     for (int32 i = 0; i < Len; ++i)
     {
         if (Str[i] != TEXT('%')) continue;
-        if (i + 1 < Len && Str[i + 1] == TEXT('%'))
+        if (i + 1 >= Len)
         {
-            Specs.Add(TEXT("%%"));
+            return false; // Dangling trailing '%'
+        }
+        if (Str[i + 1] == TEXT('%'))
+        {
             ++i;
             continue;
         }
+
         int32 j = i + 1;
-        while (j < Len && (Str[j] == TEXT('-') || Str[j] == TEXT('+') || Str[j] == TEXT('0') || Str[j] == TEXT(' ') || Str[j] == TEXT('#'))) ++j;
-        while (j < Len && ((Str[j] >= TEXT('0') && Str[j] <= TEXT('9')) || Str[j] == TEXT('*'))) ++j;
+        // Flags
+        while (j < Len && (Str[j] == TEXT('-') || Str[j] == TEXT('+') || Str[j] == TEXT('0') || Str[j] == TEXT(' ') || Str[j] == TEXT('#')))
+        {
+            ++j;
+        }
+        // Width (explicitly reject dynamic '*')
+        if (j < Len && Str[j] == TEXT('*')) return false;
+        while (j < Len && Str[j] >= TEXT('0') && Str[j] <= TEXT('9'))
+        {
+            ++j;
+        }
+        // Precision (explicitly reject dynamic '*')
         if (j < Len && Str[j] == TEXT('.'))
         {
             ++j;
-            while (j < Len && ((Str[j] >= TEXT('0') && Str[j] <= TEXT('9')) || Str[j] == TEXT('*'))) ++j;
-        }
-        while (j < Len && (Str[j] == TEXT('l') || Str[j] == TEXT('h') || Str[j] == TEXT('z') || Str[j] == TEXT('t'))) ++j;
-        if (j < Len)
-        {
-            const TCHAR C = Str[j];
-            if (C == TEXT('d') || C == TEXT('i') || C == TEXT('u') || C == TEXT('o') || C == TEXT('x') || C == TEXT('X')
-                || C == TEXT('f') || C == TEXT('F') || C == TEXT('e') || C == TEXT('E') || C == TEXT('g') || C == TEXT('G')
-                || C == TEXT('c') || C == TEXT('s') || C == TEXT('p'))
+            if (j < Len && Str[j] == TEXT('*')) return false;
+            while (j < Len && Str[j] >= TEXT('0') && Str[j] <= TEXT('9'))
             {
-                Specs.Add(FString(1, &C));
-                i = j;
+                ++j;
             }
         }
+        // Length modifiers: hh, h, ll, l, z, t, j
+        FString LenMod;
+        if (j < Len)
+        {
+            const TCHAR L0 = Str[j];
+            if (L0 == TEXT('l') || L0 == TEXT('h'))
+            {
+                LenMod.AppendChar(L0);
+                ++j;
+                if (j < Len && Str[j] == L0)
+                {
+                    LenMod.AppendChar(L0);
+                    ++j;
+                }
+            }
+            else if (L0 == TEXT('z') || L0 == TEXT('t') || L0 == TEXT('j'))
+            {
+                LenMod.AppendChar(L0);
+                ++j;
+            }
+        }
+        if (j >= Len)
+        {
+            return false; // Truncated directive
+        }
+        const TCHAR Conv = Str[j];
+        // Explicitly reject '%n' and any unknown conversion specifier
+        const bool bValidConv =
+            Conv == TEXT('d') || Conv == TEXT('i') || Conv == TEXT('u') || Conv == TEXT('o') || Conv == TEXT('x') || Conv == TEXT('X')
+            || Conv == TEXT('f') || Conv == TEXT('F') || Conv == TEXT('e') || Conv == TEXT('E') || Conv == TEXT('g') || Conv == TEXT('G')
+            || Conv == TEXT('a') || Conv == TEXT('A') || Conv == TEXT('c') || Conv == TEXT('s') || Conv == TEXT('p');
+        if (!bValidConv)
+        {
+            return false;
+        }
+        FString Token = LenMod;
+        Token.AppendChar(Conv);
+        OutArgSpecs.Add(MoveTemp(Token));
+        i = j;
     }
-    return Specs;
+    return true;
+}
+
+static bool TryParseSupportedLanguageCode(const FString& InCode, EAftertoneLanguage& OutLang)
+{
+    FString Lower = InCode;
+    Lower.TrimStartAndEndInline();
+    Lower.ToLowerInline();
+    if (Lower == TEXT("en") || Lower == TEXT("en-us") || Lower == TEXT("en_us")
+        || Lower == TEXT("en-gb") || Lower == TEXT("en_gb") || Lower == TEXT("english"))
+    {
+        OutLang = EAftertoneLanguage::En;
+        return true;
+    }
+    if (Lower == TEXT("zh") || Lower == TEXT("zh-cn") || Lower == TEXT("zh_cn")
+        || Lower == TEXT("zh-hans") || Lower == TEXT("chinese"))
+    {
+        OutLang = EAftertoneLanguage::ZhCN;
+        return true;
+    }
+    return false;
 }
 
 static FString NormalizeCanonicalLookup(const FString& In)
@@ -68,7 +135,7 @@ static FString NormalizeCanonicalLookup(const FString& In)
           TEXT("用 500 V 直流兆欧表查出 C 支路因潮湿盐雾与碳化爬电击穿、对地绝缘跌至 0.2 MΩ 并拉闸隔离，随后按直流功率公式 I = P / 48V 减载至 25.0 A（1200 W ≤ 1440 W）稳定合闸。封存货台携 00:17 铜盘从井下轰鸣升起。") },
         { TEXT("开普勒轨道交会完成"), TEXT("LVLH 近距交会靠泊锁定") },
         { TEXT("先发逆向脉冲令潮汛号降入低轨追平相位，再发顺向脉冲抬轨锁速，270° 落地窗外潮汛号实景逼近并转亮对接绿灯。"),
-          TEXT("先发逆轨降高微调令潮汛号切入低轨加速追近沿轨距离，再发顺轨回升并用 RCS 制动精准锁入 ±25 m / < 0.2 m/s 靠泊门，270° 落地窗外潮汛号实景逼近并转亮对接绿灯。") },
+          TEXT("在 420 km 轨道近距 LVLH 交会走廊内，先发逆轨脉冲令潮汛号径向降高加速追近 1.2 km 相对距离，再顺轨回升并以 RCS 制动圆化锁入 ±25 m / < 0.2 m/s 靠泊门，窗外船灯转绿。") },
         { TEXT("爬越上层维修通风管绕过封锁主门后，在 ECLSS-07 配出 21% O2 / N2 缓冲 / LiOH 低 CO2 呼吸窗，并手敲三短一长让小穗亲手拉开了苗圃门栓。"),
           TEXT("爬越上层维修通风管绕过封锁主门后，在 ECLSS-07 配出 21% O2 / N2 缓冲并投入密闭舱一次性应急 LiOH 吸附备用罐（主站常年靠再生式分子筛循环），手敲三短一长让小穗亲手拉开了苗圃门栓。") },
         { TEXT("在 MAG/09 实机复录走带中保护了前 8.0 秒核心铁证，并精准按住 1kHz 覆写键脱敏后三段童声真名（只读源母盘仍完好封存）。东侧外环天线观景廊已解锁。"),
@@ -77,8 +144,14 @@ static FString NormalizeCanonicalLookup(const FString& In)
           TEXT("隔离区外缘的无人姿控系统上周刚按自动星历完成了最近一次定期近地抬轨（420 km），站内旋转离心环因此三年未曾衰减坠毁、仍在维持模拟重力。紧挨着的最后一栏是七天前签发的港务封存回收工单，取件人签着阿澄的名字。") },
         { TEXT("大厅货运组物资袋背面印着“应急干粮七吨”。梁秋按月划掉三十六格，最后三格旁注着“滤芯清洗再用”。太阳翼与蓄电池一直在撑着空气再生和冷眠维持。"),
           TEXT("大厅货运组物资袋背面印着“应急干粮七吨”。梁秋按月划掉三十六格，最后三格旁注着“再生分子筛滤芯清洗再用”。主站三年靠太阳翼与再生式分子筛维持空气循环和冷眠，一次性应急 LiOH 吸附罐只留在密闭舱救急。") },
-        { TEXT("91.4 MHz · 旧港气象"), TEXT("91.4 MHz · 东海沿岸跨电离层漏播") },
+        { TEXT("91.4 MHz · 旧港气象"), TEXT("91.4 MHz · 东海近岸溢波") },
+        { TEXT("过境窗口"), TEXT("船员老式调频机 · 过境窗口") },
+        { TEXT("“……东海回收港，东北风四到五级，近地轨道过境窗口 00:12 至 00:21，请各转运站留意补给舱调度……”"),
+          TEXT("船员私带的老式调频机，每逢过境东海上空便能蹭收可穿透电离层的近岸港口民用调频溢波（88–108 MHz）——“……东海回收港，东北风四到五级，近地轨道过境窗口 00:12 至 00:21，请各转运站留意补给舱调度……”") },
         { TEXT("106.6 MHz · 00:17 残缺求救"), TEXT("106.6 MHz · 私改民频中继") },
+        { TEXT("请不要报零"), TEXT("00:17 残缺求救 · 请不要报零") },
+        { TEXT("“……这里是第七苗圃……六个……请不要报零……”（信号在第 17 分钟断裂）"),
+          TEXT("（站内工程师私改民频应急残缺中继）“……这里是第七苗圃……六个……请不要报零……”（信号在第 17 分钟断裂）") },
     };
     for (const auto& Entry : LegacyV34Map)
     {
@@ -137,13 +210,17 @@ bool FAftertoneLoc::EnsureLoaded(bool bForceReload)
         FString Val;
         if (Pair.Value.IsValid() && Pair.Value->TryGetString(Val))
         {
-            const TArray<FString> KeySpecs = ExtractPrintfSpecs(Pair.Key);
-            const TArray<FString> ValSpecs = ExtractPrintfSpecs(Val);
-            if (KeySpecs.Num() > 0 && KeySpecs != ValSpecs)
+            TArray<FString> KeySpecs, ValSpecs;
+            const bool bKeyIsFmt = TryParsePrintfFormat(Pair.Key, KeySpecs) && KeySpecs.Num() > 0;
+            if (bKeyIsFmt)
             {
-                ++RejectedBadFmt;
-                UE_LOG(LogTemp, Warning, TEXT("[AftertoneLoc] Rejected mismatched printf specifiers for key: %s"), *Pair.Key.Left(60));
-                continue;
+                const bool bValIsFmt = TryParsePrintfFormat(Val, ValSpecs);
+                if (!bValIsFmt || KeySpecs != ValSpecs)
+                {
+                    ++RejectedBadFmt;
+                    UE_LOG(LogTemp, Warning, TEXT("[AftertoneLoc] Rejected unsafe/mismatched printf specifiers for key: %s"), *Pair.Key.Left(60));
+                    continue;
+                }
             }
             GEnTable.Add(Pair.Key, MoveTemp(Val));
         }
@@ -168,11 +245,16 @@ void FAftertoneLoc::ApplyCliLanguageOverrideIfPresent()
     FString CliLang;
     if (FParse::Value(FCommandLine::Get(), TEXT("Lang="), CliLang))
     {
-        CliLang.TrimStartAndEndInline();
-        if (!CliLang.IsEmpty())
+        EAftertoneLanguage ParsedLang = EAftertoneLanguage::ZhCN;
+        if (TryParseSupportedLanguageCode(CliLang, ParsedLang))
         {
             GbCliLangOverride = true;
-            SetLanguageFromCode(CliLang);
+            SetLanguage(ParsedLang);
+        }
+        else
+        {
+            UE_LOG(LogTemp, Warning, TEXT("[AftertoneLoc] Ignoring unsupported -Lang='%s'; keeping active preference '%s'."),
+                *CliLang, *GetLanguageCode());
         }
     }
 }
@@ -276,7 +358,18 @@ FString FAftertoneLoc::T(const FString& ZhSource)
 FString VARARGS FAftertoneLoc::Fmt(const TCHAR* ZhFmt, ...)
 {
     if (!ZhFmt || !*ZhFmt) return FString();
-    const FString ResolvedFmt = T(ZhFmt);
+    FString ResolvedFmt = T(ZhFmt);
+    if (ResolvedFmt != ZhFmt)
+    {
+        TArray<FString> SrcSpecs, DstSpecs;
+        const bool bSrcOk = TryParsePrintfFormat(FString(ZhFmt), SrcSpecs);
+        const bool bDstOk = TryParsePrintfFormat(ResolvedFmt, DstSpecs);
+        if (!bSrcOk || !bDstOk || SrcSpecs != DstSpecs)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("[AftertoneLoc] Runtime Fmt fallback to canonical source due to unsafe format string: %s"), *ResolvedFmt.Left(60));
+            ResolvedFmt = ZhFmt;
+        }
+    }
 
     constexpr int32 StackBufSize = 1024;
     TCHAR StackBuf[StackBufSize];
