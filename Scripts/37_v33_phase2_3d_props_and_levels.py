@@ -37,6 +37,7 @@ LIB = ue.EditorAssetLibrary
 TOOLS = ue.AssetToolsHelpers.get_asset_tools()
 MAT_ED = ue.MaterialEditingLibrary
 LEVELS = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+UNREAL_ED = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
 ACTORS = ue.get_editor_subsystem(ue.EditorActorSubsystem)
 
 
@@ -320,19 +321,30 @@ def build_solid_emissive_mat(mat_path: str, base_rgb, em_rgb, rough=0.15, metal=
     return mat
 
 
+def load_verified_level(map_path: str):
+    ok = LEVELS.load_level(map_path)
+    require(bool(ok), f"LEVELS.load_level failed for {map_path}")
+    world = UNREAL_ED.get_editor_world() if UNREAL_ED else None
+    require(world is not None, f"Editor world null after loading {map_path}")
+    pkg_name = str(world.get_outer().get_path_name())
+    require(pkg_name == map_path, f"Loaded world package mismatch: expected {map_path}, got {pkg_name}")
+
+
 def clear_v33_actors():
     removed = 0
     for a in list(ACTORS.get_all_level_actors()):
         lbl = a.get_actor_label()
         if lbl.startswith("V33_"):
-            ACTORS.destroy_actor(a)
+            require(bool(ACTORS.destroy_actor(a)), f"Failed to destroy existing actor {lbl}")
             removed += 1
     return removed
 
 
-def spawn_sm(label: str, mesh, loc, rot=(0, 0, 0), scale=(1, 1, 1), movable=False, cast_shadow=True,
+def spawn_sm(label: str, mesh, loc, rot=(0, 0, 0), scale=(1, 1, 1), movable=False, cast_shadow=False,
              hidden=False, override_mat=None):
-    a = ACTORS.spawn_actor_from_class(ue.StaticMeshActor, ue.Vector(*loc), ue.Rotator(*rot))
+    # Explicit roll/pitch/yaw keyword args prevent positional Rotator axis mixups in UE Python!
+    ue_rot = ue.Rotator(roll=float(rot[0]), pitch=float(rot[1]), yaw=float(rot[2]))
+    a = ACTORS.spawn_actor_from_class(ue.StaticMeshActor, ue.Vector(*loc), ue_rot)
     require(a is not None, f"Failed to spawn {label}")
     a.set_actor_label(label)
     a.tags = [ue.Name(label)]
@@ -351,7 +363,7 @@ def spawn_sm(label: str, mesh, loc, rot=(0, 0, 0), scale=(1, 1, 1), movable=Fals
 
 
 def spawn_point_light(label: str, loc, rgb, intensity, atten_radius, cast_shadows=False):
-    a = ACTORS.spawn_actor_from_class(ue.PointLight, ue.Vector(*loc), ue.Rotator(0, 0, 0))
+    a = ACTORS.spawn_actor_from_class(ue.PointLight, ue.Vector(*loc), ue.Rotator(roll=0.0, pitch=0.0, yaw=0.0))
     require(a is not None, f"Failed to spawn point light {label}")
     a.set_actor_label(label)
     a.tags = [ue.Name(label)]
@@ -398,7 +410,7 @@ def main():
         "v33fluidcyan": build_solid_emissive_mat(f"{V33_MAT}/M_V33_FluidCyan", (0.06, 0.66, 0.84), (0.08, 0.68, 0.96), 0.14, 0.05),
         "v33fluidamber": build_solid_emissive_mat(f"{V33_MAT}/M_V33_FluidAmber", (0.86, 0.48, 0.10), (0.85, 0.42, 0.08), 0.16, 0.05),
         "v33fluidgreen": build_solid_emissive_mat(f"{V33_MAT}/M_V33_FluidGreen", (0.08, 0.78, 0.44), (0.06, 0.56, 0.28), 0.16, 0.05),
-        "v33electricarc": build_solid_emissive_mat(f"{V33_MAT}/M_V33_ElectricArc", (0.68, 0.92, 1.0), (1.05, 2.55, 4.60), 0.05, 0.0),
+        "v33electricarc": build_solid_emissive_mat(f"{V33_MAT}/M_V33_ElectricArc", (0.68, 0.92, 1.0), (0.62, 1.55, 2.90), 0.05, 0.0),
         "v33needlered": build_solid_emissive_mat(f"{V33_MAT}/M_V33_NeedleRed", (0.94, 0.10, 0.06), (0.52, 0.04, 0.02), 0.24, 0.12),
         "v33beaconoff": build_solid_emissive_mat(f"{V33_MAT}/M_V33_BeaconOff", (0.10, 0.12, 0.14), (0.02, 0.02, 0.02), 0.42, 0.35),
         "v33beacongreen": build_solid_emissive_mat(f"{V33_MAT}/M_V33_BeaconGreen", (0.10, 0.88, 0.48), (0.12, 1.45, 0.64), 0.18, 0.05),
@@ -439,22 +451,22 @@ def main():
     # =========================================================================
     # 5A. L_Act1_Wangchao: Dual-Bay Cell Interlock + Lock Beacons + Tape Deck Reels
     # =========================================================================
-    LEVELS.load_level("/Game/Maps/L_Act1_Wangchao")
+    load_verified_level("/Game/Maps/L_Act1_Wangchao")
     rem_a1 = clear_v33_actors()
 
-    # Dual-bay titanium slot housing flush on DistributorBase front face (X=130, Y=20, Z=74, faces -X)
+    # Dual-bay titanium slot housing flush on DistributorBase front face (X=130, Y=20, Z=74, faces -X; cast_shadow=False -> 0 VSM cost)
     spawn_sm("V33_Dist_SlotHousing", meshes["SM_V33_DistSlotHousing"],
-             loc=(126.0, 20.0, 74.0), rot=(0.0, 0.0, 0.0), movable=False, cast_shadow=True)
+             loc=(126.0, 20.0, 74.0), rot=(0.0, 0.0, 0.0), movable=False, cast_shadow=False)
     # Animated 3D maintenance power cell cartridge (starts poised in front of slots; hidden until cell flag or active!)
     spawn_sm("V33_Dist_CellProp", meshes["SM_V33_MaintCell"],
              loc=(96.0, 20.0, 68.0), rot=(0.0, 0.0, 0.0), movable=True, cast_shadow=False, hidden=True)
     # Crimson bulkhead lock beacons above Clinic door (Y=-155) & Lift door (Y=+195) — hidden until opposite wing locks!
-    # Pitch=+90 rotates +Z dome straight out toward -X facing player!
+    # Explicit (roll=0, pitch=+90, yaw=0) maps local +Z dome straight out toward -X facing the player!
     spawn_sm("V33_Dist_LockBeacon_Clinic", meshes["SM_V33_LockBeacon"],
-             loc=(428.0, -155.0, 252.0), rot=(90.0, 0.0, 0.0), scale=(1.15, 1.15, 1.15),
+             loc=(428.0, -155.0, 252.0), rot=(0.0, 90.0, 0.0), scale=(1.15, 1.15, 1.15),
              movable=True, cast_shadow=False, hidden=True)
     spawn_sm("V33_Dist_LockBeacon_Lift", meshes["SM_V33_LockBeacon"],
-             loc=(428.0, 195.0, 252.0), rot=(90.0, 0.0, 0.0), scale=(1.15, 1.15, 1.15),
+             loc=(428.0, 195.0, 252.0), rot=(0.0, 90.0, 0.0), scale=(1.15, 1.15, 1.15),
              movable=True, cast_shadow=False, hidden=True)
     spawn_point_light("V33_Dist_LockLight_Clinic", (402.0, -155.0, 246.0), (1.0, 0.14, 0.08), 0.0, 320.0, cast_shadows=False)
     spawn_point_light("V33_Dist_LockLight_Lift", (402.0, 195.0, 246.0), (1.0, 0.14, 0.08), 0.0, 320.0, cast_shadows=False)
@@ -483,12 +495,12 @@ def main():
     # =========================================================================
     # 5B. L_Medical_Lower: HYD/04 3D Twin-Cylinder Rig + Fluid Columns + Gauges + Needles + Lock Beacon
     # =========================================================================
-    LEVELS.load_level("/Game/Maps/L_Medical_Lower")
+    load_verified_level("/Game/Maps/L_Medical_Lower")
     rem_m3 = clear_v33_actors()
 
-    # Mounted flush on HydBench tabletop (Z=104cm) directly in front of HYD/04 wall (Y=286, faces -Y!)
+    # Mounted flush on HydBench tabletop (Z=104cm) directly in front of HYD/04 wall (Y=286, faces -Y; cast_shadow=False -> 0 VSM cost)
     spawn_sm("V33_Hyd_TwinRig", meshes["SM_V33_HydTwinRig"],
-             loc=(-600.0, 286.0, 104.0), rot=(0.0, 0.0, 0.0), movable=False, cast_shadow=True)
+             loc=(-600.0, 286.0, 104.0), rot=(0.0, 0.0, 0.0), movable=False, cast_shadow=False)
 
     # 3 Sight-glass glowing fluid columns (pivot at base Z=112.6cm; height scales 0..0.44m!)
     # Screen Left = +X (Main 20L at -566), Center = Sub 60L at -600, Screen Right = -X (Bypass 20L at -634)
@@ -528,13 +540,13 @@ def main():
     # =========================================================================
     # 5C. L_Relay_Upper: PWR/06 4-Lug Copper Busbar + 4 Knife Switches + Megohmmeter Probe + Blue Arc
     # =========================================================================
-    LEVELS.load_level("/Game/Maps/L_Relay_Upper")
+    load_verified_level("/Game/Maps/L_Relay_Upper")
     rem_m4 = clear_v33_actors()
 
-    # Open 4-lug copper busbar cabinet centered at (-620, 268, 151), facing -Y!
+    # Open 4-lug copper busbar cabinet centered at (-620, 268, 151), facing -Y (cast_shadow=False -> 0 VSM cost)!
     # Raised +17cm so all 4 knife switches AND the foreground yellow megohmmeter sit 100% ABOVE the bottom HUD bar!
     spawn_sm("V33_Pwr_BusbarRig", meshes["SM_V33_PwrBusbarRig"],
-             loc=(-620.0, 268.0, 151.0), rot=(0.0, 0.0, 0.0), movable=False, cast_shadow=True)
+             loc=(-620.0, 268.0, 151.0), rot=(0.0, 0.0, 0.0), movable=False, cast_shadow=False)
 
     # 4 Pivoting copper knife switches (A/B/C/D left-to-right on screen: X = -586, -608.5, -631.5, -654)
     lug_xs = (-586.0, -608.5, -631.5, -654.0)

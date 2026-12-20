@@ -915,6 +915,15 @@ void AAftertoneClinicCharacter::BeginPlay()
         }
     }
 
+    if (bIsMedicalLowerLevel && Story)
+    {
+        // Snap HYD/04 visual liquid columns & analog needles cleanly on same-map F9 load (0 stale sweep!)
+        const FAftertonePressureState& P = Story->GetPressureState();
+        V33HydVisMainMPa = P.MainMPa;
+        V33HydVisSubMPa = P.SubMPa;
+        V33HydVisBypassMPa = P.BypassMPa;
+    }
+
     RefreshRoomRadio(true);
     RefreshAllInteractables(false, true);
     const FString StartupToast = Story ? Story->ConsumePendingStartupToast() : FString();
@@ -2591,18 +2600,24 @@ void AAftertoneClinicCharacter::HandleToggleRecLamp()
         return;
     }
     PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_rec_click"), 0.85f);
-    // v3.3 P1-4 fix: In Act 1, pressing [R] samples the looping evacuation broadcast while KEEPING REC ON
-    // so reaching Cen Yao in Clinic still triggers her "[1 / R] 关掉录音红灯" single-press promise cleanly!
-    if (bIsAct1Level && !Story->IsWalkthroughActive() && !Story->HasFlag(TEXT("broadcast_sample")))
+    // If Cen Yao's Clinic choice is waiting for [1 / R] to shut off recording and REC was already OFF, honor it in one press!
+    if (Story->HasActiveDialogue() && Story->GetActiveDialogue().bWaitingForRecLampToggle && !Story->IsRecLampOn())
     {
-        if (!Story->IsRecLampOn())
-        {
-            Story->ToggleRecLamp();
-        }
-        Story->VoiceprintSampleBroadcast();
+        Story->SelectChoice(TEXT("promise"));
         return;
     }
+    // Always preserve honest [R] REC toggle semantics (never swallow the switch!)
     Story->ToggleRecLamp();
+    // Broadcast breath sampling requires Act 1 public RADIO channel in Airlock/Commons where the looping broadcast plays (unmuted)!
+    const FName Room = Story->GetCurrentRoom();
+    const bool bBroadcastAudible = bIsAct1Level
+        && (Story->GetEarpieceMode() == EAftertoneEarpieceMode::Radio)
+        && (Room == TEXT("dock") || Room == TEXT("commons"))
+        && !Story->GetDuplexState().bMuted;
+    if (bBroadcastAudible && !Story->IsWalkthroughActive() && !Story->HasFlag(TEXT("broadcast_sample")))
+    {
+        Story->VoiceprintSampleBroadcast();
+    }
 }
 
 void AAftertoneClinicCharacter::HandleTogglePassInspect()
@@ -3718,6 +3733,11 @@ void AAftertoneClinicCharacter::TriggerContactMicWallPing()
     AcousticPingTimer = 1.05f;
 
     GetWorldTimerManager().ClearTimer(AcousticPingReplyTimer);
+    // Clear previous directional sonar reply immediately so air-swings & valve knocks never retain stale bearings!
+    PingReplySonarTimer = 0.f;
+    bPingReplyIsLiving = false;
+    PingReplyLabel.Empty();
+    ActivePingReplyWorldLoc = FVector::ZeroVector;
 
     if (!bHit)
     {
@@ -4043,6 +4063,11 @@ void AAftertoneClinicCharacter::InitPhase2VisualAndScreenSystems()
         WC->bAffectDynamicIndirectLighting = false;
         WC->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         WC->SetTwoSided(false);
+        if (Spec.ScreenId == TEXT("HYD04"))
+        {
+            // Dim legacy 2D HYD/04 wallboard behind the v3.3 3D twin-cylinder manifold to reduce double-signage clutter
+            WC->SetTintColorAndOpacity(FLinearColor(0.24f, 0.30f, 0.32f, 1.f));
+        }
         WC->RegisterComponent();
         WC->SetSlateWidget(SAftertoneHUD::CreateDiegeticScreenWidget(Spec.ScreenId, Story));
         WC->RequestRedraw();
@@ -4424,6 +4449,15 @@ void AAftertoneClinicCharacter::ApplyRestoredWorldState(FName RestoredRoom)
                 GetWorldTimerManager().SetTimer(ClinicAutoWakeTimer, this, &AAftertoneClinicCharacter::StartCenYaoAwakening, 1.2f, false);
             }
         }
+    }
+
+    if (bIsMedicalLowerLevel && Story)
+    {
+        // Snap HYD/04 visual liquid columns & analog needles cleanly on same-map F9 load (0 stale sweep!)
+        const FAftertonePressureState& P = Story->GetPressureState();
+        V33HydVisMainMPa = P.MainMPa;
+        V33HydVisSubMPa = P.SubMPa;
+        V33HydVisBypassMPa = P.BypassMPa;
     }
 
     RefreshRoomRadio(true);

@@ -418,6 +418,24 @@ private:
         bool bDepressActive = false;
         bool bHasDepressTimer = false;
         double DepressTimer = 90.0;
+
+        // v3.3 strictly optional in-progress puzzle state fields (100% backward compatible with v1..v5 saves)
+        bool bHasVoiceprintOffset = false;
+        float VoiceprintOffsetMs = -420.0f;
+
+        bool bHasHydState = false;
+        bool bHydBypassLeakOpen = true;
+        float HydMainMPa = 8.0f;
+        float HydSubMPa = 0.0f;
+        float HydBypassMPa = 2.0f;
+        int32 HydN2ChargesLeft = 2;
+
+        bool bHasPwrState = false;
+        bool bPwrFaultCut = false;
+        bool bPwrBreakerArmed = false;
+        int32 PwrSelectedFeed = -1;
+        int32 PwrProbedMask = 0;
+        TArray<int32> PwrBusAssign;
     };
     bool ParseSaveFileOnDisk(FParsedAftertoneSave& Out, FString* OutError = nullptr) const;
     void CommitParsedSaveSnapshot(const FParsedAftertoneSave& Parsed, bool bBroadcastAfterLoad);

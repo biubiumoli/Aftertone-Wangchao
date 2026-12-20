@@ -1105,14 +1105,7 @@ void UAftertoneStorySubsystem::OpenVoiceprintConsole()
     Voiceprint.bOpen = true;
     Voiceprint.bHasBroadcastSample = HasFlag(TEXT("broadcast_sample"));
     Voiceprint.bSolved = HasFlag(TEXT("voiceprint_matched")) || HasFlag(TEXT("tape"));
-    if (!Voiceprint.bSolved)
-    {
-        if (FMath::Abs(Voiceprint.OffsetMs) < 90.f)
-        {
-            Voiceprint.OffsetMs = -420.0f;
-        }
-    }
-    else
+    if (Voiceprint.bSolved)
     {
         Voiceprint.OffsetMs = 0.0f;
     }
@@ -3944,48 +3937,56 @@ bool UAftertoneStorySubsystem::JumpToTimelineBranch(FName BranchId)
     if (BranchId == TEXT("branch_act1_cell"))
     {
         // Divergence 1: Act 1 Commons right before single Maintenance Cell A/B fork!
+        // Keep Channel = NAME_None (and no shortwave flag) so BOTH Public (official) & Private (quiet / Chao Xun) paths remain 100% reachable!
         Route = NAME_None;
-        Channel = TEXT("official");
-        Flags.Append({ TEXT("cell"), TEXT("duplex"), TEXT("buoy"), TEXT("tape"), TEXT("voiceprint_matched"), TEXT("roster"), TEXT("shortwave") });
+        Channel = NAME_None;
+        Flags.Append({ TEXT("cell"), TEXT("duplex"), TEXT("buoy"), TEXT("tape"), TEXT("voiceprint_matched"), TEXT("roster") });
         Duplex.bSolved = true;
         Voiceprint.bSolved = true;
+        Voiceprint.OffsetMs = 0.0f;
+        Voiceprint.MatchCoherence = 1.0f;
         VisitedRooms.Append({ TEXT("dock"), TEXT("commons"), TEXT("quarters") });
         CurrentRoom = TEXT("commons");
-        PendingStartupToast = TEXT("航程回溯：潮汐大厅 · 单电芯抉择前（可直接面对主配电台选择 A 路医疗或 B 路升降井）");
-        RecordJournal(TEXT("cell"), TEXT("唯一一块维护电芯"), TEXT("已完成 COM/02 回线核验与宿舍声纹叠合，站在潮汐大厅主配电台前准备做出不可逆的 A/B 供电抉择。"));
+        PendingStartupToast = TEXT("航程回溯：潮汐大厅 · 单电芯抉择前（可先在南侧全景窗自由选公开线/私线，再于主配电台抉择 A/B 路）");
+        RecordJournal(TEXT("cell"), TEXT("唯一一块维护电芯"), TEXT("已完成 COM/02 回线核验与宿舍声纹叠合，站在潮汐大厅可自由决定短波公开/私线去向及 A/B 供电分歧。"));
         OnRequestTravel.Broadcast(TEXT("/Game/Maps/L_Act1_Wangchao"));
         return true;
     }
     if (BranchId == TEXT("branch_m3_hyd"))
     {
-        // Divergence 2: M3 Tidal Pumps right before HYD/04 Boyle Equalization & Diverter A1/A2 fork!
+        // Divergence 2: M3 Tidal Pumps right before HYD/04 Boyle Equalization & Diverter A1/A2 fork (Endings 1/2/3)!
         Route = TEXT("medical");
         Channel = TEXT("official");
-        Flags.Append({ TEXT("cell"), TEXT("duplex"), TEXT("buoy"), TEXT("tape"), TEXT("voiceprint_matched"), TEXT("roster"), TEXT("awakened"), TEXT("cen"), TEXT("promise"), TEXT("line"), TEXT("chart"), TEXT("correctionCopy"), TEXT("valves_sealed") });
+        bChartCarbonLifted = true; // Keep 3D chart carbon state strictly consistent with chart + correctionCopy!
+        Flags.Append({ TEXT("cell"), TEXT("duplex"), TEXT("buoy"), TEXT("tape"), TEXT("voiceprint_matched"), TEXT("roster"), TEXT("shortwave"), TEXT("awakened"), TEXT("cen"), TEXT("promise"), TEXT("line"), TEXT("chart"), TEXT("correctionCopy"), TEXT("valves_sealed") });
         Duplex.bSolved = true;
         Voiceprint.bSolved = true;
+        Voiceprint.OffsetMs = 0.0f;
+        Voiceprint.MatchCoherence = 1.0f;
         PumpLeaksFixedMask = 0x5;
         bRecLampOn = false;
         VisitedRooms.Append({ TEXT("dock"), TEXT("commons"), TEXT("quarters"), TEXT("clinic"), TEXT("pumps") });
         CurrentRoom = TEXT("pumps");
-        PendingStartupToast = TEXT("航程回溯：潮汐泵房 · HYD/04 均压与储气分流阀抉择前（四只红轮阀已封堵，可直接操作 3D 双缸均压台）");
-        RecordJournal(TEXT("power"), TEXT("电芯交给活人"), TEXT("已唤醒低温诊疗室岑遥并封死泵房两处漏汽手轮阀，面对 HYD/04 均压台与分流阀抉择。"));
+        PendingStartupToast = TEXT("航程回溯：潮汐泵房 · HYD/04 均压与分流阀抉择前（支持 A1/A2 结局 1–3；如需私线气瓶请从第一幕分歧点切入）");
+        RecordJournal(TEXT("power"), TEXT("电芯交给活人"), TEXT("已唤醒低温诊疗室岑遥、揭开病历夹 00:17 底联并封死泵房两处漏汽手轮阀，面对 HYD/04 均压台与分流阀抉择。"));
         OnRequestTravel.Broadcast(TEXT("/Game/Maps/L_Medical_Lower"));
         return true;
     }
-    // Divergence 3: M4 Voice Archive right before MAG/09 Master Tape & Channel A/B fork!
+    // Divergence 3: M4 Voice Archive right before MAG/09 Master Tape & Channel B1/B2 fork (Endings 4/5/6/7)!
     Route = TEXT("relay");
     Channel = TEXT("official");
-    Flags.Append({ TEXT("cell"), TEXT("duplex"), TEXT("buoy"), TEXT("tape"), TEXT("voiceprint_matched"), TEXT("roster"), TEXT("circuit"), TEXT("seal") });
+    Flags.Append({ TEXT("cell"), TEXT("duplex"), TEXT("buoy"), TEXT("tape"), TEXT("voiceprint_matched"), TEXT("roster"), TEXT("shortwave"), TEXT("circuit"), TEXT("seal") });
     Duplex.bSolved = true;
     Voiceprint.bSolved = true;
+    Voiceprint.OffsetMs = 0.0f;
+    Voiceprint.MatchCoherence = 1.0f;
     Circuit.bSolved = true;
     Circuit.bFaultCut = true;
     Circuit.bBreakerArmed = true;
     Circuit.BusAssign = { 1, 1, 0, 0 };
     VisitedRooms.Append({ TEXT("dock"), TEXT("commons"), TEXT("quarters"), TEXT("lift"), TEXT("archive") });
     CurrentRoom = TEXT("archive");
-    PendingStartupToast = TEXT("航程回溯：声纹档案库 · MAG/09 母盘与出站信道抉择前（升降井已复电、00:17 铜盘已拓印）");
+    PendingStartupToast = TEXT("航程回溯：声纹档案库 · MAG/09 母盘与出站信道抉择前（支持 B1/B2 结局 4–7；升降井已复电、铜盘已拓印）");
     RecordJournal(TEXT("circuit"), TEXT("重接货运母线"), TEXT("已完成 PWR/06 48V 减载合闸并拓印 00:17 铅铜盘，站在声纹档案库终端前决定最后一次长发射去向。"));
     OnRequestTravel.Broadcast(TEXT("/Game/Maps/L_Relay_Upper"));
     return true;
@@ -6295,6 +6296,27 @@ bool UAftertoneStorySubsystem::SaveToDisk(FString* OutError) const
     Root->SetBoolField(TEXT("depressurizeActive"), bDepressurizeActive);
     Root->SetNumberField(TEXT("depressurizeTimer"), DepressurizeTimer);
 
+    // v3.3 strictly optional in-progress puzzle state fields (Save v5 schema stays 100% backward compatible!)
+    Root->SetNumberField(TEXT("voiceprintOffsetMs"), Voiceprint.OffsetMs);
+    Root->SetBoolField(TEXT("hydBypassLeakOpen"), Pressure.bBypassLeakOpen);
+    Root->SetNumberField(TEXT("hydMainMpa"), Pressure.MainMPa);
+    Root->SetNumberField(TEXT("hydSubMpa"), Pressure.SubMPa);
+    Root->SetNumberField(TEXT("hydBypassMpa"), Pressure.BypassMPa);
+    Root->SetNumberField(TEXT("hydN2ChargesLeft"), Pressure.N2ChargesLeft);
+    Root->SetBoolField(TEXT("pwrFaultCut"), Circuit.bFaultCut);
+    Root->SetBoolField(TEXT("pwrBreakerArmed"), Circuit.bBreakerArmed);
+    Root->SetNumberField(TEXT("pwrSelectedFeed"), Circuit.SelectedFeed);
+    Root->SetNumberField(TEXT("pwrProbedMask"), Circuit.ProbedMask);
+    {
+        TArray<TSharedPtr<FJsonValue>> BusArr;
+        for (int32 i = 0; i < 4; ++i)
+        {
+            const int32 V = Circuit.BusAssign.IsValidIndex(i) ? (Circuit.BusAssign[i] != 0 ? 1 : 0) : 1;
+            BusArr.Add(MakeShared<FJsonValueNumber>(V));
+        }
+        Root->SetArrayField(TEXT("pwrBusAssign"), BusArr);
+    }
+
     TArray<TSharedPtr<FJsonValue>> FlagArr;
     for (const FName& F : Flags)
     {
@@ -6553,6 +6575,112 @@ bool UAftertoneStorySubsystem::ParseSaveFileOnDisk(FParsedAftertoneSave& Out, FS
         }
         Out.bHasDepressTimer = true;
     }
+
+    // Strictly optional v3.3 in-progress puzzle states (missing in legacy v1..v5 saves -> fallback cleanly!)
+    if (Root->HasField(TEXT("voiceprintOffsetMs")))
+    {
+        double VpOff = -420.0;
+        if (!Root->TryGetNumberField(TEXT("voiceprintOffsetMs"), VpOff))
+        {
+            if (OutError) *OutError = TEXT("存档 voiceprintOffsetMs 类型损坏");
+            return false;
+        }
+        Out.VoiceprintOffsetMs = FMath::Clamp(static_cast<float>(VpOff), -600.0f, 600.0f);
+        Out.bHasVoiceprintOffset = true;
+    }
+
+    if (Root->HasField(TEXT("hydMainMpa")) || Root->HasField(TEXT("hydSubMpa"))
+        || Root->HasField(TEXT("hydBypassMpa")) || Root->HasField(TEXT("hydBypassLeakOpen"))
+        || Root->HasField(TEXT("hydN2ChargesLeft")))
+    {
+        double M = 8.0, S = 0.0, B = 2.0;
+        int32 N2 = 2;
+        bool bLeak = true;
+        if (Root->HasField(TEXT("hydMainMpa")) && !Root->TryGetNumberField(TEXT("hydMainMpa"), M))
+        {
+            if (OutError) *OutError = TEXT("存档 hydMainMpa 类型损坏");
+            return false;
+        }
+        if (Root->HasField(TEXT("hydSubMpa")) && !Root->TryGetNumberField(TEXT("hydSubMpa"), S))
+        {
+            if (OutError) *OutError = TEXT("存档 hydSubMpa 类型损坏");
+            return false;
+        }
+        if (Root->HasField(TEXT("hydBypassMpa")) && !Root->TryGetNumberField(TEXT("hydBypassMpa"), B))
+        {
+            if (OutError) *OutError = TEXT("存档 hydBypassMpa 类型损坏");
+            return false;
+        }
+        if (Root->HasField(TEXT("hydBypassLeakOpen")) && !Root->TryGetBoolField(TEXT("hydBypassLeakOpen"), bLeak))
+        {
+            if (OutError) *OutError = TEXT("存档 hydBypassLeakOpen 类型损坏");
+            return false;
+        }
+        if (Root->HasField(TEXT("hydN2ChargesLeft")) && !Root->TryGetNumberField(TEXT("hydN2ChargesLeft"), N2))
+        {
+            if (OutError) *OutError = TEXT("存档 hydN2ChargesLeft 类型损坏");
+            return false;
+        }
+        Out.bHasHydState = true;
+        Out.bHydBypassLeakOpen = bLeak;
+        Out.HydMainMPa = FMath::Clamp(static_cast<float>(M), 0.0f, 10.0f);
+        Out.HydSubMPa = FMath::Clamp(static_cast<float>(S), 0.0f, 10.0f);
+        Out.HydBypassMPa = FMath::Clamp(static_cast<float>(B), 0.0f, 10.0f);
+        Out.HydN2ChargesLeft = FMath::Clamp(N2, 0, 2);
+    }
+
+    if (Root->HasField(TEXT("pwrFaultCut")) || Root->HasField(TEXT("pwrBusAssign"))
+        || Root->HasField(TEXT("pwrSelectedFeed")) || Root->HasField(TEXT("pwrProbedMask"))
+        || Root->HasField(TEXT("pwrBreakerArmed")))
+    {
+        bool bCut = false, bArmed = false;
+        int32 Sel = -1, Mask = 0;
+        if (Root->HasField(TEXT("pwrFaultCut")) && !Root->TryGetBoolField(TEXT("pwrFaultCut"), bCut))
+        {
+            if (OutError) *OutError = TEXT("存档 pwrFaultCut 类型损坏");
+            return false;
+        }
+        if (Root->HasField(TEXT("pwrBreakerArmed")) && !Root->TryGetBoolField(TEXT("pwrBreakerArmed"), bArmed))
+        {
+            if (OutError) *OutError = TEXT("存档 pwrBreakerArmed 类型损坏");
+            return false;
+        }
+        if (Root->HasField(TEXT("pwrSelectedFeed")) && !Root->TryGetNumberField(TEXT("pwrSelectedFeed"), Sel))
+        {
+            if (OutError) *OutError = TEXT("存档 pwrSelectedFeed 类型损坏");
+            return false;
+        }
+        if (Root->HasField(TEXT("pwrProbedMask")) && !Root->TryGetNumberField(TEXT("pwrProbedMask"), Mask))
+        {
+            if (OutError) *OutError = TEXT("存档 pwrProbedMask 类型损坏");
+            return false;
+        }
+        Out.PwrBusAssign = { 1, 1, 1, 1 };
+        if (Root->HasField(TEXT("pwrBusAssign")))
+        {
+            const TArray<TSharedPtr<FJsonValue>>* BusArr = nullptr;
+            if (!Root->TryGetArrayField(TEXT("pwrBusAssign"), BusArr) || BusArr->Num() < 4)
+            {
+                if (OutError) *OutError = TEXT("存档 pwrBusAssign 数组损坏");
+                return false;
+            }
+            for (int32 i = 0; i < 4; ++i)
+            {
+                double Val = 1.0;
+                if (!(*BusArr)[i].IsValid() || !(*BusArr)[i]->TryGetNumber(Val))
+                {
+                    if (OutError) *OutError = TEXT("存档 pwrBusAssign 元素类型损坏");
+                    return false;
+                }
+                Out.PwrBusAssign[i] = (FMath::RoundToInt(Val) != 0) ? 1 : 0;
+            }
+        }
+        Out.bHasPwrState = true;
+        Out.bPwrFaultCut = bCut;
+        Out.bPwrBreakerArmed = bArmed;
+        Out.PwrSelectedFeed = FMath::Clamp(Sel, -1, 3);
+        Out.PwrProbedMask = FMath::Clamp(Mask, 0, 15);
+    }
     return true;
 }
 
@@ -6670,6 +6798,11 @@ void UAftertoneStorySubsystem::CommitParsedSaveSnapshot(const FParsedAftertoneSa
         Voiceprint.OffsetMs = 0.0f;
         Voiceprint.MatchCoherence = 1.0f;
     }
+    else if (Parsed.bHasVoiceprintOffset)
+    {
+        Voiceprint.OffsetMs = Parsed.VoiceprintOffsetMs;
+        Voiceprint.MatchCoherence = ComputeVoiceprintCoherence(Voiceprint.OffsetMs);
+    }
     Pressure.bSolved = HasFlag(TEXT("pressure"));
     if (Pressure.bSolved)
     {
@@ -6677,6 +6810,15 @@ void UAftertoneStorySubsystem::CommitParsedSaveSnapshot(const FParsedAftertoneSa
         Pressure.MainMPa = 4.0f;
         Pressure.SubMPa = 4.0f;
         Pressure.BypassMPa = 0.0f;
+        Pressure.bWarn = false;
+    }
+    else if (Parsed.bHasHydState)
+    {
+        Pressure.bBypassLeakOpen = Parsed.bHydBypassLeakOpen;
+        Pressure.MainMPa = Parsed.HydMainMPa;
+        Pressure.SubMPa = Parsed.HydSubMPa;
+        Pressure.BypassMPa = Parsed.HydBypassMPa;
+        Pressure.N2ChargesLeft = Parsed.HydN2ChargesLeft;
         Pressure.bWarn = false;
     }
     Resonance.bSolved = HasFlag(TEXT("resonance"));
@@ -6687,6 +6829,18 @@ void UAftertoneStorySubsystem::CommitParsedSaveSnapshot(const FParsedAftertoneSa
         Circuit.bFaultCut = true;
         Circuit.bBreakerArmed = true;
         Circuit.BusAssign = { 1, 1, 0, 0 };
+        Circuit.bWarn = false;
+    }
+    else if (Parsed.bHasPwrState)
+    {
+        Circuit.bFaultCut = Parsed.bPwrFaultCut;
+        Circuit.bBreakerArmed = Parsed.bPwrBreakerArmed;
+        Circuit.SelectedFeed = Parsed.PwrSelectedFeed;
+        Circuit.ProbedMask = Parsed.PwrProbedMask;
+        if (Parsed.PwrBusAssign.Num() == 4)
+        {
+            Circuit.BusAssign = Parsed.PwrBusAssign;
+        }
         Circuit.bWarn = false;
     }
     Signal.bSolved = HasFlag(TEXT("signal"));

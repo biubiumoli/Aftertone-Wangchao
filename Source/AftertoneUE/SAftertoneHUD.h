@@ -54,7 +54,7 @@ private:
     TSharedRef<SWidget> BuildMorseStrip(const FString& Code, const FLinearColor& BarColor) const;
     TSharedRef<SWidget> BuildTankColumn(const FString& Label, float CurrentMPa, float MaxMPa, float TargetMPa, float VolumeL, float BoxWidth, const FLinearColor& FillColor) const;
     TSharedRef<SWidget> BuildEndingsGalleryStrip() const;
-    TSharedRef<SWidget> BuildTimelineBranchStrip() const;
+    TSharedRef<SWidget> BuildTimelineBranchStrip(bool bForEnding);
 
     void RebuildDuplexPanel();
     void RebuildVoiceprintPanel();
@@ -112,6 +112,10 @@ private:
     TSharedPtr<SWidget> VoiceprintCardWidget;
     TSharedPtr<SWidget> PressureCardWidget;
     TSharedPtr<SWidget> CircuitCardWidget;
+    TSharedPtr<SWidget> TitleBranchStripWidget;
+    TSharedPtr<SWidget> TitleBranchButtons[3];
+    TSharedPtr<SWidget> EndingBranchStripWidget;
+    TSharedPtr<SWidget> EndingBranchButtons[3];
 
     FSlateBrush EndingVideoBrush;
 

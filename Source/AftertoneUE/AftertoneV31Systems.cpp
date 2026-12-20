@@ -1207,6 +1207,7 @@ void AAftertoneClinicCharacter::TickV33WorldProps(float DeltaSeconds)
         static const float LugXs[4] = { -586.0f, -608.5f, -631.5f, -654.0f };
 
         // 4 Pivoting Copper Knife Switches (0 deg = CLOSED/ON, +54 deg around X = OPEN/PULLED OUT!)
+        // Fault lug C (index 2) throws open immediately upon Stage 1 fault isolation (C.bFaultCut)!
         for (int32 i = 0; i < 4; ++i)
         {
             if (AActor* KA = V33PwrKnives[i].Get())
@@ -1216,12 +1217,16 @@ void AAftertoneClinicCharacter::TickV33WorldProps(float DeltaSeconds)
                 {
                     bClosed = true;
                 }
+                else if (i == 2)
+                {
+                    bClosed = false; // Fault C isolated -> Knife C immediately opens 54 deg!
+                }
                 else
                 {
                     bClosed = C.BusAssign.IsValidIndex(i) ? (C.BusAssign[i] != 0) : true;
                 }
                 const float TargetDeg = bClosed ? 0.0f : 54.0f;
-                V33PwrKnifeAngles[i] = FMath::FInterpTo(V33PwrKnifeAngles[i], TargetDeg, Dt, 14.f);
+                V33PwrKnifeAngles[i] = FMath::FInterpTo(V33PwrKnifeAngles[i], TargetDeg, Dt, 18.f);
                 KA->SetActorRotation(FQuat(FVector::XAxisVector, FMath::DegreesToRadians(V33PwrKnifeAngles[i])));
             }
         }
@@ -1277,8 +1282,8 @@ void AAftertoneClinicCharacter::TickV33WorldProps(float DeltaSeconds)
         }
         if (ULocalLightComponent* ArcL = V33PwrArcLight.Get())
         {
-            // P1-2 fix: Calibrated 85 lm blue strobe keeps LUG C nameplate text legible at peak arc!
-            const float Flick = bArcOn ? ((V33PwrArcTimer > 0.f ? 85.f : 62.f) * (0.72f + 0.28f * FMath::Abs(FMath::Sin(T * 64.f)))) : 0.f;
+            // Calibrated 48 lm blue strobe keeps BOTH LUG C title and 384W·8A sub-line crisp at peak arc!
+            const float Flick = bArcOn ? ((V33PwrArcTimer > 0.f ? 48.f : 36.f) * (0.72f + 0.28f * FMath::Abs(FMath::Sin(T * 64.f)))) : 0.f;
             ArcL->SetIntensity(Flick);
         }
     }

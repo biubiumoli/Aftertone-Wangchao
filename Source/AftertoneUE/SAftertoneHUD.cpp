@@ -613,7 +613,8 @@ public:
         if (MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && StoryPtr.IsValid() && !StoryPtr->GetVoiceprintState().bSolved)
         {
             bDragging = true;
-            DragStartScreenX = MouseEvent.GetScreenSpacePosition().X;
+            // High-DPI safe local coordinate (immune to Windows/macOS DPI scaling mismatch!)
+            DragStartLocalX = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition()).X;
             DragStartOffsetMs = StoryPtr->GetVoiceprintState().OffsetMs;
             return FReply::Handled().CaptureMouse(SharedThis(this));
         }
@@ -625,7 +626,8 @@ public:
         if (bDragging && StoryPtr.IsValid())
         {
             const float Width = FMath::Max(200.f, MyGeometry.GetLocalSize().X);
-            const float DeltaPx = MouseEvent.GetScreenSpacePosition().X - DragStartScreenX;
+            const float LocalX = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition()).X;
+            const float DeltaPx = LocalX - DragStartLocalX;
             const float DeltaMs = (DeltaPx / Width) * 1200.f;
             StoryPtr->VoiceprintSetOffset(DragStartOffsetMs + DeltaMs);
             return FReply::Handled();
@@ -650,6 +652,11 @@ public:
 
     virtual FReply OnMouseWheel(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
     {
+        if (bDragging)
+        {
+            // Ignore wheel while mouse drag is active so DragStartOffsetMs baseline never drifts!
+            return FReply::Handled();
+        }
         if (StoryPtr.IsValid() && !StoryPtr->GetVoiceprintState().bSolved)
         {
             StoryPtr->VoiceprintShiftOffset(MouseEvent.GetWheelDelta() * 22.f);
@@ -752,7 +759,7 @@ public:
 private:
     TWeakObjectPtr<UAftertoneStorySubsystem> StoryPtr;
     bool bDragging = false;
-    float DragStartScreenX = 0.f;
+    float DragStartLocalX = 0.f;
     float DragStartOffsetMs = 0.f;
 };
 
@@ -1598,11 +1605,53 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
     Collect(TEXT("Pressure"), PressureCardWidget);
     Collect(TEXT("Circuit"), CircuitCardWidget);
 
-    Res.CheckedCount = ActiveRects.Num();
+    // v3.3: Also audit Title & Ending Timeline Branch Strip container bounds and 3 branch button rects!
+    const bool bInTitle = CharacterPtr.IsValid() && CharacterPtr->IsTitleScreenActive();
+    const bool bInEnding = StoryPtr.IsValid() && StoryPtr->IsEndingActive() && !StoryPtr->GetEndingReport().bPlayingFilm;
+    TArray<FNamedRect> BranchStripContainers;
+    auto CollectBranchStrip = [&](const TCHAR* StripName, const TSharedPtr<SWidget>& StripW, const TSharedPtr<SWidget> Btns[3], const TCHAR* Prefix)
+    {
+        if (StripW.IsValid() && StripW->GetVisibility().IsVisible())
+        {
+            const FSlateRect SR = StripW->GetCachedGeometry().GetLayoutBoundingRect();
+            if (SR.GetSize().X > 1.f && SR.GetSize().Y > 1.f)
+            {
+                BranchStripContainers.Add({ StripName, SR });
+            }
+        }
+        for (int32 bi = 0; bi < 3; ++bi)
+        {
+            const FString BName = FString::Printf(TEXT("%s%d"), Prefix, bi);
+            Collect(*BName, Btns[bi]);
+        }
+    };
+    if (bInTitle)
+    {
+        CollectBranchStrip(TEXT("TitleBranchStrip"), TitleBranchStripWidget, TitleBranchButtons, TEXT("TitleBranchBtn"));
+    }
+    if (bInEnding)
+    {
+        CollectBranchStrip(TEXT("EndingBranchStrip"), EndingBranchStripWidget, EndingBranchButtons, TEXT("EndingBranchBtn"));
+    }
+
+    Res.CheckedCount = ActiveRects.Num() + BranchStripContainers.Num();
     const FSlateRect RootRect = GetCachedGeometry().GetLayoutBoundingRect();
     const bool bHaveRootBounds = (RootRect.GetSize().X > 10.f && RootRect.GetSize().Y > 10.f);
 
     TArray<FString> Notes;
+    for (const FNamedRect& S : BranchStripContainers)
+    {
+        if (bHaveRootBounds)
+        {
+            const FSlateRect& A = S.Rect;
+            if (A.Left < RootRect.Left - 1.5f || A.Top < RootRect.Top - 1.5f
+                || A.Right > RootRect.Right + 1.5f || A.Bottom > RootRect.Bottom + 1.5f)
+            {
+                ++Res.OutOfBoundsCount;
+                Notes.Add(FString::Printf(TEXT("OOB:%s[%.0f,%.0f,%.0f,%.0f]"), *S.Name, A.Left, A.Top, A.Right, A.Bottom));
+            }
+        }
+    }
     for (int32 i = 0; i < ActiveRects.Num(); ++i)
     {
         const FSlateRect& A = ActiveRects[i].Rect;
@@ -1633,6 +1682,10 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
     if (Notes.Num() == 0)
     {
         TArray<FString> Bounds;
+        for (const FNamedRect& S : BranchStripContainers)
+        {
+            Bounds.Add(FString::Printf(TEXT("%s(%.0f,%.0f,%.0f,%.0f)"), *S.Name, S.Rect.Left, S.Rect.Top, S.Rect.Right, S.Rect.Bottom));
+        }
         for (const FNamedRect& N : ActiveRects)
         {
             Bounds.Add(FString::Printf(TEXT("%s(%.0f,%.0f,%.0f,%.0f)"), *N.Name, N.Rect.Left, N.Rect.Top, N.Rect.Right, N.Rect.Bottom));
@@ -2774,12 +2827,16 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             SAssignNew(VoiceprintCardWidget, SBorder)
             .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
             .Padding(0.f)
-            .Visibility_Lambda([this]()
+            .Visibility_Lambda([StoryWeak = StoryPtr]()
             {
-                return (StoryPtr.IsValid() && StoryPtr->IsVoiceprintOpen())
+                return (StoryWeak.IsValid() && StoryWeak->IsVoiceprintOpen())
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .ColorAndOpacity_Lambda([this]() { return FLinearColor(1.f, 1.f, 1.f, ConsoleFadeAlpha); })
+            .ColorAndOpacity_Lambda([WeakSelf = TWeakPtr<const SAftertoneHUD>(StaticCastSharedRef<const SAftertoneHUD>(AsShared()))]()
+            {
+                const TSharedPtr<const SAftertoneHUD> Self = WeakSelf.Pin();
+                return FLinearColor(1.f, 1.f, 1.f, Self.IsValid() ? Self->ConsoleFadeAlpha : 0.f);
+            })
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(880.f)[ SAssignNew(VoiceprintBodyBox, SVerticalBox) ],
@@ -2796,12 +2853,16 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             SAssignNew(PressureCardWidget, SBorder)
             .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
             .Padding(0.f)
-            .Visibility_Lambda([this]()
+            .Visibility_Lambda([StoryWeak = StoryPtr]()
             {
-                return (StoryPtr.IsValid() && StoryPtr->IsPressureOpen())
+                return (StoryWeak.IsValid() && StoryWeak->IsPressureOpen())
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .ColorAndOpacity_Lambda([this]() { return FLinearColor(1.f, 1.f, 1.f, ConsoleFadeAlpha); })
+            .ColorAndOpacity_Lambda([WeakSelf = TWeakPtr<const SAftertoneHUD>(StaticCastSharedRef<const SAftertoneHUD>(AsShared()))]()
+            {
+                const TSharedPtr<const SAftertoneHUD> Self = WeakSelf.Pin();
+                return FLinearColor(1.f, 1.f, 1.f, Self.IsValid() ? Self->ConsoleFadeAlpha : 0.f);
+            })
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(920.f)[ SAssignNew(PressureBodyBox, SVerticalBox) ],
@@ -2863,12 +2924,16 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
             SAssignNew(CircuitCardWidget, SBorder)
             .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
             .Padding(0.f)
-            .Visibility_Lambda([this]()
+            .Visibility_Lambda([StoryWeak = StoryPtr]()
             {
-                return (StoryPtr.IsValid() && StoryPtr->IsCircuitOpen())
+                return (StoryWeak.IsValid() && StoryWeak->IsCircuitOpen())
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .ColorAndOpacity_Lambda([this]() { return FLinearColor(1.f, 1.f, 1.f, ConsoleFadeAlpha); })
+            .ColorAndOpacity_Lambda([WeakSelf = TWeakPtr<const SAftertoneHUD>(StaticCastSharedRef<const SAftertoneHUD>(AsShared()))]()
+            {
+                const TSharedPtr<const SAftertoneHUD> Self = WeakSelf.Pin();
+                return FLinearColor(1.f, 1.f, 1.f, Self.IsValid() ? Self->ConsoleFadeAlpha : 0.f);
+            })
             [
                 WrapGlassPanel(
                     SNew(SBox).WidthOverride(920.f)[ SAssignNew(CircuitBodyBox, SVerticalBox) ],
@@ -6163,12 +6228,14 @@ void SAftertoneHUD::RebuildEndingOverlay()
         return;
     }
 
-    // Full Arrival Report Card
+    // Full Arrival Report Card (compact vertical padding ensures 0 OOB at both 1280x720 and 1600x900!)
+    EndingBranchStripWidget.Reset();
+    for (int32 i = 0; i < 3; ++i) EndingBranchButtons[i].Reset();
     EndingBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center)
     [
         SNew(SBox).WidthOverride(900.f)
         [
-            SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.04f, 0.08f, 0.09f, 0.96f)).Padding(FMargin(32.f, 26.f))
+            SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.04f, 0.08f, 0.09f, 0.96f)).Padding(FMargin(28.f, 18.f))
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight()
@@ -6231,14 +6298,14 @@ void SAftertoneHUD::RebuildEndingOverlay()
                         [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(TextMuted).AutoWrapText(true).Text(FText::FromString(TEXT("待续记：") + E.MissingSummary)) ]
                     ]
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 10.f, 0.f, 4.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 4.f))
                 [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Teal).AutoWrapText(true).Text(FText::FromString(TEXT("证据状态：") + E.EvidenceSummary)) ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 14.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 8.f))
                 [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Amber).AutoWrapText(true).Text(FText::FromString(E.ChannelAftermath)) ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
                 [ BuildEndingsGalleryStrip() ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
-                [ BuildTimelineBranchStrip() ]
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))
+                [ BuildTimelineBranchStrip(true) ]
                 + SVerticalBox::Slot().AutoHeight()
                 [
                     SNew(SHorizontalBox)
@@ -6335,6 +6402,8 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
 {
     if (!TitleBodyBox.IsValid()) return;
     TitleBodyBox->ClearChildren();
+    TitleBranchStripWidget.Reset();
+    for (int32 i = 0; i < 3; ++i) TitleBranchButtons[i].Reset();
     if (!CharacterPtr.IsValid() || !CharacterPtr->IsTitleScreenActive()) return;
 
     const FLinearColor Teal(0.36f, 0.88f, 0.80f, 1.f);
@@ -6366,17 +6435,17 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
                     SNew(STextBlock).Font(MakeMonoFont(16)).ColorAndOpacity(Teal)
                     .Text(FText::FromString(TEXT("AFTERTONE : WANGCHAO")))
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 16.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 10.f))
                 [
                     SNew(STextBlock).Font(MakeDisplayFont(14)).ColorAndOpacity(Amber)
                     .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v3.3")))
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 22.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
                 [
-                    SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(TextMuted).AutoWrapText(true)
+                    SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(TextMuted).AutoWrapText(true)
                     .Text(FText::FromString(TEXT("“望潮号，全员撤离。”—— 三年前的报零广播仍在循环，七天前港务局签发了封存令。你独自靠泊近地轨道气闸，却听见舱壁后传来三短一长的轻敲。戴好双声道耳机，在唯一一枚主保险片烧结之前，决定把电送往哪一端。")))
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
                 [
                     SNew(SHorizontalBox)
                     + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 12.f, 0.f))
@@ -6457,18 +6526,18 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
                         [ SNew(STextBlock).Font(MakeDisplayFont(13)).ColorAndOpacity(TextPrimary).Text(FText::FromString(TEXT("✕ 退出"))) ]
                     ]
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 16.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))
                 [ BuildGraphicsQualityBar() ]
-                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
                 [ BuildEndingsGalleryStrip() ]
                 + SVerticalBox::Slot().AutoHeight()
-                [ BuildTimelineBranchStrip() ],
-                FLinearColor(0.014f, 0.032f, 0.042f, 0.84f), Teal, FMargin(40.f, 28.f), 10.f, 16.f)
+                [ BuildTimelineBranchStrip(false) ],
+                FLinearColor(0.014f, 0.032f, 0.042f, 0.84f), Teal, FMargin(36.f, 18.f), 10.f, 16.f)
         ]
     ];
 }
 
-TSharedRef<SWidget> SAftertoneHUD::BuildTimelineBranchStrip() const
+TSharedRef<SWidget> SAftertoneHUD::BuildTimelineBranchStrip(bool bForEnding)
 {
     if (!StoryPtr.IsValid() || StoryPtr->GetUnlockedEndings().Num() <= 0)
     {
@@ -6482,20 +6551,18 @@ TSharedRef<SWidget> SAftertoneHUD::BuildTimelineBranchStrip() const
 
     struct FBranchBtnDef { const TCHAR* Id; const TCHAR* Title; const TCHAR* Sub; };
     static const FBranchBtnDef Branches[3] = {
-        { TEXT("branch_act1_cell"), TEXT("潮汐大厅 · 单电芯抉择前"), TEXT("A 路医疗 / B 路升降井分歧") },
-        { TEXT("branch_m3_hyd"),    TEXT("潮汐泵房 · 均压与分流阀前"), TEXT("A1 井底梁秋 / A2 苗圃分歧") },
-        { TEXT("branch_m4_mag09"),  TEXT("档案库 · MAG/09 母盘前"), TEXT("B1 公开脱敏 / B2 货驳引航") },
+        { TEXT("branch_act1_cell"), TEXT("潮汐大厅 · 单电芯抉择前"), TEXT("公开/私线 · A 路医疗 / B 路升降井") },
+        { TEXT("branch_m3_hyd"),    TEXT("潮汐泵房 · 均压与分流阀前"), TEXT("A1 井底梁秋 / A2 苗圃（结局 1–3）") },
+        { TEXT("branch_m4_mag09"),  TEXT("档案库 · MAG/09 母盘前"), TEXT("B1 公开脱敏 / B2 引航（结局 4–7）") },
     };
 
     TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
     for (int32 i = 0; i < 3; ++i)
     {
         const FName BId(Branches[i].Id);
-        Row->AddSlot().FillWidth(1.f).Padding(FMargin(i == 0 ? 0.f : 8.f, 0.f, 0.f, 0.f))
-        [
-            SNew(SButton)
+        TSharedRef<SWidget> Btn = SNew(SButton)
             .ButtonColorAndOpacity(FLinearColor(0.10f, 0.22f, 0.26f, 1.f))
-            .ContentPadding(FMargin(10.f, 7.f))
+            .ContentPadding(FMargin(10.f, 6.f))
             .OnClicked_Lambda([WeakChar, BId]()
             {
                 if (WeakChar.IsValid()) WeakChar->StartTimelineBranchFromUI(BId);
@@ -6504,20 +6571,25 @@ TSharedRef<SWidget> SAftertoneHUD::BuildTimelineBranchStrip() const
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight()
-                [ SNew(STextBlock).Font(MakeDisplayFont(12)).ColorAndOpacity(Amber).Text(FText::FromString(Branches[i].Title)) ]
+                [ SNew(STextBlock).Font(MakeDisplayFont(12)).ColorAndOpacity(Amber).AutoWrapText(true).Text(FText::FromString(Branches[i].Title)) ]
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
-                [ SNew(STextBlock).Font(MakeCJKFont(11)).ColorAndOpacity(FLinearColor(0.76f, 0.84f, 0.84f, 1.f)).Text(FText::FromString(Branches[i].Sub)) ]
-            ]
+                [ SNew(STextBlock).Font(MakeCJKFont(11)).ColorAndOpacity(FLinearColor(0.76f, 0.84f, 0.84f, 1.f)).AutoWrapText(true).Text(FText::FromString(Branches[i].Sub)) ]
+            ];
+        if (bForEnding) EndingBranchButtons[i] = Btn;
+        else TitleBranchButtons[i] = Btn;
+        Row->AddSlot().FillWidth(1.f).Padding(FMargin(i == 0 ? 0.f : 8.f, 0.f, 0.f, 0.f))
+        [
+            Btn
         ];
     }
 
-    return SNew(SBorder)
+    TSharedRef<SWidget> Strip = SNew(SBorder)
         .BorderImage(WhiteBrush)
         .BorderBackgroundColor(FLinearColor(0.035f, 0.075f, 0.088f, 0.92f))
-        .Padding(FMargin(12.f, 8.f))
+        .Padding(FMargin(12.f, 7.f))
         [
             SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+            + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 5.f))
             [
                 SNew(STextBlock).Font(MakeDisplayFont(12)).ColorAndOpacity(Teal)
                 .Text(FText::FromString(TEXT("★ 航程回溯 · 分歧点直达（通关任意结局永久解锁，跳过前序直达关键分支）")))
@@ -6525,6 +6597,9 @@ TSharedRef<SWidget> SAftertoneHUD::BuildTimelineBranchStrip() const
             + SVerticalBox::Slot().AutoHeight()
             [ Row ]
         ];
+    if (bForEnding) EndingBranchStripWidget = Strip;
+    else TitleBranchStripWidget = Strip;
+    return Strip;
 }
 
 TSharedRef<SWidget> SAftertoneHUD::BuildGraphicsQualityBar()
