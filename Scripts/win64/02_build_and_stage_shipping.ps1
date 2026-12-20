@@ -180,16 +180,21 @@ if (-not $SkipZip) {
         Remove-Item -Path $ZipPath -Force
     }
     $TarCmd = Get-Command "tar.exe" -ErrorAction SilentlyContinue
+    $SevenZipCmd = Get-Command "7z.exe" -ErrorAction SilentlyContinue
     if ($null -ne $TarCmd) {
-        # Windows 10/11 built-in bsdtar supports ZIP64 (>2 GB single .ucas/.pak entries); PS 5.1 Compress-Archive fails >2 GB!
+        # Windows 10/11 built-in bsdtar supports ZIP64 (>2 GB single .ucas/.pak entries)
         & $TarCmd.Source -a -c -f $ZipPath -C $WindowsRoot .
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ZipPath)) {
             throw "tar.exe ZIP64 archive failed with exit code $LASTEXITCODE"
         }
-    } elseif ($PSVersionTable.PSVersion.Major -ge 7) {
-        Compress-Archive -Path (Join-Path $WindowsRoot "*") -DestinationPath $ZipPath -CompressionLevel Optimal
+    } elseif ($null -ne $SevenZipCmd) {
+        # 7-Zip natively supports ZIP64 archives >2 GB
+        & $SevenZipCmd.Source a -tzip -mx=5 $ZipPath (Join-Path $WindowsRoot "*") | Out-Null
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ZipPath)) {
+            throw "7z.exe ZIP64 archive failed with exit code $LASTEXITCODE"
+        }
     } else {
-        throw "tar.exe not found and PowerShell 5.1 Compress-Archive has a 2 GB ZIP limit. Use Windows 10/11 tar.exe or PowerShell 7+."
+        throw "Neither tar.exe (Windows 10/11 built-in) nor 7z.exe was found on PATH. Do not use Compress-Archive for >2 GB UE Shipping packages; install 7-Zip or ensure System32\tar.exe is available."
     }
     $Hash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash
     $ShaPath = "$ZipPath.sha256"

@@ -72,7 +72,7 @@ UE 5.8 Win64 Shipping 打包包含完整 C++ 编译、DX12 SM6 着色器编译�
 
 ### 步骤 4：二次烘焙最终发布包（含 PSO 缓存与 SHA-256）
 
-在步骤 3 确认 `20/20 PASS` 且生成了 `Build\Windows\PipelineCaches\AftertoneUE_PCD3D_SM6.spc` 后，重新执行一次出包脚本（去掉 `-SkipZip`），UE 5.8 Cook 会自动将 `.spc` 与 `.shk` 编译为 `Content\PipelineCaches\Windows\AftertoneUE_PCD3D_SM6.stable.upipelinecache` 并打包进最终发行 ZIP（采用 Windows 内置 `tar.exe` 支持 ZIP64，规避 PowerShell 5.1 `Compress-Archive` 的 2 GB 限制）：
+在步骤 3 确认 `20/20 PASS` 且生成了 `Build\Windows\PipelineCaches\AftertoneUE_PCD3D_SM6.spc` 后，重新执行一次出包脚本（去掉 `-SkipZip`），UE 5.8 Cook 会自动将 `.spc` 与 `.shk` 编译为 `Content\PipelineCaches\Windows\AftertoneUE_PCD3D_SM6.stable.upipelinecache` 并打包进最终发行 ZIP（采用 Windows 内置 `tar.exe` 或 `7z.exe` 支持 ZIP64，绝不回退存在 2 GB 上限的 `Compress-Archive`）：
 
 ```powershell
 .\Scripts\win64\02_build_and_stage_shipping.ps1 `
@@ -91,7 +91,7 @@ UE 5.8 Win64 Shipping 打包包含完整 C++ 编译、DX12 SM6 着色器编译�
 3. **Alt+Tab 焦点切换与物理按住安全取消**：在潮汐泵房按住 `[E]` 拧动主蒸汽阀，或拖动声纹波形对齐滑块时，连续 `Alt+Tab` 切到桌面再切回游戏，确认按住动作已被安全取消、不会卡死按键状态，且鼠标锁定/光标显示状态自动恢复。
 4. **Windows 125% / 150% / 200% 高 DPI 缩放**：在 Windows 显示设置中将系统缩放分别切到 `125%` 和 `150%`，实测主标题、暂停/设置菜单、声纹面板鼠标拖动偏移量、HYD/04 与 PWR/06 按钮命中区均无漂移、无截断、无重叠。
 5. **Windows 机械段落滚轮手感**：使用普通带刻度滚轮鼠标，测试 FM 收音机调频（每格 ±0.4 MHz，按住 Shift 微调 ±0.2 MHz）与声纹对比波形微调（每格 ±18 ms），确认响应线性且不会单格飞出有效区间。
-6. **显示模式与热切分辨率**：在设置菜单内依次切换全屏 / 无边框窗口 / 窗口模式以及 `1280×720` / `1600×900` / `1920×1080`，确认无画面偏移，重启后 `aftertone_user_prefs.json` 准确还原。
+6. **显示模式与热切分辨率**：在设置菜单内依次切换全屏 / 无边框窗口 / 窗口模式以及 `1280×720` / `1600×900` / `1920×1080`，确认无画面偏移，重启后 `%LOCALAPPDATA%\AftertoneUE\Saved\Config\AftertoneUserPrefs.json` 准确还原。
 
 ## 五、Steam Depot / itch.io 上架前检查项
 
@@ -99,4 +99,6 @@ UE 5.8 Win64 Shipping 打包包含完整 C++ 编译、DX12 SM6 着色器编译�
 - **字体与媒体版权合规**：再次核对 `AftertoneUE/Content/Fonts/` 仅有 5 个白名单开源字体，无任何 macOS 或 Windows 系统商用字体混入。
 - **Redistributable 依赖**：Steamworks 后台勾选 **Visual C++ 2022 Redistributable (x64)** 与 **DirectX June 2010 / DX12 Runtime**（Windows 10/11 原生自带 DX12，但仍建议保留 VC++ 2022 x64 公共依赖项）。
 - **杀毒软件与 SmartScreen 提示**：未购买 EV 代码签名证书前，itch.io 独立分发包首次运行可能触发 Windows Defender SmartScreen 未知发布者提示；建议随发布页附上 `.sha256` 校验码并在上线 Steam 时走 Steamworks Depot 官方签名链路。
-- **跨平台存档说明**：`AftertoneSave_v5.json` 与 `aftertone_user_prefs.json` 均为 UTF-8 JSON，Windows 默认存储在 `%LOCALAPPDATA%\AftertoneUE\Saved\SaveGames\`，可在 Steam Cloud Auto-Cloud 配置对应路径实现 Win/Mac 存档互通。
+- **跨平台存档与本地配置说明**：
+  - **需配置 Steam Cloud Auto-Cloud 跨端同步的进度文件**（Windows 默认目录 `%LOCALAPPDATA%\AftertoneUE\Saved\SaveGames\`，均为 UTF-8 JSON）：主存档 `aftertone_slot0.json`（Save v5）、跨周目七重结局档案 `aftertone_endings.json`、跨周目十二声纹图鉴 `aftertone_acoustics.json`。
+  - **建议按本机独立保存的图形与偏好文件**（不建议跨设备同步分辨率与画质档位）：`%LOCALAPPDATA%\AftertoneUE\Saved\Config\AftertoneUserPrefs.json`。

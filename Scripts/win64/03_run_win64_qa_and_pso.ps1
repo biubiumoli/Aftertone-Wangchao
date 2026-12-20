@@ -18,6 +18,7 @@ param(
     [switch]$IncludeExtended,
     [switch]$SkipWalkthroughs,
     [switch]$KeepWalkthroughFrames,
+    [switch]$RequireLog,
     [int]$TimeoutSec = 150
 )
 
@@ -44,9 +45,10 @@ if ([string]::IsNullOrWhiteSpace($ShippingExe) -or -not (Test-Path $ShippingExe)
     throw "Win64 Shipping executable not found. Pass -ShippingExe explicitly or run 02_build_and_stage_shipping.ps1 first."
 }
 
+$RunId = Get-Date -Format "yyyyMMdd_HHmmss"
+$RunStartUtc = [DateTime]::UtcNow
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
-    $Stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-    $OutDir = Join-Path $ProjectRoot "Saved\Win64QA\Run_$Stamp"
+    $OutDir = Join-Path $ProjectRoot "Saved\Win64QA\Run_$RunId"
 }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $ShotsDir = Join-Path $OutDir "Shots"
@@ -96,6 +98,9 @@ function Invoke-SerializedUeRun {
         [string]$WtMetaJsonPath = "",
         [int]$RunTimeoutSec
     )
+    if (Test-Path $LogFile) {
+        Remove-Item -Path $LogFile -Force
+    }
     if (-not [string]::IsNullOrWhiteSpace($QaTxtPath) -and (Test-Path $QaTxtPath)) {
         Remove-Item -Path $QaTxtPath -Force
     }
@@ -134,8 +139,9 @@ function Invoke-SerializedUeRun {
         $Proc.Refresh()
     }
 
-    # UE Shipping compiles out UE_LOG by default; check Shipping-safe .qa.txt and walkthrough_meta.json alongside -AbsLog!
-    $LogText = if (Test-Path $LogFile) { Get-Content -Path $LogFile -Raw -Encoding UTF8 } else { "" }
+    # UE Shipping compiles out UE_LOG by default; distinguish explicitly between log_present=true vs skipped_no_shipping_log!
+    $LogPresent = (Test-Path $LogFile) -and ((Get-Item $LogFile).Length -gt 0)
+    $LogText = if ($LogPresent) { Get-Content -Path $LogFile -Raw -Encoding UTF8 } else { "" }
     if ($null -eq $LogText) { $LogText = "" }
     $QaText = if (-not [string]::IsNullOrWhiteSpace($QaTxtPath) -and (Test-Path $QaTxtPath)) {
         Get-Content -Path $QaTxtPath -Raw -Encoding UTF8
@@ -157,11 +163,14 @@ function Invoke-SerializedUeRun {
     }
 
     $HasFail = $CombinedText.Contains("[QA_FAIL]") -or $CombinedText.Contains("[Walkthrough] FAILED:") -or $WtMetaFailed
-    $HasCrash = $LogText.Contains("Fatal error:") -or $LogText.Contains("Assertion failed:") -or $LogText.Contains("Ensure condition failed:")
-    $HasVsmOverflow = ($LogText -match "Virtual Shadow Map.*overflow") -or ($LogText -match "VSM.*page pool.*overflow")
+    $HasCrash = $LogPresent -and ($LogText.Contains("Fatal error:") -or $LogText.Contains("Assertion failed:") -or $LogText.Contains("Ensure condition failed:"))
+    $HasVsmOverflow = $LogPresent -and (($LogText -match "Virtual Shadow Map.*overflow") -or ($LogText -match "VSM.*page pool.*overflow"))
+    $MissingRequiredLog = [bool]$RequireLog -and (-not $LogPresent)
+    $VsmChecked = if (-not $LogPresent) { "skipped_no_shipping_log" } elseif ($HasVsmOverflow) { "failed_overflow" } else { "checked_clean" }
+    $EnsureChecked = if (-not $LogPresent) { "skipped_no_shipping_log" } elseif ($HasCrash) { "failed_crash_or_ensure" } else { "checked_clean" }
     $ExitCode = if ($TimedOut) { -1 } else { $Proc.ExitCode }
 
-    $Ok = (-not $TimedOut) -and ($ExitCode -eq 0) -and $HasPass -and (-not $HasFail) -and (-not $HasCrash) -and (-not $HasVsmOverflow)
+    $Ok = (-not $TimedOut) -and ($ExitCode -eq 0) -and $HasPass -and (-not $HasFail) -and (-not $HasCrash) -and (-not $HasVsmOverflow) -and (-not $MissingRequiredLog)
 
     $Reason = ""
     if (-not $Ok) {
@@ -170,6 +179,7 @@ function Invoke-SerializedUeRun {
         if ($ExitCode -ne 0) { $Parts += "EXIT=$ExitCode" }
         if (-not $HasPass) { $Parts += "MISSING_$ExpectedPassToken" }
         if ($HasFail) { $Parts += "FAIL_TOKEN" }
+        if ($MissingRequiredLog) { $Parts += "MISSING_REQUIRED_LOG" }
         if ($HasCrash) { $Parts += "CRASH_OR_ENSURE" }
         if ($HasVsmOverflow) { $Parts += "VSM_OVERFLOW" }
         $Reason = $Parts -join "|"
@@ -177,14 +187,16 @@ function Invoke-SerializedUeRun {
 
     $StatusTag = if ($Ok) { "PASS" } else { "FAIL" }
     $Color = if ($Ok) { "Green" } else { "Red" }
-    Write-Host ("[{0}] {1,-38} ({2,5:N1}s) {3}" -f $StatusTag, $Label, $Sw.Elapsed.TotalSeconds, $Reason) -ForegroundColor $Color
+    Write-Host ("[{0}] {1,-38} ({2,5:N1}s) log={3} vsm={4} {5}" -f $StatusTag, $Label, $Sw.Elapsed.TotalSeconds, $LogPresent, $VsmChecked, $Reason) -ForegroundColor $Color
 
     return [PSCustomObject]@{
         Label          = $Label
         Passed         = $Ok
         ExitCode       = $ExitCode
         DurationSec    = [math]::Round($Sw.Elapsed.TotalSeconds, 1)
-        HasVsmOverflow = $HasVsmOverflow
+        log_present    = $LogPresent
+        vsm_checked    = $VsmChecked
+        ensure_checked = $EnsureChecked
         Reason         = $Reason
         LogFile        = $LogFile
     }
@@ -239,13 +251,18 @@ if (-not $SkipWalkthroughs) {
     }
 }
 
-# 3. Collect and optionally expand DX12 PSO caches
+# 3. Collect and strictly expand DX12 PSO caches produced by THIS run only
 $CollectedPsoCount = 0
 $ExpandedPsoPath = ""
+$PsoPipelineFailed = $false
+$PsoFailReason = ""
 if ($CollectPSO) {
-    Write-Host "`n--- Harvesting DX12 PSO Caches (.rec.upipelinecache) ---" -ForegroundColor Cyan
+    Write-Host "`n--- Harvesting Fresh DX12 PSO Caches (.rec.upipelinecache) for Run $RunId ---" -ForegroundColor Cyan
     $PsoDestRoot = Join-Path $ProjectRoot "Build\Windows\PipelineCaches"
-    $PsoCollectedDir = Join-Path $PsoDestRoot "Collected"
+    $PsoCollectedDir = Join-Path $PsoDestRoot "Collected_$RunId"
+    if (Test-Path $PsoCollectedDir) {
+        Remove-Item -Path $PsoCollectedDir -Recurse -Force
+    }
     New-Item -ItemType Directory -Force -Path $PsoCollectedDir | Out-Null
 
     $ExeDir = Split-Path -Parent $ShippingExe
@@ -254,71 +271,98 @@ if ($CollectPSO) {
 
     $SearchRoots = @($StagedProjectSaved, $LocalAppSaved) | Where-Object { Test-Path $_ }
     $FoundRecs = New-Object System.Collections.Generic.List[string]
+    $RecIdx = 0
     foreach ($sr in $SearchRoots) {
-        $Files = Get-ChildItem -Path $sr -Filter "*.rec.upipelinecache" -Recurse -ErrorAction SilentlyContinue
+        # Strictly filter to recordings generated during THIS invocation (>= $RunStartUtc) to prevent stale historical PSO reuse
+        $Files = @(
+            Get-ChildItem -Path $sr -Filter "*.rec.upipelinecache" -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTimeUtc -ge $RunStartUtc -and $_.Length -gt 0 }
+        )
         foreach ($f in $Files) {
-            $TargetName = "{0}_{1}" -f (Get-Date -Format "yyyyMMdd_HHmmss"), $f.Name
+            $RecIdx++
+            $TargetName = "{0:D3}_{1}" -f $RecIdx, $f.Name
             Copy-Item -Path $f.FullName -Destination (Join-Path $PsoCollectedDir $TargetName) -Force
             $FoundRecs.Add($f.FullName)
         }
     }
     $CollectedPsoCount = $FoundRecs.Count
-    Write-Host ("[INFO] Collected {0} .rec.upipelinecache file(s) into {1}" -f $CollectedPsoCount, $PsoCollectedDir) -ForegroundColor Green
-
-    # Expand into Build\Windows\PipelineCaches\AftertoneUE_PCD3D_SM6.spc (UE 5.8 ShaderPipelineCacheToolsCommandlet.cpp:1112 requires .spc!)
-    # UE 5.8 ShaderLibraryCooking.cpp:590 writes *.shk to Saved\Cooked\Windows\AftertoneUE\Metadata\PipelineCaches when NeedsShaderStableKeys=true.
-    $EditorCmd = Join-Path $UeRoot "Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
-    $CookMetaRoot = Join-Path $ProjectRoot "Saved\Cooked\Windows\AftertoneUE\Metadata"
-    $ShkDir = Join-Path $CookMetaRoot "PipelineCaches"
-    $ShkFiles = @(Get-ChildItem -Path $ShkDir -Filter "*.shk" -ErrorAction SilentlyContinue)
-    if ($ShkFiles.Count -eq 0 -and (Test-Path $CookMetaRoot)) {
-        $ShkFiles = @(Get-ChildItem -Path $CookMetaRoot -Filter "*.shk" -Recurse -ErrorAction SilentlyContinue)
-        if ($ShkFiles.Count -gt 0) {
-            $ShkDir = $ShkFiles[0].DirectoryName
-        }
-    }
-    if ($CollectedPsoCount -gt 0 -and (Test-Path $EditorCmd) -and $ShkFiles.Count -gt 0) {
-        $SpcOut = Join-Path $PsoDestRoot "AftertoneUE_PCD3D_SM6.spc"
-        $ExpandArgs = @(
-            (Join-Path $ProjectRoot "AftertoneUE.uproject"),
-            "-run=ShaderPipelineCacheTools",
-            "expand",
-            (Join-Path $PsoCollectedDir "*.rec.upipelinecache"),
-            (Join-Path $ShkDir "*.shk"),
-            $SpcOut
-        )
-        Write-Host "[INFO] Running ShaderPipelineCacheTools expand -> $SpcOut ..." -ForegroundColor Cyan
-        $PrevEap = $ErrorActionPreference
-        try {
-            $ErrorActionPreference = "Continue"
-            & $EditorCmd @ExpandArgs
-            $ExpandExit = $LASTEXITCODE
-        } finally {
-            $ErrorActionPreference = $PrevEap
-        }
-        if ($ExpandExit -eq 0 -and (Test-Path $SpcOut)) {
-            $ExpandedPsoPath = $SpcOut
-            Write-Host ("[PASS] Expanded bundled DX12 PSO stable cache (.spc): {0}" -f $SpcOut) -ForegroundColor Green
-            Write-Host "[INFO] Re-run 02_build_and_stage_shipping.ps1 so UE 5.8 Cook compiles .spc + .shk into staged Content\PipelineCaches\Windows\AftertoneUE_PCD3D_SM6.stable.upipelinecache." -ForegroundColor Yellow
-        } else {
-            Write-Host "[WARN] ShaderPipelineCacheTools expand exited with $ExpandExit; raw .rec.upipelinecache files remain in $PsoCollectedDir" -ForegroundColor Yellow
-        }
+    if ($CollectedPsoCount -eq 0) {
+        $PsoPipelineFailed = $true
+        $PsoFailReason = "no_fresh_rec_upipelinecache_collected"
+        Write-Host ("[FAIL] -CollectPSO enabled but 0 fresh .rec.upipelinecache files were written since {0:o}" -f $RunStartUtc) -ForegroundColor Red
     } else {
-        Write-Host "[INFO] Raw .rec.upipelinecache files saved; ensure NeedsShaderStableKeys=true and Cooked *.shk exist under Saved\Cooked\Windows\AftertoneUE\Metadata\PipelineCaches." -ForegroundColor Yellow
+        Write-Host ("[INFO] Collected {0} fresh .rec.upipelinecache file(s) into {1}" -f $CollectedPsoCount, $PsoCollectedDir) -ForegroundColor Green
+
+        # Expand into Build\Windows\PipelineCaches\AftertoneUE_PCD3D_SM6.spc (UE 5.8 ShaderPipelineCacheToolsCommandlet.cpp:1112 requires .spc!)
+        # UE 5.8 ShaderLibraryCooking.cpp:590 writes *.shk to Saved\Cooked\Windows\AftertoneUE\Metadata\PipelineCaches when NeedsShaderStableKeys=true.
+        $EditorCmd = Join-Path $UeRoot "Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
+        $CookMetaRoot = Join-Path $ProjectRoot "Saved\Cooked\Windows\AftertoneUE\Metadata"
+        $ShkDir = Join-Path $CookMetaRoot "PipelineCaches"
+        $ShkFiles = @(Get-ChildItem -Path $ShkDir -Filter "*.shk" -File -ErrorAction SilentlyContinue)
+        if ($ShkFiles.Count -eq 0 -and (Test-Path $CookMetaRoot)) {
+            $ShkFiles = @(Get-ChildItem -Path $CookMetaRoot -Filter "*.shk" -Recurse -File -ErrorAction SilentlyContinue)
+            if ($ShkFiles.Count -gt 0) {
+                $ShkDir = $ShkFiles[0].DirectoryName
+            }
+        }
+        if (-not (Test-Path $EditorCmd)) {
+            $PsoPipelineFailed = $true
+            $PsoFailReason = "missing_UnrealEditor_Cmd_exe"
+            Write-Host ("[FAIL] Missing UnrealEditor-Cmd.exe at {0}; cannot expand PSO cache." -f $EditorCmd) -ForegroundColor Red
+        } elseif ($ShkFiles.Count -eq 0) {
+            $PsoPipelineFailed = $true
+            $PsoFailReason = "missing_cooked_shk_files"
+            Write-Host "[FAIL] No cooked *.shk stable shader key files found under Saved\Cooked\Windows\AftertoneUE\Metadata\PipelineCaches; verify NeedsShaderStableKeys=true and re-cook." -ForegroundColor Red
+        } else {
+            $SpcOut = Join-Path $PsoDestRoot "AftertoneUE_PCD3D_SM6.spc"
+            if (Test-Path $SpcOut) {
+                Remove-Item -Path $SpcOut -Force
+            }
+            $ExpandArgs = @(
+                (Join-Path $ProjectRoot "AftertoneUE.uproject"),
+                "-run=ShaderPipelineCacheTools",
+                "expand",
+                (Join-Path $PsoCollectedDir "*.rec.upipelinecache"),
+                (Join-Path $ShkDir "*.shk"),
+                $SpcOut
+            )
+            Write-Host "[INFO] Running ShaderPipelineCacheTools expand -> $SpcOut ..." -ForegroundColor Cyan
+            $PrevEap = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = "Continue"
+                & $EditorCmd @ExpandArgs
+                $ExpandExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $PrevEap
+            }
+            if ($ExpandExit -eq 0 -and (Test-Path $SpcOut) -and ((Get-Item $SpcOut).Length -gt 0)) {
+                $ExpandedPsoPath = $SpcOut
+                Write-Host ("[PASS] Expanded bundled DX12 PSO stable cache (.spc): {0} ({1} bytes)" -f $SpcOut, (Get-Item $SpcOut).Length) -ForegroundColor Green
+                Write-Host "[INFO] Re-run 02_build_and_stage_shipping.ps1 so UE 5.8 Cook compiles .spc + .shk into staged Content\PipelineCaches\Windows\AftertoneUE_PCD3D_SM6.stable.upipelinecache." -ForegroundColor Yellow
+            } else {
+                $PsoPipelineFailed = $true
+                $PsoFailReason = "expand_failed_exit_$ExpandExit"
+                Write-Host ("[FAIL] ShaderPipelineCacheTools expand failed (exit={0}) or produced empty {1}" -f $ExpandExit, $SpcOut) -ForegroundColor Red
+            }
+        }
     }
 }
 
 # 4. Write Summary JSON & Markdown
 $PassTotal = @($Results | Where-Object { $_.Passed }).Count
 $FailTotal = @($Results | Where-Object { -not $_.Passed }).Count
+$PsoStatus = if (-not $CollectPSO) { "not_requested" } elseif ($PsoPipelineFailed) { "failed:$PsoFailReason" } else { "passed" }
 
 $SummaryObj = [PSCustomObject]@{
     Timestamp         = (Get-Date -Format "o")
+    RunId             = $RunId
     ShippingExe       = $ShippingExe
     TotalRuns         = $Results.Count
     Passed            = $PassTotal
     Failed            = $FailTotal
+    RequireLog        = [bool]$RequireLog
     CollectPSO        = [bool]$CollectPSO
+    PsoStatus         = $PsoStatus
     CollectedPsoCount = $CollectedPsoCount
     ExpandedPsoPath   = $ExpandedPsoPath
     Runs              = $Results
@@ -331,24 +375,24 @@ $MdLines = @(
     "",
     "- Executable: ``$ShippingExe``",
     "- Result: **$PassTotal / $($Results.Count) PASS** (Failed: $FailTotal)",
-    "- PSO Collected: $CollectedPsoCount | Expanded: ``$ExpandedPsoPath``",
+    "- PSO Pipeline: **$PsoStatus** (Fresh Collected: $CollectedPsoCount | Expanded: ``$ExpandedPsoPath``)",
     "",
-    "| Run | Status | Duration (s) | VSM Overflow | Reason |",
-    "|---|---|---:|---|---|"
+    "| Run | Status | Duration (s) | Log Present | VSM Check | Ensure Check | Reason |",
+    "|---|---|---:|---|---|---|---|"
 )
 foreach ($r in $Results) {
     $St = if ($r.Passed) { "PASS" } else { "FAIL" }
-    $MdLines += "| $($r.Label) | $St | $($r.DurationSec) | $($r.HasVsmOverflow) | $($r.Reason) |"
+    $MdLines += "| $($r.Label) | $St | $($r.DurationSec) | $($r.log_present) | $($r.vsm_checked) | $($r.ensure_checked) | $($r.Reason) |"
 }
 $MdOut = Join-Path $OutDir "win64_qa_summary.md"
 $MdLines -join "`r`n" | Set-Content -Path $MdOut -Encoding UTF8
 
 Write-Host "`n====================================================================="
-Write-Host (" Win64 QA Summary: {0}/{1} PASS | Failed={2}" -f $PassTotal, $Results.Count, $FailTotal)
+Write-Host (" Win64 QA Summary: {0}/{1} PASS | Failed={2} | PSO={3}" -f $PassTotal, $Results.Count, $FailTotal, $PsoStatus)
 Write-Host (" Reports: {0} , {1}" -f $JsonOut, $MdOut)
 Write-Host "====================================================================="
 
-if ($FailTotal -gt 0) {
+if ($FailTotal -gt 0 -or $PsoPipelineFailed) {
     exit 1
 }
 exit 0
