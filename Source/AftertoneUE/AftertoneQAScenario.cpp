@@ -6,14 +6,19 @@
 #include "Components/LocalLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformProcess.h"
+#include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "UnrealClient.h"
 
 void AAftertoneClinicCharacter::InitQAScenarioIfRequested()
@@ -50,6 +55,10 @@ void AAftertoneClinicCharacter::InitQAScenarioIfRequested()
     bAirlockTransitionIn = false;
     AirlockFadeAlpha = 0.f;
     LevelWarmupFramesRemaining = 0;
+    bPsoWarmupActive = false;
+    PsoSimulatedRemaining = 0;
+    PsoWarmupHintText.Empty();
+    SetPsoBatchModeSafe(false);
     if (Story)
     {
         Story->MarkTitleScreenDismissed();
@@ -849,6 +858,15 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
     // 2. valve_steam_mist: L_Medical_Lower -> wait for real burst window -> hit pushback + SteamMistAlpha>0.5 -> wait safe window -> hold [E] crank valve_0!
     if (QAScenarioName.Equals(TEXT("valve_steam_mist"), ESearchCase::IgnoreCase))
     {
+        if (!bIsMedicalLowerLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.4f)
+            {
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Medical_Lower")));
+            }
+            return;
+        }
         if (!PumpValveActors.IsValidIndex(0) || !PumpValveActors[0].IsValid()) { QAFail(TEXT("valve_0_not_found")); return; }
         const FVector VLoc = PumpValveActors[0]->GetActorLocation();
         const float NowSec = GetWorld()->GetTimeSeconds();
@@ -933,6 +951,15 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
     // 3. breaker_blackout: L_Relay_Upper -> overload trip -> verify arc flash + 1.5s blackout + pulsing red emergency light!
     if (QAScenarioName.Equals(TEXT("breaker_blackout"), ESearchCase::IgnoreCase))
     {
+        if (!bIsRelayUpperLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.4f)
+            {
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Relay_Upper")));
+            }
+            return;
+        }
         if (QAStage == 0 && QAStageTimer >= 0.6f)
         {
             QATeleportFacing(FVector(-620.f, 295.f, 145.f), 195.f, 92.f);
@@ -2719,6 +2746,200 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
         }
         else if (QAStage == 2 && QAStageTimer >= 0.30f)
+        {
+            QAFinish();
+        }
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // 19. v34_focus_and_winprep (Act1):
+    //   Real runtime verification of Phase 3 Win64 cross-platform hardening:
+    //   (1) Rebind protection (Six/LeftAlt/RightAlt blocked) & unified 320..7680x240..4320 clamp
+    //   (2) Real Alt+Tab deactivate/reactivate cancels active physical hold, zoom & key-rebind and restores cursor mode
+    //   (3) Real PSO Precompile Warmup Guard (Fast -> Background batching, curtain hint visible when >0, hard timeout never stalls)
+    //   (4) Real viewport-stability display sync + overlay mouse-wheel guard + notched Win64 wheel step
+    // -------------------------------------------------------------------------
+    if (QAScenarioName.Equals(TEXT("v34_focus_and_winprep"), ESearchCase::IgnoreCase))
+    {
+        static FString V34IsoPrefsPath;
+        if (QAStage == 0)
+        {
+            if (bTitleScreenActive)
+            {
+                StartNewGameSkipIntro();
+            }
+            if (QAStageTimer < 0.40f) return;
+
+            // 1. Rebind protection & unified resolution clamp invariants
+            if (FAftertoneUserSettingsStore::IsAllowedRebindKey(EKeys::Six)
+                || FAftertoneUserSettingsStore::IsAllowedRebindKey(EKeys::LeftAlt)
+                || FAftertoneUserSettingsStore::IsAllowedRebindKey(EKeys::RightAlt)
+                || !FAftertoneUserSettingsStore::IsAllowedRebindKey(EKeys::J))
+            {
+                QAFail(TEXT("rebind_protection_check_failed"));
+                return;
+            }
+            int32 UltraW = 5120, UltraH = 1440;
+            FAftertoneUserSettingsStore::ClampResolution(UltraW, UltraH);
+            int32 LowW = 100, LowH = 100;
+            FAftertoneUserSettingsStore::ClampResolution(LowW, LowH);
+            int32 HighW = 9999, HighH = 9999;
+            FAftertoneUserSettingsStore::ClampResolution(HighW, HighH);
+            if (UltraW != 5120 || UltraH != 1440 || LowW != 320 || LowH != 240 || HighW != 7680 || HighH != 4320)
+            {
+                QAFail(FString::Printf(TEXT("clamp_res_failed ultra=%dx%d low=%dx%d high=%dx%d"),
+                    UltraW, UltraH, LowW, LowH, HighW, HighH));
+                return;
+            }
+
+            // 2. Arm a REAL physical hold + zoom + rebind listener, then trigger Alt+Tab focus loss!
+            BeginArmedPhysicalHold(EAftertoneHoldKind::DistributorFuse, TEXT("distributor"), TEXT("power_clinic"), GetActorLocation() + GetActorForwardVector() * 140.f);
+            HoldHud.bHolding = true;
+            HoldHud.Progress = 0.45f;
+            HoldInputSource = 1;
+            bZoomInspect = true;
+            PendingRebindAction = TEXT("Flashlight");
+            if (!IsPhysicalHoldActive())
+            {
+                QAFail(TEXT("failed_to_arm_physical_hold"));
+                return;
+            }
+
+            HandleApplicationActivationChanged(false);
+            if (IsPhysicalHoldActive() || bZoomInspect || !PendingRebindAction.IsNone() || AppliedCursorMode != -1)
+            {
+                QAFail(FString::Printf(TEXT("deactivate_cleanup_failed hold=%d zoom=%d rebind=%s cursor=%d"),
+                    IsPhysicalHoldActive() ? 1 : 0, bZoomInspect ? 1 : 0, *PendingRebindAction.ToString(), AppliedCursorMode));
+                return;
+            }
+
+            HandleApplicationActivationChanged(true);
+            if (AppliedCursorMode != 0)
+            {
+                QAFail(FString::Printf(TEXT("reactivate_cursor_restore_failed cursor=%d"), AppliedCursorMode));
+                return;
+            }
+
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.25f)
+        {
+            // Capture recovered live Act-1 Dock viewport BEFORE arming the PSO warmup curtain on next stage!
+            QATakeShot(TEXT("01_focus_recovered"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.18f)
+        {
+            // 3. Exercise REAL PSO Precompile Warmup Guard (Fast mode + curtain hint + deterministic timeout -> Background!)
+            PsoSimulatedRemaining = 12;
+            PsoWarmupTimeoutSec = 0.65f;
+            PsoWarmupElapsedSec = 0.f;
+            bPsoWarmupActive = true;
+            bAirlockTransitionIn = true;
+            AirlockFadeAlpha = 1.0f;
+            AirlockStatusText = TEXT("望潮号渲染管线初始化");
+            LevelWarmupFramesRemaining = 1;
+            SetPsoBatchModeSafe(true);
+            PsoWarmupHintText = FString::Printf(TEXT("着色器管线预热中...（剩余 %u 项）"), GetEffectivePsoPrecompilesRemaining());
+
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.22f)
+        {
+            if (!bPsoWarmupActive || PsoLastBatchMode != 0 || !PsoWarmupHintText.Contains(TEXT("着色器管线预热中")))
+            {
+                QAFail(FString::Printf(TEXT("pso_warmup_active_check_failed active=%d mode=%d hint=%s"),
+                    bPsoWarmupActive ? 1 : 0, PsoLastBatchMode, *PsoWarmupHintText));
+                return;
+            }
+            QATakeShot(TEXT("02_pso_warmup_curtain"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 1.15f)
+        {
+            if (bPsoWarmupActive || PsoLastBatchMode != 1 || !PsoWarmupHintText.IsEmpty() || bAirlockTransitionIn)
+            {
+                QAFail(FString::Printf(TEXT("pso_warmup_timeout_failed active=%d mode=%d hint=%s transIn=%d alpha=%.2f"),
+                    bPsoWarmupActive ? 1 : 0, PsoLastBatchMode, *PsoWarmupHintText,
+                    bAirlockTransitionIn ? 1 : 0, AirlockFadeAlpha));
+                return;
+            }
+
+            // 4. Exercise viewport-stability display sync into isolated PID-scoped QA prefs file!
+            V34IsoPrefsPath = FPaths::Combine(
+                FPaths::ProjectSavedDir(),
+                FString::Printf(TEXT("V34_QA_Prefs_%u.json"), FPlatformProcess::GetCurrentProcessId()));
+            FAftertoneUserSettingsStore::SetPrefsPathOverride(V34IsoPrefsPath);
+
+            int32 CurMode = 1, CurX = 1600, CurY = 900;
+            FAftertoneUserSettingsStore::QueryActualViewportDisplay(CurMode, CurX, CurY);
+            SetDisplayConfig(CurMode, CurX, CurY, true);
+            if (!bPendingDisplaySync)
+            {
+                FAftertoneUserSettingsStore::ClearPrefsPathOverride();
+                IFileManager::Get().Delete(*V34IsoPrefsPath, false, true, true);
+                QAFail(TEXT("display_sync_watch_not_armed"));
+                return;
+            }
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.45f)
+        {
+            if (bPendingDisplaySync)
+            {
+                if (QAStageTimer < 2.2f) return;
+                FAftertoneUserSettingsStore::ClearPrefsPathOverride();
+                IFileManager::Get().Delete(*V34IsoPrefsPath, false, true, true);
+                QAFail(TEXT("display_sync_watch_did_not_settle"));
+                return;
+            }
+            const bool bIsoExists = IFileManager::Get().FileExists(*V34IsoPrefsPath);
+            FAftertoneUserSettingsStore::ClearPrefsPathOverride();
+            IFileManager::Get().Delete(*V34IsoPrefsPath, false, true, true);
+            if (!bIsoExists)
+            {
+                QAFail(TEXT("display_sync_isolated_prefs_not_written"));
+                return;
+            }
+
+            // 5. Verify overlay mouse-wheel guard + Win64 discrete notched wheel step on FM Radio
+            const int32 RadioIdx = QAFindToy(2);
+            if (RadioIdx < 0)
+            {
+                QAFail(TEXT("radio_toy_missing"));
+                return;
+            }
+            OpenRadioTuner(RadioIdx);
+            RadioFreqMHz = 94.0f;
+            TuneRadio(0.f);
+            bPauseMenuOpen = true;
+            HandleMouseWheelUp();
+            const float FreqWhilePaused = RadioFreqMHz;
+            bPauseMenuOpen = false;
+            HandleMouseWheelUp();
+            const float FreqAfterWheel = RadioFreqMHz;
+            CloseRadioTuner();
+
+            if (!FMath::IsNearlyEqual(FreqWhilePaused, 94.0f, 0.01f) || !FMath::IsNearlyEqual(FreqAfterWheel, 94.4f, 0.01f))
+            {
+                QAFail(FString::Printf(TEXT("wheel_guard_or_step_failed paused=%.2f after=%.2f"),
+                    FreqWhilePaused, FreqAfterWheel));
+                return;
+            }
+
+            QAPass(FString::Printf(
+                TEXT("focus_cancel_restore=1 pso_fast_to_bg_timeout=1 display_stability_sync=1 wheel_guard=%.1f->%.1f clamp_5k=1"),
+                FreqWhilePaused, FreqAfterWheel));
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6 && QAStageTimer >= 0.30f)
         {
             QAFinish();
         }

@@ -125,6 +125,8 @@ public:
     bool IsFlashlightOn() const { return bFlashlightOn; }
     float GetAirlockFadeAlpha() const { return AirlockFadeAlpha; }
     FString GetAirlockStatusText() const { return AirlockStatusText; }
+    FString GetPsoWarmupHintText() const { return PsoWarmupHintText; }
+    void NotifyVoiceprintWheelScrub();
 
     // Phase 1A/1B/1C Direct 3D Modes, Physical Hold & Spatial Acoustic Memory HUD API
     const FAftertoneHoldHudState& GetHoldHudState() const { return HoldHud; }
@@ -291,7 +293,18 @@ private:
     void HandleCinemaMediaOpened(FString OpenedUrl);
 
     UFUNCTION()
+    void HandleCinemaMediaOpenFailed(FString FailedUrl);
+
+    UFUNCTION()
     void HandleEndingMediaEnded();
+
+    void OpenCinemaMovieWithFallback(const FString& MoviePath, const FString& AudioAssetPath, float PlaybackFallbackSec, bool bIsIntro);
+    void HandleCinemaOpenWatchdogTimeout();
+    void HandleApplicationActivationChanged(bool bIsActive);
+    uint32 GetEffectivePsoPrecompilesRemaining() const;
+    void SetPsoBatchModeSafe(bool bFast);
+    void BeginDisplaySyncWatch(int32 PreMode, int32 PreX, int32 PreY, int32 TargetMode, int32 TargetX, int32 TargetY, bool bShowToast);
+    void TickDisplaySyncWatch(float DeltaSeconds);
 
     UFUNCTION()
     void HandleVoiceEnvelope(const USoundWave* PlayingSoundWave, const float EnvelopeValue);
@@ -319,7 +332,7 @@ private:
     void ApplyRestoredWorldState(FName RestoredRoom);
     void RefreshRoomRadio(bool bForce = false);
     void UpdateFocusRaycast();
-    static EAftertoneFocusCategory ClassifyInteractable(const AAftertoneInteractableActor* Target, const UAftertoneStorySubsystem* Story);
+    static EAftertoneFocusCategory ClassifyInteractable(const AAftertoneInteractableActor* Target, const UAftertoneStorySubsystem* InStory);
     void UpdateAcousticEarpiece(float DeltaSeconds);
     void UpdateAdaptiveBgm(float DeltaSeconds);
     void UpdateCinematicCamera(float DeltaSeconds, float Speed2D, bool bFreeWalk, bool bInVent, bool bConsoleOpen, bool bWindowConsole);
@@ -564,6 +577,7 @@ private:
     FTimerHandle OpeningKnockTimer;
     FTimerHandle IntroFilmFallbackTimer;
     FTimerHandle EndingFilmFallbackTimer;
+    FTimerHandle CinemaOpenWatchdogTimer;
     FTimerHandle ClinicAutoWakeTimer;
     FTimerHandle ClinicWakeFallbackTimer;
     FTimerHandle NurseryKnockResponseTimer;
@@ -787,7 +801,19 @@ private:
     FAftertoneUserPrefs UserPrefs;
     bool bSettingsMenuOpen = false;
     int32 SettingsActiveTab = 0; // 0=Display/Graphics, 1=Audio, 2=Controls/Camera, 3=Keybinds
-    int32 PendingDisplaySyncFrames = 0;
+    bool bPendingDisplaySync = false;
+    int32 PendingDisplayPreMode = 1;
+    int32 PendingDisplayPreX = 1600;
+    int32 PendingDisplayPreY = 900;
+    int32 PendingDisplayTargetMode = 1;
+    int32 PendingDisplayTargetX = 1600;
+    int32 PendingDisplayTargetY = 900;
+    int32 PendingDisplayLastMode = 1;
+    int32 PendingDisplayLastX = 1600;
+    int32 PendingDisplayLastY = 900;
+    int32 PendingDisplayStableFrames = 0;
+    float PendingDisplaySyncElapsed = 0.f;
+    bool bPendingDisplayShowToast = false;
     FName PendingRebindAction = NAME_None;
     float CurrentVoiceBaseVol = 1.0f;
     float CurrentRadioStaticBaseVol = 0.f;
@@ -796,6 +822,18 @@ private:
     bool bLockFovForABCapture = false;
     float KidSmoothedSmile[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
     float KidSmoothedTense[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+
+    // v3.4 Win64 Cross-Platform Media Fallback, Alt+Tab Focus & PSO Precompile Warmup Guard state
+    FDelegateHandle AppActivationDelegateHandle;
+    bool bAppWindowActive = true;
+    FString ActiveCinemaMoviePath;
+    bool bTriedCinemaElectraFallback = false;
+    bool bPsoWarmupActive = false;
+    float PsoWarmupElapsedSec = 0.f;
+    float PsoWarmupTimeoutSec = 12.0f;
+    int32 PsoSimulatedRemaining = 0;
+    int32 PsoLastBatchMode = -1; // -1=Unset, 0=Fast, 1=Background
+    FString PsoWarmupHintText;
 
     // v3.3 Phase 2 Runtime 3D Tactile Props & Directional Sonar Reply state
     bool bLastVoiceprintOpen = false;

@@ -4,6 +4,7 @@
 #include "SAftertoneHUD.h"
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
+#include "CollisionQueryParams.h"
 #include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InputComponent.h"
@@ -15,17 +16,24 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/HitResult.h"
 #include "Engine/PointLight.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "EngineUtils.h"
 #include "UnrealClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameUserSettings.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformProcess.h"
+#include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetMaterialLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -40,7 +48,10 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "MovieSceneSequencePlaybackSettings.h"
+#include "MovieSceneSequencePlayer.h"
 #include "NiagaraComponent.h"
+#include "ShaderPipelineCache.h"
 #include "Sound/AmbientSound.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundWave.h"
@@ -296,13 +307,16 @@ void AAftertoneClinicCharacter::BeginPlay()
         }
     }
 
-    // Create runtime Ending Media Player + Texture for native VideoToolbox MP4 playback
+    // Create runtime Cinema Media Player + Texture (Win64 WmfMedia -> ElectraPlayer fallback; Mac AvfMedia)
+    // Intentionally do NOT bind EndingMediaSound as an audio sink: all cinema audio plays via VoiceAudio WAVs,
+    // and leaving native audio unbound + deselected prevents double-audio & decoder stall across WMF/Electra/AVF.
     EndingMediaPlayer = NewObject<UMediaPlayer>(this);
     if (EndingMediaPlayer)
     {
         EndingMediaPlayer->PlayOnOpen = true;
         EndingMediaPlayer->SetLooping(false);
         EndingMediaPlayer->OnMediaOpened.AddDynamic(this, &AAftertoneClinicCharacter::HandleCinemaMediaOpened);
+        EndingMediaPlayer->OnMediaOpenFailed.AddDynamic(this, &AAftertoneClinicCharacter::HandleCinemaMediaOpenFailed);
         EndingMediaPlayer->OnEndReached.AddDynamic(this, &AAftertoneClinicCharacter::HandleEndingMediaEnded);
         EndingMediaTexture = NewObject<UMediaTexture>(this);
         EndingMediaTexture->AutoClear = true;
@@ -310,8 +324,18 @@ void AAftertoneClinicCharacter::BeginPlay()
         EndingMediaTexture->UpdateResource();
         if (EndingMediaSound)
         {
-            EndingMediaSound->SetMediaPlayer(EndingMediaPlayer);
+            EndingMediaSound->Deactivate();
+            EndingMediaSound->SetMediaPlayer(nullptr);
+            EndingMediaSound->SetVolumeMultiplier(0.f);
         }
+    }
+
+    // Bind Windows/macOS Alt+Tab focus change listener (unbound cleanly in EndPlay!)
+    if (FSlateApplication::IsInitialized())
+    {
+        bAppWindowActive = FSlateApplication::Get().IsActive();
+        AppActivationDelegateHandle = FSlateApplication::Get().OnApplicationActivationStateChanged().AddUObject(
+            this, &AAftertoneClinicCharacter::HandleApplicationActivationChanged);
     }
 
     // Locate ambient vent, hovering Chao Xun freighter, M3 signal lights, M3 living cast, interactables, and V2.0 props
@@ -1096,6 +1120,35 @@ void AAftertoneClinicCharacter::BeginPlay()
         AddCameraShake(0.20f);
     }
 
+    // v3.4 PSO Precompile Warmup Guard: accelerate batching during startup/level load if PSOs are pending,
+    // display concise hint ONLY when remaining > 0, and return to Background batching once clear or timed out.
+    const uint32 InitialPsoRemaining = GetEffectivePsoPrecompilesRemaining();
+    if (InitialPsoRemaining > 0 && !(Story && Story->IsWalkthroughActive()) && !bV23PreviewMode)
+    {
+        bPsoWarmupActive = true;
+        PsoWarmupElapsedSec = 0.f;
+        PsoWarmupHintText = FString::Printf(TEXT("着色器管线预热中...（剩余 %u 项）"), InitialPsoRemaining);
+        SetPsoBatchModeSafe(true);
+        if (!bAirlockTransitionIn)
+        {
+            bAirlockTransitionIn = true;
+            AirlockFadeAlpha = 1.0f;
+            LevelWarmupFramesRemaining = FMath::Max(LevelWarmupFramesRemaining, 2);
+            if (AirlockStatusText.IsEmpty())
+            {
+                AirlockStatusText = TEXT("望潮号渲染管线初始化");
+            }
+        }
+    }
+    else if (bAirlockTransitionIn)
+    {
+        SetPsoBatchModeSafe(true);
+    }
+    else
+    {
+        SetPsoBatchModeSafe(false);
+    }
+
     if (Eyes)
     {
         Eyes->SetWorldRotation(GetControlRotation());
@@ -1154,10 +1207,7 @@ void AAftertoneClinicCharacter::StartNewGameWithIntro()
         FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Movies"), TEXT("intro.mp4")));
     if (EndingMediaPlayer && FPaths::FileExists(IntroPath))
     {
-        if (EndingMediaSound) EndingMediaSound->Deactivate();
-        PendingCinemaAudioPath = TEXT("/Game/Audio/Cinema/cinema_intro");
-        EndingMediaPlayer->OpenFile(IntroPath);
-        GetWorldTimerManager().SetTimer(IntroFilmFallbackTimer, this, &AAftertoneClinicCharacter::FinishIntroFilm, 56.0f, false);
+        OpenCinemaMovieWithFallback(IntroPath, TEXT("/Game/Audio/Cinema/cinema_intro"), 56.0f, true);
     }
     else
     {
@@ -1196,11 +1246,14 @@ void AAftertoneClinicCharacter::FinishIntroFilm()
 {
     if (!bIntroFilmPlaying) return;
     GetWorldTimerManager().ClearTimer(IntroFilmFallbackTimer);
+    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
     if (VoiceAudio && VoiceAudio->IsPlaying())
     {
         VoiceAudio->Stop();
     }
     PendingCinemaAudioPath.Empty();
+    ActiveCinemaMoviePath.Empty();
+    bTriedCinemaElectraFallback = false;
     if (EndingMediaPlayer)
     {
         EndingMediaPlayer->Close();
@@ -1310,8 +1363,9 @@ void AAftertoneClinicCharacter::SyncDisplayPrefsFromActiveViewport()
     int32 LiveY = UserPrefs.ResolutionY;
     FAftertoneUserSettingsStore::QueryActualViewportDisplay(LiveMode, LiveX, LiveY);
     UserPrefs.WindowMode = FMath::Clamp(LiveMode, 0, 2);
-    if (LiveX >= 320 && LiveY >= 240)
+    if (LiveX >= FAftertoneUserSettingsStore::MinResX && LiveY >= FAftertoneUserSettingsStore::MinResY)
     {
+        FAftertoneUserSettingsStore::ClampResolution(LiveX, LiveY);
         UserPrefs.ResolutionX = LiveX;
         UserPrefs.ResolutionY = LiveY;
     }
@@ -1319,19 +1373,16 @@ void AAftertoneClinicCharacter::SyncDisplayPrefsFromActiveViewport()
 
 void AAftertoneClinicCharacter::OpenSettingsMenu(int32 TabIdx)
 {
-    // Cancel any active physical or console hold cleanly before entering modal Settings!
+    // Cancel any active physical or console hold (both keyboard and mouse sources) cleanly before entering modal Settings!
     if (IsPhysicalHoldActive())
     {
         CancelPhysicalHold(false);
     }
     if (Story)
     {
-        if (Story->IsResonanceOpen() && Story->GetResonanceState().bKnockHolding) Story->ResonanceKnockRelease(1);
-        if (Story->IsPipeOpen() && Story->GetPipeState().bKnockHolding) Story->PipeKnockRelease(1);
-        if (Story->IsMorseLampOpen() && Story->GetMorseLampState().bHoldingShutter) Story->MorseLampRelease(1);
-        if (Story->IsLampOpen() && Story->GetLampState().bHoldingShutter) Story->LampShutterRelease(1);
-        if (Story->IsTapeEditOpen() && Story->GetTapeEditState().bDegaussHeld) Story->TapeEditSetDegaussHeld(false, 1);
+        Story->CancelActiveHoldInputs();
     }
+    bZoomInspect = false;
 
     SyncDisplayPrefsFromActiveViewport();
     bSettingsMenuOpen = true;
@@ -1445,7 +1496,8 @@ void AAftertoneClinicCharacter::ApplyAudioVolumesNow()
     if (VoiceAudio) VoiceAudio->SetVolumeMultiplier(CurrentVoiceBaseVol * VoiceGain);
     if (EndingMediaSound)
     {
-        EndingMediaSound->SetVolumeMultiplier(UserPrefs.MasterVolume * FMath::Max(UserPrefs.VoiceVolume, UserPrefs.BgmVolume));
+        // Keep native MP4 audio sink muted/unbound; cinema audio plays exclusively via VoiceAudio WAVs.
+        EndingMediaSound->SetVolumeMultiplier(0.f);
     }
     if (UAudioComponent* StatAC = RadioStaticAudio.Get())
     {
@@ -1480,30 +1532,46 @@ void AAftertoneClinicCharacter::ApplyAudioVolumesNow()
 void AAftertoneClinicCharacter::SetDisplayConfig(int32 WindowModeIdx, int32 ResX, int32 ResY, bool bApplyNow)
 {
     const int32 ReqMode = FMath::Clamp(WindowModeIdx, 0, 2);
-    const int32 ReqX = FMath::Clamp(ResX, 320, 7680);
-    const int32 ReqY = FMath::Clamp(ResY, 240, 4320);
+    int32 ReqX = ResX;
+    int32 ReqY = ResY;
+    FAftertoneUserSettingsStore::ClampResolution(ReqX, ReqY);
     UserPrefs.WindowMode = ReqMode;
     UserPrefs.ResolutionX = ReqX;
     UserPrefs.ResolutionY = ReqY;
     if (bApplyNow)
     {
+        int32 PreMode = ReqMode;
+        int32 PreX = ReqX;
+        int32 PreY = ReqY;
+        FAftertoneUserSettingsStore::QueryActualViewportDisplay(PreMode, PreX, PreY);
+
         int32 ConfirmedMode = ReqMode;
         int32 ConfirmedX = ReqX;
         int32 ConfirmedY = ReqY;
         FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(ReqMode, ReqX, ReqY, &ConfirmedMode, &ConfirmedX, &ConfirmedY);
-        UserPrefs.WindowMode = FMath::Clamp(ConfirmedMode, 0, 2);
-        if (ConfirmedX >= 320 && ConfirmedY >= 240)
+
+        const bool bChangedImmediately = (ConfirmedMode != PreMode || ConfirmedX != PreX || ConfirmedY != PreY);
+        const bool bRequestedChange = (ReqMode != PreMode || ReqX != PreX || ReqY != PreY);
+        if (!bRequestedChange || bChangedImmediately)
         {
-            UserPrefs.ResolutionX = ConfirmedX;
-            UserPrefs.ResolutionY = ConfirmedY;
+            UserPrefs.WindowMode = FMath::Clamp(ConfirmedMode, 0, 2);
+            if (ConfirmedX >= FAftertoneUserSettingsStore::MinResX && ConfirmedY >= FAftertoneUserSettingsStore::MinResY)
+            {
+                FAftertoneUserSettingsStore::ClampResolution(ConfirmedX, ConfirmedY);
+                UserPrefs.ResolutionX = ConfirmedX;
+                UserPrefs.ResolutionY = ConfirmedY;
+            }
         }
-        // Defer a 2-frame readback so OS window resize completes before final UI refresh & JSON save!
-        PendingDisplaySyncFrames = 2;
+        // Poll viewport until two consecutive frames stabilize (or safe 1.5s timeout) so async DX12/Win32 DWM resizes never save stale dimensions!
+        BeginDisplaySyncWatch(PreMode, PreX, PreY, ReqMode, ReqX, ReqY, true);
     }
     FAftertoneUserSettingsStore::Save(UserPrefs);
     if (HudWidget.IsValid())
     {
-        HudWidget->PushToast(FString::Printf(TEXT("显示设置已应用：%dx%d"), UserPrefs.ResolutionX, UserPrefs.ResolutionY));
+        if (!bApplyNow)
+        {
+            HudWidget->PushToast(FString::Printf(TEXT("显示设置已应用：%dx%d"), UserPrefs.ResolutionX, UserPrefs.ResolutionY));
+        }
         HudWidget->RebuildDynamicSections();
     }
 }
@@ -1521,7 +1589,7 @@ bool AAftertoneClinicCharacter::SetCustomActionKey(FName ActionId, FKey NewKey)
     {
         if (HudWidget.IsValid())
         {
-            HudWidget->PushToast(TEXT("该按键为系统保留键（WASD/Esc/空格/1-5/F5/F9/鼠标左右键），请选择其他按键"));
+            HudWidget->PushToast(TEXT("该按键为系统保留键（WASD/Esc/空格/1-6/Alt/F5/F9/鼠标左右键），请选择其他按键"));
         }
         return false;
     }
@@ -1568,19 +1636,18 @@ void AAftertoneClinicCharacter::ResetAllUserPrefsToDefaults()
     ApplyAudioVolumesNow();
     if (!bQAScenarioMode)
     {
+        int32 PreMode = UserPrefs.WindowMode;
+        int32 PreX = UserPrefs.ResolutionX;
+        int32 PreY = UserPrefs.ResolutionY;
+        FAftertoneUserSettingsStore::QueryActualViewportDisplay(PreMode, PreX, PreY);
+
         int32 ConfirmedMode = UserPrefs.WindowMode;
         int32 ConfirmedX = UserPrefs.ResolutionX;
         int32 ConfirmedY = UserPrefs.ResolutionY;
         FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(
             UserPrefs.WindowMode, UserPrefs.ResolutionX, UserPrefs.ResolutionY,
             &ConfirmedMode, &ConfirmedX, &ConfirmedY);
-        UserPrefs.WindowMode = FMath::Clamp(ConfirmedMode, 0, 2);
-        if (ConfirmedX >= 320 && ConfirmedY >= 240)
-        {
-            UserPrefs.ResolutionX = ConfirmedX;
-            UserPrefs.ResolutionY = ConfirmedY;
-        }
-        PendingDisplaySyncFrames = 2;
+        BeginDisplaySyncWatch(PreMode, PreX, PreY, UserPrefs.WindowMode, UserPrefs.ResolutionX, UserPrefs.ResolutionY, false);
     }
     else
     {
@@ -1631,9 +1698,20 @@ void AAftertoneClinicCharacter::TriggerOpeningHullKnock()
 
 void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    bPendingDisplaySync = false;
+    bPsoWarmupActive = false;
+    PsoWarmupHintText.Empty();
+    SetPsoBatchModeSafe(false);
+    if (AppActivationDelegateHandle.IsValid() && FSlateApplication::IsInitialized())
+    {
+        FSlateApplication::Get().OnApplicationActivationStateChanged().Remove(AppActivationDelegateHandle);
+        AppActivationDelegateHandle.Reset();
+    }
+
     GetWorldTimerManager().ClearTimer(OpeningKnockTimer);
     GetWorldTimerManager().ClearTimer(IntroFilmFallbackTimer);
     GetWorldTimerManager().ClearTimer(EndingFilmFallbackTimer);
+    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
     GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
     GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
     GetWorldTimerManager().ClearTimer(NurseryKnockResponseTimer);
@@ -1652,6 +1730,7 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
     if (EndingMediaPlayer)
     {
         EndingMediaPlayer->OnMediaOpened.RemoveAll(this);
+        EndingMediaPlayer->OnMediaOpenFailed.RemoveAll(this);
         EndingMediaPlayer->OnEndReached.RemoveAll(this);
         EndingMediaPlayer->Close();
     }
@@ -1852,7 +1931,11 @@ void AAftertoneClinicCharacter::Strafe(float Value)
     if (Story && Story->IsWalkthroughActive()) return;
     if (bRadioTunerOpen)
     {
-        if (FMath::Abs(Value) > KINDA_SMALL_NUMBER) TuneRadio(Value * 0.14f);
+        if (!IsSystemOverlayActive() && !IsTravelLocked() && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
+        {
+            const float Dt = GetWorld() ? FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.001f, 0.05f) : 0.016f;
+            TuneRadio(Value * 8.4f * Dt);
+        }
         return;
     }
     if (Story && Story->IsVoiceprintOpen())
@@ -1871,10 +1954,11 @@ void AAftertoneClinicCharacter::Strafe(float Value)
     }
     if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
     {
-        if (FMath::Abs(Value) > KINDA_SMALL_NUMBER)
+        if (!IsSystemOverlayActive() && !IsTravelLocked() && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
         {
-            InspectTargetRot.Yaw += Value * 2.2f;
-            ApplyCopperRubDelta(FMath::Abs(Value) * 0.018f);
+            const float Dt = GetWorld() ? FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.001f, 0.05f) : 0.016f;
+            InspectTargetRot.Yaw += Value * 132.0f * Dt;
+            ApplyCopperRubDelta(FMath::Abs(Value) * 1.08f * Dt);
         }
         return;
     }
@@ -2472,10 +2556,8 @@ void AAftertoneClinicCharacter::OnEndingStarted(const FAftertoneEndingReport& Re
         FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Movies"), Report.MovieFileName));
     if (EndingMediaPlayer && FPaths::FileExists(MoviePath))
     {
-        if (EndingMediaSound) EndingMediaSound->Deactivate();
-        PendingCinemaAudioPath = FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s"), *Report.EndingId.ToString());
-        EndingMediaPlayer->OpenFile(MoviePath);
-        GetWorldTimerManager().SetTimer(EndingFilmFallbackTimer, this, &AAftertoneClinicCharacter::HandleEndingMediaEnded, 48.0f, false);
+        const FString AudioAssetPath = FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s"), *Report.EndingId.ToString());
+        OpenCinemaMovieWithFallback(MoviePath, AudioAssetPath, 48.0f, false);
     }
     else
     {
@@ -2485,6 +2567,91 @@ void AAftertoneClinicCharacter::OnEndingStarted(const FAftertoneEndingReport& Re
     UpdateCursorMode();
 }
 
+void AAftertoneClinicCharacter::OpenCinemaMovieWithFallback(
+    const FString& MoviePath, const FString& AudioAssetPath, float PlaybackFallbackSec, bool bIsIntro)
+{
+    if (!EndingMediaPlayer) return;
+    if (EndingMediaSound)
+    {
+        EndingMediaSound->Deactivate();
+        EndingMediaSound->SetMediaPlayer(nullptr);
+        EndingMediaSound->SetVolumeMultiplier(0.f);
+    }
+
+    ActiveCinemaMoviePath = MoviePath;
+    PendingCinemaAudioPath = AudioAssetPath;
+    bTriedCinemaElectraFallback = false;
+
+    EndingMediaPlayer->Close();
+#if PLATFORM_WINDOWS
+    // Prefer native Windows Media Foundation (WmfMedia) for H.264 Main L4.0; automatically fall back to ElectraPlayer on failure.
+    EndingMediaPlayer->SetDesiredPlayerName(FName(TEXT("WmfMedia")));
+#elif PLATFORM_MAC
+    EndingMediaPlayer->SetDesiredPlayerName(FName(TEXT("AvfMedia")));
+#endif
+    EndingMediaPlayer->SetNativeVolume(0.f);
+
+    if (bIsIntro)
+    {
+        GetWorldTimerManager().SetTimer(IntroFilmFallbackTimer, this, &AAftertoneClinicCharacter::FinishIntroFilm, PlaybackFallbackSec, false);
+    }
+    else
+    {
+        GetWorldTimerManager().SetTimer(EndingFilmFallbackTimer, this, &AAftertoneClinicCharacter::HandleEndingMediaEnded, PlaybackFallbackSec, false);
+    }
+    GetWorldTimerManager().SetTimer(CinemaOpenWatchdogTimer, this, &AAftertoneClinicCharacter::HandleCinemaOpenWatchdogTimeout, 7.0f, false);
+
+    if (!EndingMediaPlayer->OpenFile(MoviePath))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[Cinema] OpenFile returned false synchronously for %s"), *MoviePath);
+        HandleCinemaMediaOpenFailed(MoviePath);
+    }
+}
+
+void AAftertoneClinicCharacter::HandleCinemaOpenWatchdogTimeout()
+{
+    const bool bExpectingCinema = bIntroFilmPlaying || (Story && Story->IsEndingActive() && Story->GetEndingReport().bPlayingFilm);
+    if (!bExpectingCinema) return;
+    UE_LOG(LogTemp, Warning, TEXT("[Cinema] Open watchdog timed out (7.0s) for %s (triedElectra=%d)"),
+        *ActiveCinemaMoviePath, bTriedCinemaElectraFallback ? 1 : 0);
+    HandleCinemaMediaOpenFailed(ActiveCinemaMoviePath);
+}
+
+void AAftertoneClinicCharacter::HandleCinemaMediaOpenFailed(FString FailedUrl)
+{
+    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
+    const bool bExpectingCinema = bIntroFilmPlaying || (Story && Story->IsEndingActive() && Story->GetEndingReport().bPlayingFilm);
+    if (!bExpectingCinema)
+    {
+        return;
+    }
+
+    if (!bTriedCinemaElectraFallback && EndingMediaPlayer && !ActiveCinemaMoviePath.IsEmpty())
+    {
+        bTriedCinemaElectraFallback = true;
+        UE_LOG(LogTemp, Warning, TEXT("[Cinema] Primary player failed for %s -> falling back to ElectraPlayer"), *FailedUrl);
+        EndingMediaPlayer->Close();
+        EndingMediaPlayer->SetDesiredPlayerName(FName(TEXT("ElectraPlayer")));
+        EndingMediaPlayer->SetNativeVolume(0.f);
+        GetWorldTimerManager().SetTimer(CinemaOpenWatchdogTimer, this, &AAftertoneClinicCharacter::HandleCinemaOpenWatchdogTimeout, 7.0f, false);
+        if (EndingMediaPlayer->OpenFile(ActiveCinemaMoviePath))
+        {
+            return;
+        }
+        GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
+    }
+
+    UE_LOG(LogTemp, Warning, TEXT("[Cinema] All video backends failed for %s; advancing gracefully without stall."), *FailedUrl);
+    if (bIntroFilmPlaying)
+    {
+        FinishIntroFilm();
+    }
+    else
+    {
+        HandleEndingMediaEnded();
+    }
+}
+
 void AAftertoneClinicCharacter::OnTapeSpin()
 {
     TapeSpinTimer = 9.0f;
@@ -2492,9 +2659,23 @@ void AAftertoneClinicCharacter::OnTapeSpin()
 
 void AAftertoneClinicCharacter::HandleCinemaMediaOpened(FString OpenedUrl)
 {
+    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
+
+    const bool bExpectingCinema = bIntroFilmPlaying || (Story && Story->IsEndingActive() && Story->GetEndingReport().bPlayingFilm);
+    if (!bExpectingCinema)
+    {
+        // Guard against async WmfMedia/ElectraPlayer open callback arriving after user already pressed Skip!
+        if (EndingMediaPlayer) EndingMediaPlayer->Close();
+        PendingCinemaAudioPath.Empty();
+        ActiveCinemaMoviePath.Empty();
+        return;
+    }
+
     if (EndingMediaPlayer)
     {
-        // Always silence native MP4 player audio (UE Movies/*.mp4 are also video-only) so double-audio is impossible
+        // Deselect any audio track (effective on WmfMedia + ElectraPlayer + AvfMedia) AND mute native volume (AvfMedia)
+        // so double-audio with VoiceAudio cinema WAVs is structurally impossible on every OS.
+        EndingMediaPlayer->SelectTrack(EMediaPlayerTrack::Audio, INDEX_NONE);
         EndingMediaPlayer->SetNativeVolume(0.f);
     }
     if (!PendingCinemaAudioPath.IsEmpty() && VoiceAudio)
@@ -2519,11 +2700,14 @@ void AAftertoneClinicCharacter::HandleEndingMediaEnded()
         return;
     }
     GetWorldTimerManager().ClearTimer(EndingFilmFallbackTimer);
+    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
     if (VoiceAudio && VoiceAudio->IsPlaying())
     {
         VoiceAudio->Stop();
     }
     PendingCinemaAudioPath.Empty();
+    ActiveCinemaMoviePath.Empty();
+    bTriedCinemaElectraFallback = false;
     if (EndingMediaPlayer)
     {
         EndingMediaPlayer->Close();
@@ -4169,6 +4353,7 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     GetWorldTimerManager().ClearTimer(OpeningKnockTimer);
     GetWorldTimerManager().ClearTimer(IntroFilmFallbackTimer);
     GetWorldTimerManager().ClearTimer(EndingFilmFallbackTimer);
+    GetWorldTimerManager().ClearTimer(CinemaOpenWatchdogTimer);
     GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
     GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
     GetWorldTimerManager().ClearTimer(NurseryKnockResponseTimer);
@@ -4206,6 +4391,8 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
         ActiveCenYaoPlayer->Pause();
     }
     PendingCinemaAudioPath.Empty();
+    ActiveCinemaMoviePath.Empty();
+    bTriedCinemaElectraFallback = false;
     if (VoiceAudio && VoiceAudio->IsPlaying())
     {
         VoiceAudio->Stop();
@@ -5717,10 +5904,140 @@ void AAftertoneClinicCharacter::UpdateTactileFootstepsAndShake(float DeltaSecond
     CameraTrauma = FMath::Max(0.f, CameraTrauma - DeltaSeconds * 1.15f);
 }
 
+uint32 AAftertoneClinicCharacter::GetEffectivePsoPrecompilesRemaining() const
+{
+    const uint32 EngineRemaining = FShaderPipelineCache::NumPrecompilesRemaining();
+    const uint32 SimRemaining = (PsoSimulatedRemaining > 0) ? static_cast<uint32>(PsoSimulatedRemaining) : 0u;
+    return EngineRemaining + SimRemaining;
+}
+
+void AAftertoneClinicCharacter::SetPsoBatchModeSafe(bool bFast)
+{
+    const int32 Desired = bFast ? 0 : 1;
+    if (PsoLastBatchMode == Desired) return;
+    PsoLastBatchMode = Desired;
+    FShaderPipelineCache::SetBatchMode(bFast ? FShaderPipelineCache::BatchMode::Fast : FShaderPipelineCache::BatchMode::Background);
+}
+
+void AAftertoneClinicCharacter::HandleApplicationActivationChanged(bool bIsActive)
+{
+    bAppWindowActive = bIsActive;
+    UE_LOG(LogTemp, Display, TEXT("[Focus] ApplicationActivationChanged bIsActive=%d HoldActive=%d"),
+        bIsActive ? 1 : 0, IsPhysicalHoldActive() ? 1 : 0);
+
+    if (!bIsActive)
+    {
+        // Cancel every active physical hold, console hold, key-rebind listener, zoom/crouch & mouse capture so Alt+Tab never sticks or auto-commits!
+        if (IsPhysicalHoldActive())
+        {
+            CancelPhysicalHold(false);
+        }
+        if (Story)
+        {
+            Story->CancelActiveHoldInputs();
+        }
+        if (!PendingRebindAction.IsNone())
+        {
+            CancelListeningForKeyRebind();
+        }
+        bZoomInspect = false;
+        StrafeInputAxis = 0.f;
+        if (!(Story && Story->IsInsideVentTunnel()))
+        {
+            UnCrouch();
+        }
+        AppliedCursorMode = -1;
+        if (FSlateApplication::IsInitialized())
+        {
+            FSlateApplication::Get().ReleaseAllPointerCapture();
+        }
+        if (APlayerController* PC = Cast<APlayerController>(GetController()))
+        {
+            PC->FlushPressedKeys();
+        }
+    }
+    else
+    {
+        // Force fresh cursor/input mode re-application after Alt+Tab return so FPS mouse-look & UI pointer always recover cleanly.
+        AppliedCursorMode = -1;
+        UpdateCursorMode();
+    }
+}
+
+void AAftertoneClinicCharacter::BeginDisplaySyncWatch(
+    int32 PreMode, int32 PreX, int32 PreY, int32 TargetMode, int32 TargetX, int32 TargetY, bool bShowToast)
+{
+    bPendingDisplaySync = true;
+    PendingDisplayPreMode = PreMode;
+    PendingDisplayPreX = PreX;
+    PendingDisplayPreY = PreY;
+    PendingDisplayTargetMode = TargetMode;
+    PendingDisplayTargetX = TargetX;
+    PendingDisplayTargetY = TargetY;
+    PendingDisplayLastMode = PreMode;
+    PendingDisplayLastX = PreX;
+    PendingDisplayLastY = PreY;
+    PendingDisplayStableFrames = 0;
+    PendingDisplaySyncElapsed = 0.f;
+    bPendingDisplayShowToast = bShowToast;
+}
+
+void AAftertoneClinicCharacter::TickDisplaySyncWatch(float DeltaSeconds)
+{
+    if (!bPendingDisplaySync) return;
+    PendingDisplaySyncElapsed += FMath::Clamp(DeltaSeconds, 0.001f, 0.1f);
+
+    int32 CurMode = UserPrefs.WindowMode;
+    int32 CurX = UserPrefs.ResolutionX;
+    int32 CurY = UserPrefs.ResolutionY;
+    FAftertoneUserSettingsStore::QueryActualViewportDisplay(CurMode, CurX, CurY);
+    FAftertoneUserSettingsStore::ClampResolution(CurX, CurY);
+
+    if (CurMode == PendingDisplayLastMode && CurX == PendingDisplayLastX && CurY == PendingDisplayLastY)
+    {
+        ++PendingDisplayStableFrames;
+    }
+    else
+    {
+        PendingDisplayLastMode = CurMode;
+        PendingDisplayLastX = CurX;
+        PendingDisplayLastY = CurY;
+        PendingDisplayStableFrames = 1;
+    }
+
+    const bool bMatchesTarget = (CurMode == PendingDisplayTargetMode && CurX == PendingDisplayTargetX && CurY == PendingDisplayTargetY);
+    const bool bChangedFromPre = (CurMode != PendingDisplayPreMode || CurX != PendingDisplayPreX || CurY != PendingDisplayPreY);
+    const bool bStableTarget = (bMatchesTarget && PendingDisplayStableFrames >= 2);
+    const bool bOsClampedSettle = (bChangedFromPre && PendingDisplayStableFrames >= 3 && PendingDisplaySyncElapsed >= 0.15f);
+    const bool bTimedOut = (PendingDisplaySyncElapsed >= 1.5f);
+
+    if (bStableTarget || bOsClampedSettle || bTimedOut)
+    {
+        bPendingDisplaySync = false;
+        UserPrefs.WindowMode = FMath::Clamp(CurMode, 0, 2);
+        UserPrefs.ResolutionX = CurX;
+        UserPrefs.ResolutionY = CurY;
+        FAftertoneUserSettingsStore::Save(UserPrefs);
+        if (HudWidget.IsValid())
+        {
+            if (bPendingDisplayShowToast)
+            {
+                HudWidget->PushToast(FString::Printf(TEXT("显示设置已应用：%dx%d"), UserPrefs.ResolutionX, UserPrefs.ResolutionY));
+            }
+            if (bSettingsMenuOpen && SettingsActiveTab == 0)
+            {
+                HudWidget->RebuildDynamicSections();
+            }
+        }
+        bPendingDisplayShowToast = false;
+    }
+}
+
 void AAftertoneClinicCharacter::UpdateAirlockTransition(float DeltaSeconds)
 {
     if (bAirlockTransitionOut)
     {
+        SetPsoBatchModeSafe(true);
         AirlockFadeAlpha = FMath::Clamp(AirlockFadeAlpha + DeltaSeconds * 1.25f, 0.f, 1.f);
         if (AirlockFadeAlpha >= 0.99f && !PendingTravelMap.IsNone())
         {
@@ -5733,17 +6050,37 @@ void AAftertoneClinicCharacter::UpdateAirlockTransition(float DeltaSeconds)
     }
     else if (bAirlockTransitionIn)
     {
+        if (bPsoWarmupActive)
+        {
+            PsoWarmupElapsedSec += FMath::Clamp(DeltaSeconds, 0.001f, 0.1f);
+            const uint32 Rem = GetEffectivePsoPrecompilesRemaining();
+            if (Rem > 0 && PsoWarmupElapsedSec < PsoWarmupTimeoutSec)
+            {
+                SetPsoBatchModeSafe(true);
+                AirlockFadeAlpha = 1.0f;
+                PsoWarmupHintText = FString::Printf(TEXT("着色器管线预热中...（剩余 %u 项）"), Rem);
+                return;
+            }
+            UE_LOG(LogTemp, Display, TEXT("[PSO] Warmup finished/timeout Rem=%u Elapsed=%.2fs Timeout=%.1fs"),
+                Rem, PsoWarmupElapsedSec, PsoWarmupTimeoutSec);
+            bPsoWarmupActive = false;
+            PsoSimulatedRemaining = 0;
+            PsoWarmupHintText.Empty();
+            SetPsoBatchModeSafe(false);
+        }
         if (LevelWarmupFramesRemaining > 0)
         {
             --LevelWarmupFramesRemaining;
             AirlockFadeAlpha = 1.0f;
             return;
         }
+        SetPsoBatchModeSafe(false);
         AirlockFadeAlpha = FMath::Clamp(AirlockFadeAlpha - DeltaSeconds * 2.85f, 0.f, 1.f);
         if (AirlockFadeAlpha <= 0.01f)
         {
             AirlockFadeAlpha = 0.f;
             bAirlockTransitionIn = false;
+            PsoWarmupHintText.Empty();
             if (Story)
             {
                 TryTriggerAreaBanner(Story->GetCurrentRoom());
@@ -5752,7 +6089,7 @@ void AAftertoneClinicCharacter::UpdateAirlockTransition(float DeltaSeconds)
     }
 }
 
-EAftertoneFocusCategory AAftertoneClinicCharacter::ClassifyInteractable(const AAftertoneInteractableActor* Target, const UAftertoneStorySubsystem* Story)
+EAftertoneFocusCategory AAftertoneClinicCharacter::ClassifyInteractable(const AAftertoneInteractableActor* Target, const UAftertoneStorySubsystem* InStory)
 {
     if (!Target) return EAftertoneFocusCategory::None;
     const FName Id = Target->InteractId;
@@ -5764,7 +6101,7 @@ EAftertoneFocusCategory AAftertoneClinicCharacter::ClassifyInteractable(const AA
     {
         return EAftertoneFocusCategory::Talk;
     }
-    if (Id == TEXT("spool") && Story && Story->HasFlag(TEXT("broadcast")) && Story->HasFlag(TEXT("seal")))
+    if (Id == TEXT("spool") && InStory && InStory->HasFlag(TEXT("broadcast")) && InStory->HasFlag(TEXT("seal")))
     {
         return EAftertoneFocusCategory::Terminal;
     }
@@ -7070,19 +7407,10 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
         Story->TickOrbitDock(DeltaSeconds);
     }
 
-    // Deferred 2-frame display readback after resolution/window-mode changes so OS window sizing finishes first
-    if (PendingDisplaySyncFrames > 0)
+    // Viewport-stability polling after resolution/window-mode changes so async Win32/DX12 DWM resizes finish before persisting
+    if (bPendingDisplaySync)
     {
-        --PendingDisplaySyncFrames;
-        if (PendingDisplaySyncFrames == 0)
-        {
-            SyncDisplayPrefsFromActiveViewport();
-            FAftertoneUserSettingsStore::Save(UserPrefs);
-            if (HudWidget.IsValid() && bSettingsMenuOpen && SettingsActiveTab == 0)
-            {
-                HudWidget->RebuildDynamicSections();
-            }
-        }
+        TickDisplaySyncWatch(DeltaSeconds);
     }
 
     UpdateFocusRaycast();

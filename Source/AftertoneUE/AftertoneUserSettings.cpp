@@ -116,8 +116,7 @@ void FAftertoneUserPrefs::ClampAll()
     VoiceVolume = FMath::Clamp(VoiceVolume, 0.0f, 1.0f);
     SfxVolume = FMath::Clamp(SfxVolume, 0.0f, 1.0f);
     WindowMode = FMath::Clamp(WindowMode, 0, 2);
-    ResolutionX = FMath::Clamp(ResolutionX, 320, 7680);
-    ResolutionY = FMath::Clamp(ResolutionY, 240, 4320);
+    FAftertoneUserSettingsStore::ClampResolution(ResolutionX, ResolutionY);
     SubtitleSizeMode = FMath::Clamp(SubtitleSizeMode, 0, 1);
 
     // Rebuild keybindings through deterministic conflict-swapping replay onto defaults so
@@ -197,8 +196,9 @@ bool FAftertoneUserSettingsStore::IsAllowedRebindKey(const FKey& Key)
     if (Key == EKeys::Escape || Key == EKeys::SpaceBar || Key == EKeys::Enter
         || Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D
         || Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Left || Key == EKeys::Right
-        || Key == EKeys::One || Key == EKeys::Two || Key == EKeys::Three || Key == EKeys::Four || Key == EKeys::Five
+        || Key == EKeys::One || Key == EKeys::Two || Key == EKeys::Three || Key == EKeys::Four || Key == EKeys::Five || Key == EKeys::Six
         || Key == EKeys::F5 || Key == EKeys::F9
+        || Key == EKeys::LeftAlt || Key == EKeys::RightAlt
         || Key == EKeys::LeftCommand || Key == EKeys::RightCommand
         || Key == EKeys::CapsLock || Key == EKeys::NumLock || Key == EKeys::ScrollLock || Key == EKeys::Pause
         || Key == EKeys::LeftMouseButton || Key == EKeys::RightMouseButton
@@ -377,19 +377,25 @@ bool FAftertoneUserSettingsStore::Save(const FAftertoneUserPrefs& Prefs)
     return true;
 }
 
+void FAftertoneUserSettingsStore::ClampResolution(int32& InOutX, int32& InOutY)
+{
+    InOutX = FMath::Clamp(InOutX, MinResX, MaxResX);
+    InOutY = FMath::Clamp(InOutY, MinResY, MaxResY);
+}
+
 void FAftertoneUserSettingsStore::ApplyGraphicsPresetCVars(int32 PresetIndex)
 {
     const int32 Idx = FMath::Clamp(PresetIndex, 0, 3);
 
     struct FPresetTable
     {
-        int32 GiMethod;
-        int32 ReflMethod;
-        float ScreenPct;
-        int32 ContactShadows;
-        int32 PoolSizeMB;
-        int32 VsmMaxPages;
-        int32 HairUseCards;
+        int32 GiMethod = 1;
+        int32 ReflMethod = 1;
+        float ScreenPct = 100.0f;
+        int32 ContactShadows = 1;
+        int32 PoolSizeMB = 2600;
+        int32 VsmMaxPages = 2560;
+        int32 HairUseCards = 0;
     };
 
     static const FPresetTable Presets[4] = {
@@ -427,10 +433,11 @@ void FAftertoneUserSettingsStore::QueryActualViewportDisplay(int32& OutWindowMod
         if (FViewport* VP = GEngine->GameViewport->Viewport)
         {
             const FIntPoint Sz = VP->GetSizeXY();
-            if (Sz.X >= 320 && Sz.Y >= 240)
+            if (Sz.X >= MinResX && Sz.Y >= MinResY)
             {
                 OutResX = Sz.X;
                 OutResY = Sz.Y;
+                ClampResolution(OutResX, OutResY);
                 bGotSize = true;
             }
         }
@@ -446,10 +453,11 @@ void FAftertoneUserSettingsStore::QueryActualViewportDisplay(int32& OutWindowMod
         if (!bGotSize)
         {
             const FIntPoint Confirmed = Settings->GetLastConfirmedScreenResolution();
-            if (Confirmed.X >= 320 && Confirmed.Y >= 240)
+            if (Confirmed.X >= MinResX && Confirmed.Y >= MinResY)
             {
                 OutResX = Confirmed.X;
                 OutResY = Confirmed.Y;
+                ClampResolution(OutResX, OutResY);
                 bGotSize = true;
             }
         }
@@ -481,7 +489,10 @@ void FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(int32 WindowMode
         if (WindowModeIdx == 0) Mode = EWindowMode::Fullscreen;
         else if (WindowModeIdx == 2) Mode = EWindowMode::Windowed;
 
-        const FIntPoint TargetRes(FMath::Clamp(ResX, 1280, 3840), FMath::Clamp(ResY, 720, 2160));
+        int32 ClampedX = ResX;
+        int32 ClampedY = ResY;
+        ClampResolution(ClampedX, ClampedY);
+        const FIntPoint TargetRes(ClampedX, ClampedY);
         Settings->SetFullscreenMode(Mode);
         Settings->SetScreenResolution(TargetRes);
         Settings->ApplyResolutionSettings(false);

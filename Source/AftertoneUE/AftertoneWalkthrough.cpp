@@ -2,9 +2,11 @@
 #include "AftertoneStorySubsystem.h"
 #include "SAftertoneHUD.h"
 #include "Camera/CameraComponent.h"
+#include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GenericPlatform/GenericPlatformMisc.h"
+#include "HAL/PlatformMisc.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
@@ -14,12 +16,12 @@ namespace
 struct FWtStep
 {
     // Mode: "move", "wait", "act", "wait_cen_wake", "phase_travel"
-    const TCHAR* Mode;
-    FVector TargetLoc;
-    FVector LookAt;
-    float DurationSec;
-    const TCHAR* Act;
-    const TCHAR* Arg;
+    const TCHAR* Mode = nullptr;
+    FVector TargetLoc = FVector::ZeroVector;
+    FVector LookAt = FVector::ZeroVector;
+    float DurationSec = 0.f;
+    const TCHAR* Act = nullptr;
+    const TCHAR* Arg = nullptr;
 };
 
 static bool IsValidWalkthroughId(FName Id)
@@ -922,7 +924,8 @@ void AAftertoneClinicCharacter::TickWalkthrough(float DeltaSeconds)
         {
             Story->TapeEditSetDegaussHeld(true, 1);
         }
-        WtStepElapsed += DeltaSeconds;
+        // Match Story->TickInteractiveConsoles clamped Dt (0.05s) so slow PNG-capture frames never outpace PlayheadSec!
+        WtStepElapsed += FMath::Min(DeltaSeconds, 0.05f);
         if (T.bTransportFinished)
         {
             if (T.bDegaussHeld) Story->TapeEditSetDegaussHeld(false, 1);

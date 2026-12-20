@@ -10,6 +10,7 @@ public class AftertoneUE : ModuleRules
             "Core",
             "CoreUObject",
             "Engine",
+            "RenderCore",
             "ApplicationCore",
             "AudioMixer",
             "InputCore",

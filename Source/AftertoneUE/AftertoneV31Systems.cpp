@@ -6,18 +6,23 @@
 #include "Components/LocalLightComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Kismet/KismetMaterialLibrary.h"
+#include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "Sound/SoundBase.h"
 
 namespace
 {
 struct FRadioStationDef
 {
-    float FreqMHz;
-    const TCHAR* NoteId;
-    const TCHAR* Title;
-    const TCHAR* AudioPath;
+    float FreqMHz = 0.f;
+    const TCHAR* NoteId = nullptr;
+    const TCHAR* Title = nullptr;
+    const TCHAR* AudioPath = nullptr;
 };
 
 static const FRadioStationDef GOrbitalStations[4] = {
@@ -327,37 +332,51 @@ void AAftertoneClinicCharacter::HandleToggleUvLamp()
 
 void AAftertoneClinicCharacter::HandleMouseWheelUp()
 {
+    if (IsSystemOverlayActive() || IsTravelLocked() || bJournalOpen)
+    {
+        return;
+    }
     if (bRadioTunerOpen)
     {
-        TuneRadio(0.2f);
+        const bool bFineStep = FSlateApplication::IsInitialized()
+            && FSlateApplication::Get().GetModifierKeys().IsShiftDown();
+        // 0.4 MHz per notched Windows wheel detent (0.2 MHz fine-tune with Shift) lands cleanly inside every +/-0.40 MHz station lock window
+        TuneRadio(bFineStep ? 0.2f : 0.4f);
         return;
     }
     if (Story && Story->IsVoiceprintOpen())
     {
         Story->VoiceprintShiftOffset(18.0f);
-        if (VoiceprintScrubSfxCooldown <= 0.f)
-        {
-            VoiceprintScrubSfxCooldown = 0.16f;
-            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"), 0.25f);
-        }
+        NotifyVoiceprintWheelScrub();
     }
 }
 
 void AAftertoneClinicCharacter::HandleMouseWheelDown()
 {
+    if (IsSystemOverlayActive() || IsTravelLocked() || bJournalOpen)
+    {
+        return;
+    }
     if (bRadioTunerOpen)
     {
-        TuneRadio(-0.2f);
+        const bool bFineStep = FSlateApplication::IsInitialized()
+            && FSlateApplication::Get().GetModifierKeys().IsShiftDown();
+        TuneRadio(bFineStep ? -0.2f : -0.4f);
         return;
     }
     if (Story && Story->IsVoiceprintOpen())
     {
         Story->VoiceprintShiftOffset(-18.0f);
-        if (VoiceprintScrubSfxCooldown <= 0.f)
-        {
-            VoiceprintScrubSfxCooldown = 0.16f;
-            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"), 0.25f);
-        }
+        NotifyVoiceprintWheelScrub();
+    }
+}
+
+void AAftertoneClinicCharacter::NotifyVoiceprintWheelScrub()
+{
+    if (VoiceprintScrubSfxCooldown <= 0.f)
+    {
+        VoiceprintScrubSfxCooldown = 0.16f;
+        PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"), 0.25f);
     }
 }
 

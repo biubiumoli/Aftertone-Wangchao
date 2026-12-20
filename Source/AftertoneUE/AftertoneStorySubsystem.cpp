@@ -1,6 +1,9 @@
 #include "AftertoneStorySubsystem.h"
 #include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -3610,7 +3613,7 @@ bool UAftertoneStorySubsystem::SaveUnlockedEndings() const
     }
 
     const FString Path = GetEndingsFilePath();
-    const FString TmpPath = Path + TEXT(".tmp");
+    const FString TmpPath = FString::Printf(TEXT("%s.%u.tmp"), *Path, FPlatformProcess::GetCurrentProcessId());
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
     if (!FFileHelper::SaveStringToFile(OutStr, *TmpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
     {
@@ -3787,7 +3790,7 @@ bool UAftertoneStorySubsystem::SaveUnlockedAcoustics() const
     }
 
     const FString Path = GetAcousticsFilePath();
-    const FString TmpPath = Path + TEXT(".tmp");
+    const FString TmpPath = FString::Printf(TEXT("%s.%u.tmp"), *Path, FPlatformProcess::GetCurrentProcessId());
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
     if (!FFileHelper::SaveStringToFile(OutStr, *TmpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
     {

@@ -21,7 +21,10 @@
     },
     {
       "Name": "MetaHuman",
-      "Enabled": true
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
     },
     {
       "Name": "HairStrands",
@@ -29,7 +32,10 @@
     },
     {
       "Name": "PythonScriptPlugin",
-      "Enabled": true
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
     },
     {
       "Name": "EditorScriptingUtilities",
@@ -45,23 +51,46 @@
     },
     {
       "Name": "MovieRenderPipeline",
-      "Enabled": true
+      "Enabled": false
     },
     {
       "Name": "SequencerScripting",
-      "Enabled": true
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
     },
     {
       "Name": "GeometryScripting",
-      "Enabled": true
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
     },
     {
       "Name": "AvfMedia",
-      "Enabled": true
+      "Enabled": true,
+      "PlatformAllowList": [
+        "Mac"
+      ]
+    },
+    {
+      "Name": "WmfMedia",
+      "Enabled": true,
+      "PlatformAllowList": [
+        "Win64"
+      ]
     },
     {
       "Name": "ElectraPlayer",
       "Enabled": true
+    },
+    {
+      "Name": "D3D12VideoDecodersElectra",
+      "Enabled": true,
+      "PlatformAllowList": [
+        "Win64"
+      ]
     },
     {
       "Name": "Niagara",
@@ -69,7 +98,10 @@
     },
     {
       "Name": "Fab",
-      "Enabled": true
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
     }
   ]
 }

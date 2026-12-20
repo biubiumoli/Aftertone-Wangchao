@@ -5,8 +5,8 @@
 
 struct FAftertoneKeybindEntry
 {
-    FName ActionId;
-    const TCHAR* DisplayLabel;
+    FName ActionId = NAME_None;
+    const TCHAR* DisplayLabel = nullptr;
     FKey DefaultKey;
 };
 
@@ -65,6 +65,12 @@ public:
 
     // Strictly uses IConsoleManager::FindConsoleVariable(...)->Set(..., ECVF_SetByGameOverride)
     // so presets genuinely execute in BOTH Development Editor and Shipping binaries (never stripped like GEngine->Exec)!
+    static constexpr int32 MinResX = 320;
+    static constexpr int32 MaxResX = 7680;
+    static constexpr int32 MinResY = 240;
+    static constexpr int32 MaxResY = 4320;
+    static void ClampResolution(int32& InOutX, int32& InOutY);
+
     static void ApplyGraphicsPresetCVars(int32 PresetIndex);
     static void QueryActualViewportDisplay(int32& OutWindowModeIdx, int32& OutResX, int32& OutResY);
     static void ApplyDisplayModeAndResolution(int32 WindowModeIdx, int32 ResX, int32 ResY,

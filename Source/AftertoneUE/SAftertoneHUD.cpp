@@ -2,6 +2,10 @@
 #include "AftertoneClinic.h"
 #include "AftertoneStorySubsystem.h"
 #include "Fonts/CompositeFont.h"
+#include "Fonts/SlateFontInfo.h"
+#include "HAL/PlatformTime.h"
+#include "Input/Events.h"
+#include "InputCoreTypes.h"
 #include "MediaTexture.h"
 #include "Misc/Paths.h"
 #include "Rendering/DrawElements.h"
@@ -15,6 +19,7 @@
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Notifications/SProgressBar.h"
+#include "Widgets/SBoxPanel.h"
 #include "Widgets/SLeafWidget.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
@@ -596,11 +601,13 @@ class SVisualVoiceprintWidget : public SLeafWidget
 public:
     SLATE_BEGIN_ARGS(SVisualVoiceprintWidget) {}
         SLATE_ARGUMENT(TWeakObjectPtr<UAftertoneStorySubsystem>, StorySubsystem)
+        SLATE_ARGUMENT(TWeakObjectPtr<AAftertoneClinicCharacter>, Character)
     SLATE_END_ARGS()
 
     void Construct(const FArguments& InArgs)
     {
         StoryPtr = InArgs._StorySubsystem;
+        CharacterPtr = InArgs._Character;
     }
 
     virtual FVector2D ComputeDesiredSize(float) const override
@@ -625,7 +632,7 @@ public:
     {
         if (bDragging && StoryPtr.IsValid())
         {
-            const float Width = FMath::Max(200.f, MyGeometry.GetLocalSize().X);
+            const float Width = FMath::Max(200.f, MyGeometry.GetLocalSize().X - 8.f);
             const float LocalX = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition()).X;
             const float DeltaPx = LocalX - DragStartLocalX;
             const float DeltaMs = (DeltaPx / Width) * 1200.f;
@@ -659,7 +666,12 @@ public:
         }
         if (StoryPtr.IsValid() && !StoryPtr->GetVoiceprintState().bSolved)
         {
-            StoryPtr->VoiceprintShiftOffset(MouseEvent.GetWheelDelta() * 22.f);
+            const float ClampedWheel = FMath::Clamp(MouseEvent.GetWheelDelta(), -2.0f, 2.0f);
+            StoryPtr->VoiceprintShiftOffset(ClampedWheel * 18.f);
+            if (CharacterPtr.IsValid())
+            {
+                CharacterPtr->NotifyVoiceprintWheelScrub();
+            }
             return FReply::Handled();
         }
         return FReply::Unhandled();
@@ -758,6 +770,7 @@ public:
 
 private:
     TWeakObjectPtr<UAftertoneStorySubsystem> StoryPtr;
+    TWeakObjectPtr<AAftertoneClinicCharacter> CharacterPtr;
     bool bDragging = false;
     float DragStartLocalX = 0.f;
     float DragStartOffsetMs = 0.f;
@@ -1637,6 +1650,9 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
     Res.CheckedCount = ActiveRects.Num() + BranchStripContainers.Num();
     const FSlateRect RootRect = GetCachedGeometry().GetLayoutBoundingRect();
     const bool bHaveRootBounds = (RootRect.GetSize().X > 10.f && RootRect.GetSize().Y > 10.f);
+    const float DpiScale = FMath::Max(1.f, GetCachedGeometry().GetAccumulatedLayoutTransform().GetScale());
+    const float OobEps = 1.5f * DpiScale;
+    const float OverlapEps = 0.5f * DpiScale;
 
     TArray<FString> Notes;
     for (const FNamedRect& S : BranchStripContainers)
@@ -1644,8 +1660,8 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
         if (bHaveRootBounds)
         {
             const FSlateRect& A = S.Rect;
-            if (A.Left < RootRect.Left - 1.5f || A.Top < RootRect.Top - 1.5f
-                || A.Right > RootRect.Right + 1.5f || A.Bottom > RootRect.Bottom + 1.5f)
+            if (A.Left < RootRect.Left - OobEps || A.Top < RootRect.Top - OobEps
+                || A.Right > RootRect.Right + OobEps || A.Bottom > RootRect.Bottom + OobEps)
             {
                 ++Res.OutOfBoundsCount;
                 Notes.Add(FString::Printf(TEXT("OOB:%s[%.0f,%.0f,%.0f,%.0f]"), *S.Name, A.Left, A.Top, A.Right, A.Bottom));
@@ -1657,8 +1673,8 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
         const FSlateRect& A = ActiveRects[i].Rect;
         if (bHaveRootBounds)
         {
-            if (A.Left < RootRect.Left - 1.5f || A.Top < RootRect.Top - 1.5f
-                || A.Right > RootRect.Right + 1.5f || A.Bottom > RootRect.Bottom + 1.5f)
+            if (A.Left < RootRect.Left - OobEps || A.Top < RootRect.Top - OobEps
+                || A.Right > RootRect.Right + OobEps || A.Bottom > RootRect.Bottom + OobEps)
             {
                 ++Res.OutOfBoundsCount;
                 Notes.Add(FString::Printf(TEXT("OOB:%s[%.0f,%.0f,%.0f,%.0f]"), *ActiveRects[i].Name, A.Left, A.Top, A.Right, A.Bottom));
@@ -1667,8 +1683,8 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
         for (int32 j = i + 1; j < ActiveRects.Num(); ++j)
         {
             const FSlateRect& B = ActiveRects[j].Rect;
-            const bool bOverlap = (A.Left < B.Right - 0.5f && A.Right > B.Left + 0.5f
-                && A.Top < B.Bottom - 0.5f && A.Bottom > B.Top + 0.5f);
+            const bool bOverlap = (A.Left < B.Right - OverlapEps && A.Right > B.Left + OverlapEps
+                && A.Top < B.Bottom - OverlapEps && A.Bottom > B.Top + OverlapEps);
             if (bOverlap)
             {
                 ++Res.OverlapCount;
@@ -3724,6 +3740,25 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                         return CharacterPtr.IsValid() ? FText::FromString(CharacterPtr->GetAirlockStatusText()) : FText::GetEmpty();
                     })
                 ]
+                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+                [
+                    SNew(STextBlock)
+                    .Font(MakeMonoFont(12))
+                    .Visibility_Lambda([this]()
+                    {
+                        return (CharacterPtr.IsValid() && !CharacterPtr->GetPsoWarmupHintText().IsEmpty())
+                            ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+                    })
+                    .ColorAndOpacity_Lambda([this, AccentTeal]()
+                    {
+                        const float A = CharacterPtr.IsValid() ? FMath::Clamp((CharacterPtr->GetAirlockFadeAlpha() - 0.25f) * 1.4f, 0.f, 1.f) : 0.f;
+                        return FSlateColor(FLinearColor(AccentTeal.R, AccentTeal.G, AccentTeal.B, A * 0.90f));
+                    })
+                    .Text_Lambda([this]()
+                    {
+                        return CharacterPtr.IsValid() ? FText::FromString(CharacterPtr->GetPsoWarmupHintText()) : FText::GetEmpty();
+                    })
+                ]
             ]
         ]
     ];
@@ -4446,7 +4481,7 @@ void SAftertoneHUD::RebuildVoiceprintPanel()
 
     VoiceprintBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 6.f))
     [
-        SNew(SVisualVoiceprintWidget).StorySubsystem(StoryPtr)
+        SNew(SVisualVoiceprintWidget).StorySubsystem(StoryPtr).Character(CharacterPtr)
     ];
 
     VoiceprintBodyBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 6.f))
@@ -6438,7 +6473,7 @@ void SAftertoneHUD::RebuildTitleScreenOverlay()
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 10.f))
                 [
                     SNew(STextBlock).Font(MakeDisplayFont(14)).ColorAndOpacity(Amber)
-                    .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v3.3")))
+                    .Text(FText::FromString(TEXT("近地轨道封存站 · 第一人称声学调查与物理解谜叙事 · v3.4")))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
                 [
@@ -6890,19 +6925,33 @@ void SAftertoneHUD::RebuildSettingsOverlay()
             + SVerticalBox::Slot().AutoHeight() [ ModeRow ]
         ];
 
-        // Resolution presets (common 16:9 + Native desktop; reflects real confirmed active viewport resolution!)
+        // Resolution presets (common 16:9 + deduplicated Native desktop; reflects real confirmed active viewport resolution!)
         FDisplayMetrics Metrics;
         FDisplayMetrics::RebuildDisplayMetrics(Metrics);
-        const int32 NativeW = FMath::Clamp(Metrics.PrimaryDisplayWidth, 1280, 3840);
-        const int32 NativeH = FMath::Clamp(Metrics.PrimaryDisplayHeight, 720, 2160);
-        struct FResOpt { int32 W; int32 H; FString Label; };
-        const TArray<FResOpt> ResList = {
+        int32 NativeW = Metrics.PrimaryDisplayWidth;
+        int32 NativeH = Metrics.PrimaryDisplayHeight;
+        FAftertoneUserSettingsStore::ClampResolution(NativeW, NativeH);
+        struct FResOpt { int32 W = 1920; int32 H = 1080; FString Label; };
+        TArray<FResOpt> ResList = {
             { 1280, 720,  TEXT("1280×720") },
             { 1600, 900,  TEXT("1600×900") },
             { 1920, 1080, TEXT("1920×1080") },
             { 2560, 1440, TEXT("2560×1440") },
-            { NativeW, NativeH, TEXT("原生桌面") },
         };
+        bool bNativeMatchesPreset = false;
+        for (FResOpt& Opt : ResList)
+        {
+            if (Opt.W == NativeW && Opt.H == NativeH)
+            {
+                Opt.Label += TEXT(" (原生)");
+                bNativeMatchesPreset = true;
+                break;
+            }
+        }
+        if (!bNativeMatchesPreset)
+        {
+            ResList.Add({ NativeW, NativeH, TEXT("原生桌面") });
+        }
         TSharedRef<SHorizontalBox> ResRow = SNew(SHorizontalBox);
         for (int32 r = 0; r < ResList.Num(); ++r)
         {
