@@ -327,12 +327,38 @@ void AAftertoneClinicCharacter::HandleToggleUvLamp()
 
 void AAftertoneClinicCharacter::HandleMouseWheelUp()
 {
-    if (bRadioTunerOpen) TuneRadio(0.2f);
+    if (bRadioTunerOpen)
+    {
+        TuneRadio(0.2f);
+        return;
+    }
+    if (Story && Story->IsVoiceprintOpen())
+    {
+        Story->VoiceprintShiftOffset(18.0f);
+        if (VoiceprintScrubSfxCooldown <= 0.f)
+        {
+            VoiceprintScrubSfxCooldown = 0.16f;
+            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"), 0.25f);
+        }
+    }
 }
 
 void AAftertoneClinicCharacter::HandleMouseWheelDown()
 {
-    if (bRadioTunerOpen) TuneRadio(-0.2f);
+    if (bRadioTunerOpen)
+    {
+        TuneRadio(-0.2f);
+        return;
+    }
+    if (Story && Story->IsVoiceprintOpen())
+    {
+        Story->VoiceprintShiftOffset(-18.0f);
+        if (VoiceprintScrubSfxCooldown <= 0.f)
+        {
+            VoiceprintScrubSfxCooldown = 0.16f;
+            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"), 0.25f);
+        }
+    }
 }
 
 bool AAftertoneClinicCharacter::GetPumpValveHazardPhase(int32 SteamIdx, float TimeSec, bool& bOutBurst, bool& bOutWarn) const
@@ -766,4 +792,494 @@ void AAftertoneClinicCharacter::TickV31Systems(float DeltaSeconds)
     UpdateUvForensics(Dt);
     UpdateLiftBlackout(Dt);
     UpdateV31Toys(Dt);
+}
+
+// ============================================================================
+// v3.3 PHASE 2: 3D TACTILE PROPS, ACT1 WING BLACKOUT & DIRECTIONAL SONAR PULSE
+// ============================================================================
+void AAftertoneClinicCharacter::EmitDirectionalPingReply(const FVector& SourceWorldLoc, const FString& Label, bool bLivingVoice)
+{
+    ActivePingReplyWorldLoc = SourceWorldLoc;
+    PingReplySonarTimer = 3.2f;
+    bPingReplyIsLiving = bLivingVoice;
+    PingReplyLabel = Label;
+}
+
+float AAftertoneClinicCharacter::GetPingReplyBearingDeg() const
+{
+    if (!Eyes || PingReplySonarTimer <= 0.f) return 0.f;
+    FVector To = ActivePingReplyWorldLoc - Eyes->GetComponentLocation();
+    To.Z = 0.f;
+    if (!To.Normalize()) return 0.f;
+    FVector Fwd = Eyes->GetForwardVector();
+    Fwd.Z = 0.f;
+    if (!Fwd.Normalize()) Fwd = FVector::ForwardVector;
+    FVector Right = Eyes->GetRightVector();
+    Right.Z = 0.f;
+    if (!Right.Normalize()) Right = FVector::RightVector;
+    const float FDot = FVector::DotProduct(Fwd, To);
+    const float RDot = FVector::DotProduct(Right, To);
+    return FMath::RadiansToDegrees(FMath::Atan2(RDot, FDot));
+}
+
+void AAftertoneClinicCharacter::InitV33WorldProps()
+{
+    UWorld* W = GetWorld();
+    if (!W) return;
+
+    V33DistCellActor.Reset();
+    V33DistLockBeaconClinic.Reset();
+    V33DistLockBeaconLift.Reset();
+    V33DistLockLightClinic.Reset();
+    V33DistLockLightLift.Reset();
+    V33ClinicPathSpot.Reset();
+    V33LiftPathSpot.Reset();
+    V33TapeReelL.Reset();
+    V33TapeReelR.Reset();
+    V33HydFluidMain.Reset();
+    V33HydFluidSub.Reset();
+    V33HydFluidBypass.Reset();
+    V33HydNeedleMain.Reset();
+    V33HydNeedleSub.Reset();
+    V33HydLockBeacon.Reset();
+    V33HydLockLight.Reset();
+    bV33HydGreenApplied = false;
+    for (int32 i = 0; i < 4; ++i)
+    {
+        V33PwrKnives[i].Reset();
+        V33PwrKnifeAngles[i] = 0.f;
+    }
+    V33PwrProbe.Reset();
+    V33PwrProbeNeedle.Reset();
+    V33PwrArcSpark.Reset();
+    V33PwrArcLight.Reset();
+    V33PwrArcTimer = 0.f;
+    V33BlackoutAnimTimer = -1.f;
+    V33BlackoutChosenRoute = NAME_None;
+
+    auto MatchKey = [](const AActor* A, const TCHAR* Key) -> bool
+    {
+        if (!A || !Key) return false;
+        if (A->Tags.Contains(FName(Key))) return true;
+#if WITH_EDITOR
+        if (A->GetActorLabel().Equals(Key, ESearchCase::IgnoreCase)) return true;
+#endif
+        return A->GetName().Contains(Key, ESearchCase::IgnoreCase);
+    };
+
+    for (TActorIterator<AActor> It(W); It; ++It)
+    {
+        AActor* A = *It;
+        if (!A || A == this) continue;
+
+        if (bIsAct1Level)
+        {
+            if (MatchKey(A, TEXT("V33_Dist_CellProp"))) V33DistCellActor = A;
+            else if (MatchKey(A, TEXT("V33_Dist_LockBeacon_Clinic"))) V33DistLockBeaconClinic = A;
+            else if (MatchKey(A, TEXT("V33_Dist_LockBeacon_Lift"))) V33DistLockBeaconLift = A;
+            else if (MatchKey(A, TEXT("V33_Dist_LockLight_Clinic"))) V33DistLockLightClinic = A->FindComponentByClass<ULocalLightComponent>();
+            else if (MatchKey(A, TEXT("V33_Dist_LockLight_Lift"))) V33DistLockLightLift = A->FindComponentByClass<ULocalLightComponent>();
+            else if (MatchKey(A, TEXT("V33_Tape_ReelL"))) V33TapeReelL = A;
+            else if (MatchKey(A, TEXT("V33_Tape_ReelR"))) V33TapeReelR = A;
+            else if (MatchKey(A, TEXT("CinemaSpot_ClinicPathTeal")))
+            {
+                if (USpotLightComponent* SL = A->FindComponentByClass<USpotLightComponent>())
+                {
+                    V33ClinicPathSpot = SL;
+                    V33ClinicSpotBaseLum = FMath::Max(1200.f, SL->Intensity);
+                }
+            }
+            else if (MatchKey(A, TEXT("CinemaSpot_LiftPathAmber")))
+            {
+                if (USpotLightComponent* SL = A->FindComponentByClass<USpotLightComponent>())
+                {
+                    V33LiftPathSpot = SL;
+                    V33LiftSpotBaseLum = FMath::Max(1200.f, SL->Intensity);
+                }
+            }
+        }
+        else if (bIsMedicalLowerLevel)
+        {
+            if (MatchKey(A, TEXT("V33_Hyd_FluidMain"))) V33HydFluidMain = A;
+            else if (MatchKey(A, TEXT("V33_Hyd_FluidSub"))) V33HydFluidSub = A;
+            else if (MatchKey(A, TEXT("V33_Hyd_FluidBypass"))) V33HydFluidBypass = A;
+            else if (MatchKey(A, TEXT("V33_Hyd_NeedleMain"))) V33HydNeedleMain = A;
+            else if (MatchKey(A, TEXT("V33_Hyd_NeedleSub"))) V33HydNeedleSub = A;
+            else if (MatchKey(A, TEXT("V33_Hyd_LockBeacon"))) V33HydLockBeacon = A;
+            else if (MatchKey(A, TEXT("V33_Hyd_LockLight"))) V33HydLockLight = A->FindComponentByClass<ULocalLightComponent>();
+        }
+        else if (bIsRelayUpperLevel)
+        {
+            if (MatchKey(A, TEXT("V33_Pwr_Knife_0"))) V33PwrKnives[0] = A;
+            else if (MatchKey(A, TEXT("V33_Pwr_Knife_1"))) V33PwrKnives[1] = A;
+            else if (MatchKey(A, TEXT("V33_Pwr_Knife_2"))) V33PwrKnives[2] = A;
+            else if (MatchKey(A, TEXT("V33_Pwr_Knife_3"))) V33PwrKnives[3] = A;
+            else if (MatchKey(A, TEXT("V33_Pwr_MegohmProbe"))) V33PwrProbe = A;
+            else if (MatchKey(A, TEXT("V33_Pwr_ProbeNeedle"))) V33PwrProbeNeedle = A;
+            else if (MatchKey(A, TEXT("V33_Pwr_ArcSpark"))) V33PwrArcSpark = A;
+            else if (MatchKey(A, TEXT("V33_Pwr_ProbeArcLight"))) V33PwrArcLight = A->FindComponentByClass<ULocalLightComponent>();
+        }
+    }
+
+    if (bIsMedicalLowerLevel)
+    {
+        V33MatBeaconGreen = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/V33/Materials/M_V33_BeaconGreen"));
+        V33MatBeaconOff = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/V33/Materials/M_V33_BeaconOff"));
+        V33MatFluidGreen = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/V33/Materials/M_V33_FluidGreen"));
+        V33MatFluidCyan = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/V33/Materials/M_V33_FluidCyan"));
+        V33MatPropCyanGlow = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/CinemaPBR/PropMaterials/M_PropCyanGlow"));
+        if (Story)
+        {
+            const FAftertonePressureState& P = Story->GetPressureState();
+            V33HydVisMainMPa = P.MainMPa;
+            V33HydVisSubMPa = P.SubMPa;
+            V33HydVisBypassMPa = P.BypassMPa;
+        }
+    }
+
+    if (bIsAct1Level)
+    {
+        // Reset wing power MPC to neutral 1.0 unless Route is already committed on load!
+        const FName R = Story ? Story->GetRoute() : NAME_None;
+        if (R == TEXT("medical") || R == TEXT("relay"))
+        {
+            V33BlackoutChosenRoute = R;
+            V33BlackoutAnimTimer = 2.0f; // Already settled
+            SetGameplayMpcScalar(TEXT("ClinicWingPower"), (R == TEXT("medical")) ? 1.35f : 0.0f);
+            SetGameplayMpcScalar(TEXT("LiftWingPower"), (R == TEXT("relay")) ? 1.35f : 0.0f);
+        }
+        else
+        {
+            SetGameplayMpcScalar(TEXT("ClinicWingPower"), 1.0f);
+            SetGameplayMpcScalar(TEXT("LiftWingPower"), 1.0f);
+        }
+    }
+}
+
+void AAftertoneClinicCharacter::TriggerDistributorWingBlackout(FName ChosenRoute)
+{
+    if (!bIsAct1Level || (ChosenRoute != TEXT("medical") && ChosenRoute != TEXT("relay"))) return;
+    V33BlackoutChosenRoute = ChosenRoute;
+    V33BlackoutAnimTimer = 0.0f;
+    PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_breaker_trip"), 0.88f);
+    if (AmbientVentAudio.IsValid())
+    {
+        // Brief dramatic electrical fan spindown pitch drop on opposite wing disconnect!
+        AmbientVentAudio->SetPitchMultiplier(0.76f);
+    }
+}
+
+void AAftertoneClinicCharacter::OnCircuitProbeLug(int32 LugIdx, bool bFaultArc)
+{
+    if (!bIsRelayUpperLevel || LugIdx < 0 || LugIdx > 3) return;
+    if (bFaultArc)
+    {
+        V33PwrArcTimer = 0.82f;
+        AddCameraShake(0.20f);
+        PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_fuse_weld"), 0.82f);
+    }
+}
+
+void AAftertoneClinicCharacter::TickV33WorldProps(float DeltaSeconds)
+{
+    const float Dt = FMath::Clamp(DeltaSeconds, 0.f, 0.05f);
+    const float T = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+
+    if (PingReplySonarTimer > 0.f) PingReplySonarTimer = FMath::Max(0.f, PingReplySonarTimer - Dt);
+    if (VoiceprintScrubSfxCooldown > 0.f) VoiceprintScrubSfxCooldown = FMath::Max(0.f, VoiceprintScrubSfxCooldown - Dt);
+
+    if (!Story) return;
+
+    // ------------------------------------------------------------------------
+    // 1. L_Act1_Wangchao: Animated Single Cell Slot + Opposite-Wing Blackout + Quarters Tape Reels
+    // ------------------------------------------------------------------------
+    if (bIsAct1Level)
+    {
+        if (AActor* CellA = V33DistCellActor.Get())
+        {
+            const FName R = Story->GetRoute();
+            const bool bHoldingFuse = (HoldHud.Kind == EAftertoneHoldKind::DistributorFuse && (HoldHud.bArmed || HoldHud.bHolding));
+            const bool bShouldShow = bHoldingFuse || !R.IsNone();
+            CellA->SetActorHiddenInGame(!bShouldShow);
+            if (bShouldShow)
+            {
+                const bool bIsMed = bHoldingFuse ? (HoldPendingDecisionId == TEXT("medical")) : (R == TEXT("medical"));
+                const float TargetY = bIsMed ? 0.0f : 40.0f;
+                const float InsertAlpha = !R.IsNone() ? 1.0f : FMath::Clamp(HoldHud.Progress, 0.f, 1.f);
+                const float TargetX = FMath::Lerp(94.0f, 118.5f, InsertAlpha);
+                const FVector Cur = CellA->GetActorLocation();
+                CellA->SetActorLocation(FMath::VInterpTo(Cur, FVector(TargetX, TargetY, 68.0f), Dt, 14.f));
+            }
+        }
+
+        // Opposite-wing spotlight flicker & blackout spectacle + crimson lock beacon
+        const FName R = Story->GetRoute();
+        if (R == TEXT("medical") || R == TEXT("relay"))
+        {
+            if (V33BlackoutChosenRoute != R)
+            {
+                V33BlackoutChosenRoute = R;
+                V33BlackoutAnimTimer = 0.0f;
+            }
+            if (V33BlackoutAnimTimer >= 0.f && V33BlackoutAnimTimer < 2.0f)
+            {
+                V33BlackoutAnimTimer += Dt;
+            }
+
+            // 2-flicker curve: [0..0.14] dip 0.12 -> [0.14..0.28] surge 0.78 -> [0.28..0.44] dip 0.08 -> [0.44..0.55] spike 0.45 -> >=0.55 DEAD 0.0!
+            float DeadMult = 0.0f;
+            if (V33BlackoutAnimTimer < 0.14f) DeadMult = 0.12f;
+            else if (V33BlackoutAnimTimer < 0.28f) DeadMult = 0.78f;
+            else if (V33BlackoutAnimTimer < 0.44f) DeadMult = 0.08f;
+            else if (V33BlackoutAnimTimer < 0.55f) DeadMult = 0.45f;
+            else DeadMult = 0.0f;
+
+            const bool bMedChosen = (R == TEXT("medical"));
+            const float ClinicPower = bMedChosen ? 1.38f : DeadMult;
+            const float LiftPower = bMedChosen ? DeadMult : 1.38f;
+
+            SetGameplayMpcScalar(TEXT("ClinicWingPower"), ClinicPower);
+            SetGameplayMpcScalar(TEXT("LiftWingPower"), LiftPower);
+
+            if (USpotLightComponent* ClinicSL = V33ClinicPathSpot.Get())
+            {
+                ClinicSL->SetIntensity(V33ClinicSpotBaseLum * ClinicPower);
+            }
+            if (USpotLightComponent* LiftSL = V33LiftPathSpot.Get())
+            {
+                LiftSL->SetIntensity(V33LiftSpotBaseLum * LiftPower);
+            }
+
+            const bool bShowDeadBeacon = (V33BlackoutAnimTimer >= 0.35f);
+            const float Pulse = 0.65f + 0.35f * FMath::Sin(T * 4.2f);
+            if (AActor* B = V33DistLockBeaconClinic.Get()) B->SetActorHiddenInGame(bMedChosen || !bShowDeadBeacon);
+            if (AActor* B = V33DistLockBeaconLift.Get()) B->SetActorHiddenInGame(!bMedChosen || !bShowDeadBeacon);
+            if (ULocalLightComponent* L = V33DistLockLightClinic.Get())
+            {
+                L->SetIntensity((!bMedChosen && bShowDeadBeacon) ? (2800.f * Pulse) : 0.f);
+            }
+            if (ULocalLightComponent* L = V33DistLockLightLift.Get())
+            {
+                L->SetIntensity((bMedChosen && bShowDeadBeacon) ? (2800.f * Pulse) : 0.f);
+            }
+        }
+        else
+        {
+            // P0-3 fix: Restore both wing MPC cables and CinemaSpots cleanly on F9 rollback to pre-choice save!
+            if (!V33BlackoutChosenRoute.IsNone() || V33BlackoutAnimTimer >= 0.f)
+            {
+                V33BlackoutChosenRoute = NAME_None;
+                V33BlackoutAnimTimer = -1.f;
+                SetGameplayMpcScalar(TEXT("ClinicWingPower"), 1.0f);
+                SetGameplayMpcScalar(TEXT("LiftWingPower"), 1.0f);
+                if (USpotLightComponent* ClinicSL = V33ClinicPathSpot.Get())
+                {
+                    ClinicSL->SetIntensity(V33ClinicSpotBaseLum);
+                }
+                if (USpotLightComponent* LiftSL = V33LiftPathSpot.Get())
+                {
+                    LiftSL->SetIntensity(V33LiftSpotBaseLum);
+                }
+            }
+            if (AActor* B = V33DistLockBeaconClinic.Get()) B->SetActorHiddenInGame(true);
+            if (AActor* B = V33DistLockBeaconLift.Get()) B->SetActorHiddenInGame(true);
+            if (ULocalLightComponent* L = V33DistLockLightClinic.Get()) L->SetIntensity(0.f);
+            if (ULocalLightComponent* L = V33DistLockLightLift.Get()) L->SetIntensity(0.f);
+        }
+
+        // Quarters bedside tape deck spinning aluminum reels when aligning or matched!
+        if (Story->IsVoiceprintOpen() || Story->HasFlag(TEXT("tape")))
+        {
+            const float SpinRate = Story->IsVoiceprintOpen() ? 145.f : 42.f;
+            if (AActor* RL = V33TapeReelL.Get()) RL->AddActorLocalRotation(FRotator(0.f, SpinRate * Dt, 0.f));
+            if (AActor* RR = V33TapeReelR.Get()) RR->AddActorLocalRotation(FRotator(0.f, SpinRate * 1.08f * Dt, 0.f));
+        }
+        return;
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. L_Medical_Lower: HYD/04 Live 3D Fluid Columns, Analog Gauge Needles & Green Lock Beacon
+    // ------------------------------------------------------------------------
+    if (bIsMedicalLowerLevel)
+    {
+        const FAftertonePressureState& P = Story->GetPressureState();
+        V33HydVisMainMPa = FMath::FInterpTo(V33HydVisMainMPa, P.MainMPa, Dt, 5.5f);
+        V33HydVisSubMPa = FMath::FInterpTo(V33HydVisSubMPa, P.SubMPa, Dt, 5.5f);
+        V33HydVisBypassMPa = FMath::FInterpTo(V33HydVisBypassMPa, P.BypassMPa, Dt, 6.0f);
+
+        const float MaxColH = 0.44f;
+        if (AActor* FM = V33HydFluidMain.Get())
+        {
+            const float Zs = FMath::Clamp(V33HydVisMainMPa / 10.0f, 0.03f, 1.0f) * MaxColH;
+            FM->SetActorScale3D(FVector(1.05f, 1.05f, Zs));
+        }
+        if (AActor* FS = V33HydFluidSub.Get())
+        {
+            const float Zs = FMath::Clamp(V33HydVisSubMPa / 10.0f, 0.03f, 1.0f) * MaxColH;
+            FS->SetActorScale3D(FVector(1.48f, 1.48f, Zs));
+        }
+        if (AActor* FB = V33HydFluidBypass.Get())
+        {
+            const float Zs = FMath::Clamp(V33HydVisBypassMPa / 10.0f, 0.015f, 1.0f) * 0.38f;
+            FB->SetActorScale3D(FVector(0.94f, 0.94f, Zs));
+            FB->SetActorHiddenInGame(V33HydVisBypassMPa < 0.04f);
+        }
+
+        // Physical rotating 3D crimson analog needles (-135 deg = 0 MPa, -27 deg = 4 MPa, +135 deg = 10 MPa) + redline jitter!
+        auto UpdateGaugeNeedle = [&](AActor* NeedleA, float MPa)
+        {
+            if (!NeedleA) return;
+            float Deg = -135.0f + (FMath::Clamp(MPa, 0.f, 10.f) / 10.0f) * 270.0f;
+            if (MPa > 7.5f)
+            {
+                Deg += FMath::Sin(T * 48.f) * 3.8f + FMath::Cos(T * 73.f) * 1.9f;
+            }
+            // Facing -Y (camera looks +Y): positive Y-axis quat tilts +Z toward +X (screen-left/CCW),
+            // so negate Deg so 0 MPa (-135) points bottom-left, 4 MPa (-27) points emerald 4, and 8 MPa (+81) points crimson 8!
+            NeedleA->SetActorRotation(FQuat(FVector::YAxisVector, FMath::DegreesToRadians(-Deg)));
+        };
+        UpdateGaugeNeedle(V33HydNeedleMain.Get(), V33HydVisMainMPa);
+        UpdateGaugeNeedle(V33HydNeedleSub.Get(), V33HydVisSubMPa);
+
+        const bool bSolved = P.bSolved || Story->HasFlag(TEXT("pressure"));
+        if (bSolved && !bV33HydGreenApplied)
+        {
+            bV33HydGreenApplied = true;
+            if (V33MatBeaconGreen && V33HydLockBeacon.IsValid())
+            {
+                if (UStaticMeshComponent* SMC = V33HydLockBeacon->FindComponentByClass<UStaticMeshComponent>())
+                {
+                    if (SMC->GetNumMaterials() > 1) SMC->SetMaterial(1, V33MatBeaconGreen);
+                }
+            }
+            if (V33MatFluidGreen)
+            {
+                for (AActor* FA : { V33HydFluidMain.Get(), V33HydFluidSub.Get() })
+                {
+                    if (FA)
+                    {
+                        if (UStaticMeshComponent* SMC = FA->FindComponentByClass<UStaticMeshComponent>())
+                        {
+                            SMC->SetMaterial(0, V33MatFluidGreen);
+                            if (SMC->GetNumMaterials() > 1) SMC->SetMaterial(1, V33MatFluidGreen);
+                        }
+                    }
+                }
+            }
+        }
+        else if (!bSolved && bV33HydGreenApplied)
+        {
+            // P0-3 fix: Cleanly revert green lock beacon + both fluid & meniscus slots on F9 rollback!
+            bV33HydGreenApplied = false;
+            if (V33MatBeaconOff && V33HydLockBeacon.IsValid())
+            {
+                if (UStaticMeshComponent* SMC = V33HydLockBeacon->FindComponentByClass<UStaticMeshComponent>())
+                {
+                    if (SMC->GetNumMaterials() > 1) SMC->SetMaterial(1, V33MatBeaconOff);
+                }
+            }
+            for (AActor* FA : { V33HydFluidMain.Get(), V33HydFluidSub.Get() })
+            {
+                if (FA)
+                {
+                    if (UStaticMeshComponent* SMC = FA->FindComponentByClass<UStaticMeshComponent>())
+                    {
+                        if (V33MatFluidCyan) SMC->SetMaterial(0, V33MatFluidCyan);
+                        if (V33MatPropCyanGlow && SMC->GetNumMaterials() > 1) SMC->SetMaterial(1, V33MatPropCyanGlow);
+                    }
+                }
+            }
+        }
+        if (ULocalLightComponent* LL = V33HydLockLight.Get())
+        {
+            // P1-3 fix: Calibrated 42 lm emerald lock glow preserves crisp dark-matte dial contrast (0 whiteout!)
+            LL->SetIntensity(bSolved ? (42.f * (0.90f + 0.10f * FMath::Sin(T * 3.0f))) : 0.f);
+        }
+        return;
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. L_Relay_Upper: PWR/06 4 Pivoting Copper Knife Switches + Megohmmeter Probe + Blue Arc Spark
+    // ------------------------------------------------------------------------
+    if (bIsRelayUpperLevel)
+    {
+        const FAftertoneCircuitState& C = Story->GetCircuitState();
+        static const float LugXs[4] = { -586.0f, -608.5f, -631.5f, -654.0f };
+
+        // 4 Pivoting Copper Knife Switches (0 deg = CLOSED/ON, +54 deg around X = OPEN/PULLED OUT!)
+        for (int32 i = 0; i < 4; ++i)
+        {
+            if (AActor* KA = V33PwrKnives[i].Get())
+            {
+                bool bClosed = true;
+                if (!C.bFaultCut)
+                {
+                    bClosed = true;
+                }
+                else
+                {
+                    bClosed = C.BusAssign.IsValidIndex(i) ? (C.BusAssign[i] != 0) : true;
+                }
+                const float TargetDeg = bClosed ? 0.0f : 54.0f;
+                V33PwrKnifeAngles[i] = FMath::FInterpTo(V33PwrKnifeAngles[i], TargetDeg, Dt, 14.f);
+                KA->SetActorRotation(FQuat(FVector::XAxisVector, FMath::DegreesToRadians(V33PwrKnifeAngles[i])));
+            }
+        }
+
+        // Foreground Held 3D Insulation Megohmmeter Probe & Needle (visible while PWR/06 Stage 1 or active arc!)
+        const bool bShowProbe = C.bOpen && !C.bFaultCut;
+        if (AActor* ProbeA = V33PwrProbe.Get())
+        {
+            ProbeA->SetActorHiddenInGame(!bShowProbe);
+            if (bShowProbe)
+            {
+                const int32 ActiveIdx = (C.SelectedFeed >= 0 && C.SelectedFeed <= 3) ? C.SelectedFeed : 0;
+                V33PwrProbeX = FMath::FInterpTo(V33PwrProbeX, LugXs[ActiveIdx], Dt, 12.f);
+                const float HoverBob = FMath::Sin(T * 2.8f) * 0.25f;
+                // Positioned cleanly in unobstructed mid-frame above bottom HUD bar while brass tip touches copper lug at Z=155.5!
+                ProbeA->SetActorLocation(FVector(V33PwrProbeX, 240.0f, 143.0f + HoverBob));
+            }
+        }
+        if (AActor* NeedleA = V33PwrProbeNeedle.Get())
+        {
+            NeedleA->SetActorHiddenInGame(!bShowProbe);
+            if (bShowProbe)
+            {
+                float TargetNeedle = 44.0f; // Healthy INF/14+ MOhm right side green zone
+                if (C.SelectedFeed == 2)
+                {
+                    TargetNeedle = -44.0f + FMath::Sin(T * 62.f) * 4.5f; // Slam hard LEFT into crimson 0.2 MOhm fault zone!
+                }
+                else if (C.SelectedFeed == 0) TargetNeedle = 32.0f;
+                else if (C.SelectedFeed == 1) TargetNeedle = 28.0f;
+                else if (C.SelectedFeed == 3) TargetNeedle = 38.0f;
+                V33PwrNeedleDeg = FMath::FInterpTo(V33PwrNeedleDeg, TargetNeedle, Dt, 18.f);
+                const float HoverBob = FMath::Sin(T * 2.8f) * 0.25f;
+                NeedleA->SetActorLocation(FVector(V33PwrProbeX, 238.1f, 144.1f + HoverBob));
+                // Negate angle so negative (-44 deg) tilts +Z toward +X (screen-left 0.2 MOhm RED FAULT zone)!
+                NeedleA->SetActorRotation(FQuat(FVector::YAxisVector, FMath::DegreesToRadians(-V33PwrNeedleDeg)));
+            }
+        }
+
+        // 3D Blue-White Electric Micro-Arc Spark Cluster & Strobe Light on Fault Lug C (0.2 MOhm)!
+        const bool bSustainedFaultBuzz = bShowProbe && (C.SelectedFeed == 2);
+        if (V33PwrArcTimer > 0.f) V33PwrArcTimer = FMath::Max(0.f, V33PwrArcTimer - Dt);
+        const bool bArcOn = (V33PwrArcTimer > 0.f) || (bSustainedFaultBuzz && FMath::Sin(T * 22.f) > -0.35f);
+        if (AActor* ArcA = V33PwrArcSpark.Get())
+        {
+            ArcA->SetActorHiddenInGame(!bArcOn);
+            if (bArcOn)
+            {
+                const float S = 0.85f + 0.35f * FMath::Abs(FMath::Sin(T * 53.f));
+                ArcA->SetActorScale3D(FVector(S, S, S));
+                ArcA->SetActorRotation(FQuat(FVector::YAxisVector, FMath::Sin(T * 37.f) * 0.65f));
+            }
+        }
+        if (ULocalLightComponent* ArcL = V33PwrArcLight.Get())
+        {
+            // P1-2 fix: Calibrated 85 lm blue strobe keeps LUG C nameplate text legible at peak arc!
+            const float Flick = bArcOn ? ((V33PwrArcTimer > 0.f ? 85.f : 62.f) * (0.72f + 0.28f * FMath::Abs(FMath::Sin(T * 64.f)))) : 0.f;
+            ArcL->SetIntensity(Flick);
+        }
+    }
 }

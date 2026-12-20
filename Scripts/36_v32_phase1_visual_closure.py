@@ -333,7 +333,7 @@ def reimport_and_assign_kids(m_skin, m_hair, m_eyes):
             task.automated = True
             task.replace_existing = True
             task.replace_existing_settings = True
-            task.save = True
+            task.save = False  # Defer save until skeleton, 3-slot PBR & morph validations pass!
             task.options = ui
             TOOLS.import_asset_tasks([task])
 

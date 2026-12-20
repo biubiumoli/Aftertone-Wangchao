@@ -84,6 +84,7 @@ public:
     void QuickSaveFromUI() { HandleQuickSave(); }
     void QuickLoadFromUI() { HandleQuickLoad(); }
     void ReturnToTitleFromUI();
+    void StartTimelineBranchFromUI(FName BranchId);
     void QuitGameFromUI();
 
     // 4-Tier Graphics Quality Preset API (0=Low, 1=Medium, 2=High, 3=Cinematic)
@@ -130,6 +131,10 @@ public:
     bool IsPhysicalHoldActive() const { return HoldHud.Kind != EAftertoneHoldKind::None && (HoldHud.bArmed || HoldHud.bHolding); }
     float GetAcousticPingAlpha() const { return FMath::Clamp(AcousticPingTimer / 1.05f, 0.f, 1.f); }
     FString GetAcousticPingFeedback() const { return (AcousticPingTimer > 0.f) ? AcousticPingFeedback : FString(); }
+    float GetPingReplySonarAlpha() const { return FMath::Clamp(PingReplySonarTimer / 3.2f, 0.f, 1.f); }
+    float GetPingReplyBearingDeg() const;
+    bool IsPingReplyLiving() const { return bPingReplyIsLiving; }
+    FString GetPingReplyLabel() const { return (PingReplySonarTimer > 0.f) ? PingReplyLabel : FString(); }
     float GetEchoMemoryAlpha() const { return (EchoMemoryTimer > 0.f) ? FMath::Clamp(FMath::Min(EchoMemoryTimer, 5.5f - EchoMemoryTimer + 0.85f) / 0.65f, 0.f, 1.f) : 0.f; }
     bool HasActiveEchoMemory() const { return EchoMemoryTimer > 0.f && !EchoMemoryQuote.IsEmpty(); }
     FString GetEchoMemoryTitle() const { return EchoMemoryTitle; }
@@ -186,6 +191,7 @@ private:
     void HandleChoice3() { HandleChoiceIndex(2); }
     void HandleChoice4() { HandleChoiceIndex(3); }
     void HandleChoice5() { HandleChoiceIndex(4); }
+    void HandleChoice6() { HandleChoiceIndex(5); }
     void HandleInspectAction();
     void HandleQuickSave();
     void HandleQuickLoad();
@@ -228,6 +234,13 @@ private:
     void ApplyCopperRubDelta(float Amount);
     bool GetPumpValveHazardPhase(int32 SteamIdx, float TimeSec, bool& bOutBurst, bool& bOutWarn) const;
     void ApplyPumpValveSteamBlast(int32 SteamIdx, const FVector& SteamLoc);
+
+    // v3.3: 3D Tactile Props (Act1 Single-Cell Blackout, Quarters Reels, HYD/04 Twin Cylinders, PWR/06 Probe+Arc, Directional Sonar)
+    void InitV33WorldProps();
+    void TickV33WorldProps(float DeltaSeconds);
+    void TriggerDistributorWingBlackout(FName ChosenRoute);
+    void OnCircuitProbeLug(int32 LugIdx, bool bFaultArc);
+    void EmitDirectionalPingReply(const FVector& SourceWorldLoc, const FString& Label, bool bLivingVoice);
 
     // v3.1 QA-only runtime scenario driver (-QAScenario=<name> -QAShot=<path>; fully inert otherwise) (AftertoneQAScenario.cpp)
     void InitQAScenarioIfRequested();
@@ -774,6 +787,7 @@ private:
     FAftertoneUserPrefs UserPrefs;
     bool bSettingsMenuOpen = false;
     int32 SettingsActiveTab = 0; // 0=Display/Graphics, 1=Audio, 2=Controls/Camera, 3=Keybinds
+    int32 PendingDisplaySyncFrames = 0;
     FName PendingRebindAction = NAME_None;
     float CurrentVoiceBaseVol = 1.0f;
     float CurrentRadioStaticBaseVol = 0.f;
@@ -782,4 +796,60 @@ private:
     bool bLockFovForABCapture = false;
     float KidSmoothedSmile[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
     float KidSmoothedTense[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+
+    // v3.3 Phase 2 Runtime 3D Tactile Props & Directional Sonar Reply state
+    bool bLastVoiceprintOpen = false;
+    bool bLastPressureOpen = false;
+    bool bLastCircuitOpen = false;
+    FVector ActivePingReplyWorldLoc = FVector::ZeroVector;
+    float PingReplySonarTimer = 0.f;
+    bool bPingReplyIsLiving = false;
+    FString PingReplyLabel;
+    float VoiceprintScrubSfxCooldown = 0.f;
+
+    TWeakObjectPtr<AActor> V33DistCellActor;
+    TWeakObjectPtr<AActor> V33DistLockBeaconClinic;
+    TWeakObjectPtr<AActor> V33DistLockBeaconLift;
+    TWeakObjectPtr<ULocalLightComponent> V33DistLockLightClinic;
+    TWeakObjectPtr<ULocalLightComponent> V33DistLockLightLift;
+    TWeakObjectPtr<USpotLightComponent> V33ClinicPathSpot;
+    TWeakObjectPtr<USpotLightComponent> V33LiftPathSpot;
+    float V33ClinicSpotBaseLum = 3800.f;
+    float V33LiftSpotBaseLum = 3800.f;
+    float V33BlackoutAnimTimer = -1.f;
+    FName V33BlackoutChosenRoute = NAME_None;
+    TWeakObjectPtr<AActor> V33TapeReelL;
+    TWeakObjectPtr<AActor> V33TapeReelR;
+
+    TWeakObjectPtr<AActor> V33HydFluidMain;
+    TWeakObjectPtr<AActor> V33HydFluidSub;
+    TWeakObjectPtr<AActor> V33HydFluidBypass;
+    TWeakObjectPtr<AActor> V33HydNeedleMain;
+    TWeakObjectPtr<AActor> V33HydNeedleSub;
+    TWeakObjectPtr<AActor> V33HydLockBeacon;
+    TWeakObjectPtr<ULocalLightComponent> V33HydLockLight;
+    UPROPERTY(Transient)
+    UMaterialInterface* V33MatBeaconGreen = nullptr;
+    UPROPERTY(Transient)
+    UMaterialInterface* V33MatBeaconOff = nullptr;
+    UPROPERTY(Transient)
+    UMaterialInterface* V33MatFluidGreen = nullptr;
+    UPROPERTY(Transient)
+    UMaterialInterface* V33MatFluidCyan = nullptr;
+    UPROPERTY(Transient)
+    UMaterialInterface* V33MatPropCyanGlow = nullptr;
+    float V33HydVisMainMPa = 8.f;
+    float V33HydVisSubMPa = 0.f;
+    float V33HydVisBypassMPa = 2.f;
+    bool bV33HydGreenApplied = false;
+
+    TWeakObjectPtr<AActor> V33PwrKnives[4];
+    float V33PwrKnifeAngles[4] = { 0.f, 0.f, 0.f, 0.f };
+    TWeakObjectPtr<AActor> V33PwrProbe;
+    TWeakObjectPtr<AActor> V33PwrProbeNeedle;
+    TWeakObjectPtr<AActor> V33PwrArcSpark;
+    TWeakObjectPtr<ULocalLightComponent> V33PwrArcLight;
+    float V33PwrProbeX = -586.f;
+    float V33PwrNeedleDeg = 42.f;
+    float V33PwrArcTimer = 0.f;
 };

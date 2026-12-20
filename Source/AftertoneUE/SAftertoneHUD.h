@@ -34,6 +34,7 @@ public:
     bool ClickDeduceCardFromQA(FName CardId);
     bool IsEchoBannerTopDocked() const;
     int32 GetSettingsRebuildCount() const { return SettingsRebuildCount; }
+    int32 GetVoiceprintRebuildCount() const { return VoiceprintRebuildCount; }
     bool IsSettingsBodyPopulated() const;
     FAftertoneHudRectAuditResult AuditVisibleHudOverlaps() const;
 
@@ -53,8 +54,10 @@ private:
     TSharedRef<SWidget> BuildMorseStrip(const FString& Code, const FLinearColor& BarColor) const;
     TSharedRef<SWidget> BuildTankColumn(const FString& Label, float CurrentMPa, float MaxMPa, float TargetMPa, float VolumeL, float BoxWidth, const FLinearColor& FillColor) const;
     TSharedRef<SWidget> BuildEndingsGalleryStrip() const;
+    TSharedRef<SWidget> BuildTimelineBranchStrip() const;
 
     void RebuildDuplexPanel();
+    void RebuildVoiceprintPanel();
     void RebuildPressurePanel();
     void RebuildResonancePanel();
     void RebuildLampPanel();
@@ -78,6 +81,7 @@ private:
     TSharedPtr<class SVerticalBox> ChoicesBox;
     TSharedPtr<class SVerticalBox> JournalEntriesBox;
     TSharedPtr<class SVerticalBox> DuplexBodyBox;
+    TSharedPtr<class SVerticalBox> VoiceprintBodyBox;
     TSharedPtr<class SVerticalBox> PressureBodyBox;
     TSharedPtr<class SVerticalBox> ResonanceBodyBox;
     TSharedPtr<class SVerticalBox> LampBodyBox;
@@ -105,6 +109,9 @@ private:
     TSharedPtr<SWidget> BottomInspectCardWidget;
     TSharedPtr<SWidget> BottomEchoCardWidget;
     TSharedPtr<SWidget> JournalCardWidget;
+    TSharedPtr<SWidget> VoiceprintCardWidget;
+    TSharedPtr<SWidget> PressureCardWidget;
+    TSharedPtr<SWidget> CircuitCardWidget;
 
     FSlateBrush EndingVideoBrush;
 
@@ -112,9 +119,11 @@ private:
     bool bPipeStage2Built = false;
     bool bTapePanelBuilt = false;
     bool bMorsePanelBuilt = false;
+    bool bVoiceprintPanelBuilt = false;
     FString LastPipeKnockSeq;
     FString LastMorseInputCode;
     int32 SettingsRebuildCount = 0;
+    int32 VoiceprintRebuildCount = 0;
 
     FString ToastMessage;
     float ToastTimer = 0.f;

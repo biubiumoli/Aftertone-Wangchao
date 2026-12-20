@@ -51,6 +51,7 @@ void UAftertoneStorySubsystem::ResetNewVoyage()
     SentMode = NAME_None;
     PendingSpawnTag = NAME_None;
     PendingRestoreRoom = NAME_None;
+    PendingBranchJumpId = NAME_None;
     Flags.Empty();
     VisitedRooms.Empty();
     AnnouncedBannerRooms.Empty();
@@ -153,6 +154,7 @@ void UAftertoneStorySubsystem::ResetTransientPuzzleStates()
 {
     Duplex = FAftertoneDuplexState();
     Duplex.LiveLine = IsWalkthroughActive() ? 1 : (FMath::RandBool() ? 1 : 0);
+    Voiceprint = FAftertoneVoiceprintState();
     Pressure = FAftertonePressureState();
     Resonance = FAftertoneResonanceState();
     Lamp = FAftertoneLampState();
@@ -220,6 +222,7 @@ void UAftertoneStorySubsystem::CloseAllConsoles()
 {
     bool bChanged = false;
     if (Duplex.bOpen) { Duplex.bOpen = false; bChanged = true; }
+    if (Voiceprint.bOpen) { Voiceprint.bOpen = false; bChanged = true; }
     if (Pressure.bOpen) { Pressure.bOpen = false; bChanged = true; }
     if (Resonance.bOpen || Resonance.bKnockHolding) { Resonance.bOpen = false; Resonance.bKnockHolding = false; Resonance.KnockHoldSec = 0.0f; ResonanceHoldSource = 0; bChanged = true; }
     if (Lamp.bOpen || Lamp.bHoldingShutter) { Lamp.bOpen = false; Lamp.bHoldingShutter = false; Lamp.HoldSec = 0.0f; LampHoldSource = 0; bChanged = true; }
@@ -1069,6 +1072,146 @@ void UAftertoneStorySubsystem::TickV20RealtimeSystems(float DeltaSeconds)
 }
 
 // ============================================================================
+// v3.3 DUAL-TRACK VOICEPRINT OVERLAY ALIGNER (ACT 1 QUARTERS TAPE vs BROADCAST)
+// ============================================================================
+float UAftertoneStorySubsystem::ComputeVoiceprintCoherence(float OffsetMs) const
+{
+    const float AbsMs = FMath::Abs(OffsetMs);
+    const float MainPeak = FMath::Exp(-0.5f * FMath::Square(AbsMs / 82.0f));
+    const float Sidelobe = 0.22f * FMath::Exp(-0.5f * FMath::Square((AbsMs - 260.0f) / 48.0f));
+    return FMath::Clamp(MainPeak + Sidelobe, 0.0f, 1.0f);
+}
+
+void UAftertoneStorySubsystem::VoiceprintSampleBroadcast()
+{
+    const bool bFirst = !HasFlag(TEXT("broadcast_sample"));
+    SetFlag(TEXT("broadcast_sample"));
+    Voiceprint.bHasBroadcastSample = true;
+    if (bFirst)
+    {
+        RecordJournal(
+            TEXT("broadcast_sample"),
+            TEXT("已采样：全员撤离广播换气波形"),
+            TEXT("用 [R] 录制了气闸与大厅循环播报《望潮号，全员撤离》中的固定换气尾音。前往轮班宿舍床头磁带机 [E]，将演习原带声纹与之叠合比对。"));
+        NotifyToast(TEXT("已录下《全员撤离》广播换气声纹样本！前往轮班宿舍床头磁带机 [E] 进行双轨叠合比对"));
+    }
+    OnStateChanged.Broadcast();
+}
+
+void UAftertoneStorySubsystem::OpenVoiceprintConsole()
+{
+    ActiveDialogue = FAftertoneDialogueCard();
+    CloseAllConsoles();
+    Voiceprint.bOpen = true;
+    Voiceprint.bHasBroadcastSample = HasFlag(TEXT("broadcast_sample"));
+    Voiceprint.bSolved = HasFlag(TEXT("voiceprint_matched")) || HasFlag(TEXT("tape"));
+    if (!Voiceprint.bSolved)
+    {
+        if (FMath::Abs(Voiceprint.OffsetMs) < 90.f)
+        {
+            Voiceprint.OffsetMs = -420.0f;
+        }
+    }
+    else
+    {
+        Voiceprint.OffsetMs = 0.0f;
+    }
+    Voiceprint.MatchCoherence = ComputeVoiceprintCoherence(Voiceprint.OffsetMs);
+    Voiceprint.bWarn = false;
+    Voiceprint.StatusText = Voiceprint.bHasBroadcastSample
+        ? TEXT("已载入 [R] 实录的广播换气样本（上轨）。拖动下方波形、滚动滚轮或按 [A/D] 滑动宿舍原带（下轨），将两处换气波峰叠合至重合（偏差 ≤ ±35 ms）！")
+        : TEXT("上轨为 COM/02 报零循环参考波，下轨为宿舍床头演习原带（在气闸/大厅按 [R] 亦可实录换气样本）。拖动波形、滚轮或按 [A/D] 将双轨叠合锁死！");
+    OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"));
+    OnStateChanged.Broadcast();
+}
+
+void UAftertoneStorySubsystem::CloseVoiceprintConsole()
+{
+    if (Voiceprint.bOpen)
+    {
+        Voiceprint.bOpen = false;
+        OnStateChanged.Broadcast();
+    }
+}
+
+void UAftertoneStorySubsystem::VoiceprintSetOffset(float NewOffsetMs, bool bBroadcast)
+{
+    if (!Voiceprint.bOpen || Voiceprint.bSolved) return;
+    Voiceprint.OffsetMs = FMath::Clamp(NewOffsetMs, -600.0f, 600.0f);
+    Voiceprint.MatchCoherence = ComputeVoiceprintCoherence(Voiceprint.OffsetMs);
+    const float AbsMs = FMath::Abs(Voiceprint.OffsetMs);
+    Voiceprint.bWarn = false;
+    if (AbsMs <= 35.0f)
+    {
+        Voiceprint.StatusText = FString::Printf(
+            TEXT("★ 双轨换气声纹高度共振（偏差 %+.0f ms，相干度 %.0f%%）——点击「锁定声纹重合」封存独立报时轨！"),
+            Voiceprint.OffsetMs, Voiceprint.MatchCoherence * 100.0f);
+    }
+    else if (AbsMs <= 120.0f)
+    {
+        Voiceprint.StatusText = FString::Printf(
+            TEXT("已接近换气波峰！当前偏差 %+.0f ms（相干度 %.0f%%），微调 %s 令双轨绿线完全重叠。"),
+            Voiceprint.OffsetMs, Voiceprint.MatchCoherence * 100.0f,
+            (Voiceprint.OffsetMs < 0.f) ? TEXT("向右 [D / +]") : TEXT("向左 [A / -]"));
+    }
+    else
+    {
+        Voiceprint.StatusText = FString::Printf(
+            TEXT("双轨相位错开（偏差 %+.0f ms，相干度 %.0f%%）——尝试将下轨 %s 滑动对准上轨换气峰。"),
+            Voiceprint.OffsetMs, Voiceprint.MatchCoherence * 100.0f,
+            (Voiceprint.OffsetMs < 0.f) ? TEXT("向右 [D / +]") : TEXT("向左 [A / -]"));
+    }
+    // P0-1 fix: reactive Slate bindings update every tick without destroying SVisualVoiceprintWidget mid-drag!
+    if (bBroadcast)
+    {
+        OnStateChanged.Broadcast();
+    }
+}
+
+void UAftertoneStorySubsystem::VoiceprintShiftOffset(float DeltaMs, bool bBroadcast)
+{
+    VoiceprintSetOffset(Voiceprint.OffsetMs + DeltaMs, bBroadcast);
+}
+
+void UAftertoneStorySubsystem::VoiceprintCommitMatch()
+{
+    if (!Voiceprint.bOpen) return;
+    const float AbsMs = FMath::Abs(Voiceprint.OffsetMs);
+    if (AbsMs > 35.0f)
+    {
+        Voiceprint.bWarn = true;
+        OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_rec_click"));
+        Voiceprint.StatusText = FString::Printf(
+            TEXT("声纹尚未重合（当前偏差 %+.0f ms，须收敛至 ±35 ms 内）！请继续微调 %s 对齐换气峰。"),
+            Voiceprint.OffsetMs, (Voiceprint.OffsetMs < 0.f) ? TEXT("向右 [D]") : TEXT("向左 [A]"));
+        OnStateChanged.Broadcast();
+        return;
+    }
+
+    Voiceprint.OffsetMs = 0.0f;
+    Voiceprint.MatchCoherence = 1.0f;
+    Voiceprint.bSolved = true;
+    Voiceprint.bOpen = false;
+    Voiceprint.bWarn = false;
+    SetFlag(TEXT("voiceprint_matched"));
+    SetFlag(TEXT("tape"));
+    OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
+    OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"));
+    RecordJournal(
+        TEXT("tape"),
+        TEXT("双轨声纹叠合铁证 · 演习原带"),
+        TEXT("将宿舍床头演习原带与全员撤离循环广播精确叠合后，换气尾音与底噪波峰 100% 重合——报零广播实为三年前旧演习带重播！你已提取其中的独立报时轨。"));
+
+    FAftertoneDialogueCard Card;
+    Card.Speaker = TEXT("声纹叠合锁定 · 100% 匹配");
+    Card.Title = TEXT("不完美的东西才好认");
+    Card.Body = TEXT("双轨波形合二为一的瞬间，卷轴沙沙声里跳出同一口换气。一个小女孩数到五先笑出声，年轻的你说：“这遍不算。”远处岑遥笑着答：“留着吧，不完美的东西才好认。”你彻底锁定了报零重播的铁证，并把独立报时轨收入耳机。");
+    Card.bNonBlocking = !IsWalkthroughActive();
+    Card.AutoDismissSec = 9.0f;
+    ShowCard(Card);
+}
+
+// ============================================================================
 // HYD/04 BOYLE'S LAW ASYMMETRIC VOLUME & N2 BOOSTER EQUALIZATION (M3 PUMPS - V2.0)
 // ============================================================================
 void UAftertoneStorySubsystem::OpenPressureConsole()
@@ -1237,6 +1380,28 @@ void UAftertoneStorySubsystem::PressureEqualizeBoyle()
         Pressure.bWarn = true;
         Pressure.StatusText = FString::Printf(TEXT("双缸过压至 %.2f MPa（高于 4.00 MPa 红线）！请点击下方「微调泄压」卸除多余压力。"), Peq);
     }
+    OnStateChanged.Broadcast();
+}
+
+void UAftertoneStorySubsystem::PressureEngineerBypassSolve()
+{
+    if (!Pressure.bOpen || Pressure.bSolved) return;
+    if (!HasFlag(TEXT("uv_pumps")))
+    {
+        Pressure.bWarn = true;
+        Pressure.StatusText = TEXT("未找到老严的稳压暗记——用 365nm UV 紫外灯 [V] 照射泵房红阀上方可发现荧光粉笔间歇泄压窗参数。");
+        OnStateChanged.Broadcast();
+        return;
+    }
+    Pressure.bBypassLeakOpen = false;
+    Pressure.BypassMPa = 0.0f;
+    Pressure.MainMPa = 4.0f;
+    Pressure.SubMPa = 4.0f;
+    Pressure.bWarn = false;
+    OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_hyd_flow"));
+    OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
+    NotifyToast(TEXT("★ UV 暗记生效：按老严红阀粉笔 3.4s 间歇泄压窗直切旁通稳压阀，双缸一步锁死 4.00 MPa！"));
+    CheckPressureSolved();
     OnStateChanged.Broadcast();
 }
 
@@ -1720,6 +1885,7 @@ void UAftertoneStorySubsystem::CircuitProbeFeed(int32 FeedIndex)
     Circuit.ProbedMask |= (1 << FeedIndex);
     Circuit.bWarn = (Ohms[FeedIndex] < 5.0f);
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"));
+    OnCircuitProbeLug.Broadcast(FeedIndex, Ohms[FeedIndex] < 5.0f);
     Circuit.StatusText = (Ohms[FeedIndex] < 5.0f)
         ? FString::Printf(TEXT("兆欧表读数：%s 对地绝缘仅 %.1f MΩ（低于 5.0 MΩ 标准，严重漏电）！"), Names[FeedIndex], Ohms[FeedIndex])
         : FString::Printf(TEXT("兆欧表读数：%s 对地绝缘 %.1f MΩ（绝缘合格）。"), Names[FeedIndex], Ohms[FeedIndex]);
@@ -3034,9 +3200,9 @@ bool UAftertoneStorySubsystem::IsDeduceCardAvailable(FName CardId) const
     if (CardId == TEXT("c_tape")) return HasFlag(TEXT("tape"));
     if (CardId == TEXT("c_board")) return HasFlag(TEXT("uv_board")) || HasFlag(TEXT("board"));
     if (CardId == TEXT("c_0017")) return HasFlag(TEXT("correctionCopy")) || HasFlag(TEXT("seal")) || bChartCarbonLifted || bManifestCarbonLifted;
-    if (CardId == TEXT("c_nightlamp")) return HasFlag(TEXT("chart"));
+    if (CardId == TEXT("c_nightlamp")) return HasFlag(TEXT("chart")) || HasFlag(TEXT("manifest")) || bManifestCarbonLifted || HasFlag(TEXT("toy_note_archive_cabinet"));
     if (CardId == TEXT("c_roster")) return HasFlag(TEXT("roster"));
-    if (CardId == TEXT("c_whale")) return HasFlag(TEXT("pattern"));
+    if (CardId == TEXT("c_whale")) return HasFlag(TEXT("pattern")) || HasFlag(TEXT("mural_seen")) || HasFlag(TEXT("uv_nursery")) || HasFlag(TEXT("uv_archive")) || HasFlag(TEXT("seal"));
     if (CardId == TEXT("c_uvwhale")) return HasFlag(TEXT("uv_whale")) || HasFlag(TEXT("uv_clinic"));
     return false;
 }
@@ -3402,6 +3568,11 @@ FAftertoneEndingReport UAftertoneStorySubsystem::ComputeEndingReport() const
     {
         R.ChannelAftermath = TEXT("港务台将阿澄的航行手记收入值班簿。望潮号外那艘慢吞吞的货驳，再也没有在公开频段发过声。");
     }
+    R.bFullEvidenceVerified = HasFullEvidenceConfrontationUnlocked();
+    if (R.bFullEvidenceVerified)
+    {
+        R.EvidenceSummary += TEXT(" ★ 全证核验：已同步截获 106.6 MHz 残缺求救波并完成全部 4/4 项 00:17 矛盾交叉核验，港务调查庭将全套铁证列为最高优先级。");
+    }
     return R;
 }
 
@@ -3668,8 +3839,9 @@ bool UAftertoneStorySubsystem::DiscoverAcousticSignature(FName SignatureId)
     bool bArchiveSaved = true;
     if (bNewInArchive)
     {
+        const bool bIsQARun = FString(FCommandLine::Get()).Contains(TEXT("-QAScenario="), ESearchCase::IgnoreCase);
         UnlockedAcoustics.Add(SignatureId);
-        if (!SaveUnlockedAcoustics())
+        if (!bIsQARun && !SaveUnlockedAcoustics())
         {
             UnlockedAcoustics.Remove(SignatureId);
             bArchiveSaved = false;
@@ -3726,7 +3898,97 @@ void UAftertoneStorySubsystem::RequestReturnToTitleScreen()
     CloseAllConsoles();
     PendingSpawnTag = NAME_None;
     PendingRestoreRoom = NAME_None;
+    PendingBranchJumpId = NAME_None;
     OnRequestTravel.Broadcast(TEXT("/Game/Maps/L_Act1_Wangchao"));
+}
+
+bool UAftertoneStorySubsystem::HasFullEvidenceConfrontationUnlocked() const
+{
+    return HasFlag(TEXT("toy_radio_1066")) && GetSolvedDeduceCount() >= 4;
+}
+
+FName UAftertoneStorySubsystem::ConsumePendingBranchJump()
+{
+    const FName Out = PendingBranchJumpId;
+    PendingBranchJumpId = NAME_None;
+    return Out;
+}
+
+void UAftertoneStorySubsystem::UnlockEndingInMemoryForQA(FName EndingId)
+{
+    if (!EndingId.IsNone())
+    {
+        UnlockedEndings.Add(EndingId);
+        OnStateChanged.Broadcast();
+    }
+}
+
+bool UAftertoneStorySubsystem::JumpToTimelineBranch(FName BranchId)
+{
+    if (UnlockedEndings.Num() < 1)
+    {
+        return false;
+    }
+    if (BranchId != TEXT("branch_act1_cell")
+        && BranchId != TEXT("branch_m3_hyd")
+        && BranchId != TEXT("branch_m4_mag09"))
+    {
+        return false;
+    }
+
+    ResetNewVoyage();
+    bTitleScreenDismissed = true;
+    bOpeningPlayed = true;
+    PendingBranchJumpId = BranchId;
+
+    if (BranchId == TEXT("branch_act1_cell"))
+    {
+        // Divergence 1: Act 1 Commons right before single Maintenance Cell A/B fork!
+        Route = NAME_None;
+        Channel = TEXT("official");
+        Flags.Append({ TEXT("cell"), TEXT("duplex"), TEXT("buoy"), TEXT("tape"), TEXT("voiceprint_matched"), TEXT("roster"), TEXT("shortwave") });
+        Duplex.bSolved = true;
+        Voiceprint.bSolved = true;
+        VisitedRooms.Append({ TEXT("dock"), TEXT("commons"), TEXT("quarters") });
+        CurrentRoom = TEXT("commons");
+        PendingStartupToast = TEXT("航程回溯：潮汐大厅 · 单电芯抉择前（可直接面对主配电台选择 A 路医疗或 B 路升降井）");
+        RecordJournal(TEXT("cell"), TEXT("唯一一块维护电芯"), TEXT("已完成 COM/02 回线核验与宿舍声纹叠合，站在潮汐大厅主配电台前准备做出不可逆的 A/B 供电抉择。"));
+        OnRequestTravel.Broadcast(TEXT("/Game/Maps/L_Act1_Wangchao"));
+        return true;
+    }
+    if (BranchId == TEXT("branch_m3_hyd"))
+    {
+        // Divergence 2: M3 Tidal Pumps right before HYD/04 Boyle Equalization & Diverter A1/A2 fork!
+        Route = TEXT("medical");
+        Channel = TEXT("official");
+        Flags.Append({ TEXT("cell"), TEXT("duplex"), TEXT("buoy"), TEXT("tape"), TEXT("voiceprint_matched"), TEXT("roster"), TEXT("awakened"), TEXT("cen"), TEXT("promise"), TEXT("line"), TEXT("chart"), TEXT("correctionCopy"), TEXT("valves_sealed") });
+        Duplex.bSolved = true;
+        Voiceprint.bSolved = true;
+        PumpLeaksFixedMask = 0x5;
+        bRecLampOn = false;
+        VisitedRooms.Append({ TEXT("dock"), TEXT("commons"), TEXT("quarters"), TEXT("clinic"), TEXT("pumps") });
+        CurrentRoom = TEXT("pumps");
+        PendingStartupToast = TEXT("航程回溯：潮汐泵房 · HYD/04 均压与储气分流阀抉择前（四只红轮阀已封堵，可直接操作 3D 双缸均压台）");
+        RecordJournal(TEXT("power"), TEXT("电芯交给活人"), TEXT("已唤醒低温诊疗室岑遥并封死泵房两处漏汽手轮阀，面对 HYD/04 均压台与分流阀抉择。"));
+        OnRequestTravel.Broadcast(TEXT("/Game/Maps/L_Medical_Lower"));
+        return true;
+    }
+    // Divergence 3: M4 Voice Archive right before MAG/09 Master Tape & Channel A/B fork!
+    Route = TEXT("relay");
+    Channel = TEXT("official");
+    Flags.Append({ TEXT("cell"), TEXT("duplex"), TEXT("buoy"), TEXT("tape"), TEXT("voiceprint_matched"), TEXT("roster"), TEXT("circuit"), TEXT("seal") });
+    Duplex.bSolved = true;
+    Voiceprint.bSolved = true;
+    Circuit.bSolved = true;
+    Circuit.bFaultCut = true;
+    Circuit.bBreakerArmed = true;
+    Circuit.BusAssign = { 1, 1, 0, 0 };
+    VisitedRooms.Append({ TEXT("dock"), TEXT("commons"), TEXT("quarters"), TEXT("lift"), TEXT("archive") });
+    CurrentRoom = TEXT("archive");
+    PendingStartupToast = TEXT("航程回溯：声纹档案库 · MAG/09 母盘与出站信道抉择前（升降井已复电、00:17 铜盘已拓印）");
+    RecordJournal(TEXT("circuit"), TEXT("重接货运母线"), TEXT("已完成 PWR/06 48V 减载合闸并拓印 00:17 铅铜盘，站在声纹档案库终端前决定最后一次长发射去向。"));
+    OnRequestTravel.Broadcast(TEXT("/Game/Maps/L_Relay_Upper"));
+    return true;
 }
 
 bool UAftertoneStorySubsystem::HasSaveFileOnDisk() const
@@ -3955,6 +4217,17 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
                     Aq.HotkeyHint = FString::FromInt(KeyNum++);
                     Card.Choices.Add(Aq);
                 }
+                if (HasFullEvidenceConfrontationUnlocked())
+                {
+                    FAftertoneDialogueChoice Fe;
+                    Fe.Id = TEXT("confront_full_evidence");
+                    Fe.Label = HasFlag(TEXT("full_evidence_confronted"))
+                        ? TEXT("★ ［已质询 · 全证核验］重放 106.6 MHz 残缺求救与 00:17 全链铁证")
+                        : TEXT("★ ［全证深层质询］将 106.6 MHz 求救频段与四项 00:17 矛盾全链摊给陆禾");
+                    Fe.Detail = TEXT("已集齐 106.6 MHz 加密频段与 4/4 调查板矛盾推演，触发终极深层对质。");
+                    Fe.HotkeyHint = FString::FromInt(KeyNum++);
+                    Card.Choices.Add(Fe);
+                }
                 if (Card.Choices.Num() > 0)
                 {
                     FAftertoneDialogueChoice CloseOpt;
@@ -4098,6 +4371,11 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
 
     if (InteractId == TEXT("tape"))
     {
+        if (!IsWalkthroughActive() && !HasFlag(TEXT("tape")))
+        {
+            OpenVoiceprintConsole();
+            return;
+        }
         SetFlag(TEXT("tape"));
         RecordJournal(
             TEXT("tape"),
@@ -4266,6 +4544,17 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
                 C.Detail = TEXT("把“温控货六箱”与门框上长高的六道身高线摊在岑遥面前。");
                 C.HotkeyHint = FString::FromInt(KeyNum++);
                 Follow.Choices.Add(C);
+            }
+            if (HasFullEvidenceConfrontationUnlocked())
+            {
+                FAftertoneDialogueChoice Fe;
+                Fe.Id = TEXT("confront_full_evidence");
+                Fe.Label = HasFlag(TEXT("full_evidence_confronted"))
+                    ? TEXT("★ ［已质询 · 全证核验］与岑遥重核 106.6 MHz 与 00:17 全链")
+                    : TEXT("★ ［全证深层质询］接通 106.6 MHz 频段与四项 00:17 矛盾铁证");
+                Fe.Detail = TEXT("106.6 MHz 残缺求救 + 4/4 调查板矛盾推演解锁的深层终局质询。");
+                Fe.HotkeyHint = FString::FromInt(KeyNum++);
+                Follow.Choices.Add(Fe);
             }
             if (Follow.Choices.Num() > 0)
             {
@@ -4560,6 +4849,17 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
                 C.HotkeyHint = FString::FromInt(KeyNum++);
                 Card.Choices.Add(C);
             }
+            if (HasFullEvidenceConfrontationUnlocked())
+            {
+                FAftertoneDialogueChoice Fe;
+                Fe.Id = TEXT("confront_full_evidence");
+                Fe.Label = HasFlag(TEXT("full_evidence_confronted"))
+                    ? TEXT("★ ［已质询 · 全证核验］与梁秋复核 106.6 MHz 求救频段")
+                    : TEXT("★ ［全证深层质询］向梁秋播放 106.6 MHz 苗圃残缺求救与 4/4 全证链");
+                Fe.Detail = TEXT("106.6 MHz 残缺求救 + 4/4 调查板矛盾推演解锁的深层终局质询。");
+                Fe.HotkeyHint = FString::FromInt(KeyNum++);
+                Card.Choices.Add(Fe);
+            }
             if (Card.Choices.Num() > 0)
             {
                 FAftertoneDialogueChoice CloseOpt;
@@ -4625,6 +4925,7 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
 
     if (InteractId == TEXT("postcard"))
     {
+        SetFlag(TEXT("mural_seen"));
         RecordJournal(
             TEXT("growth"),
             TEXT("三年后的刻度"),
@@ -4889,6 +5190,16 @@ void UAftertoneStorySubsystem::TriggerInteract(FName InteractId)
         C3.Detail = TEXT("可先听南侧两台磁带机再做最终决定。");
         C3.HotkeyHint = TEXT("3");
         Card.Choices.Add(C3);
+
+        if (!IsWalkthroughActive() && HasFullEvidenceConfrontationUnlocked())
+        {
+            FAftertoneDialogueChoice Fe;
+            Fe.Id = TEXT("confront_full_evidence");
+            Fe.Label = TEXT("★ ［全证深层质询］向 ARC-03 写入 106.6 MHz 与 4/4 矛盾核验摘要");
+            Fe.Detail = TEXT("已集齐 106.6 MHz 残缺求救与全部四项 00:17 矛盾推演，将完整交叉铁证并入出站校验包。");
+            Fe.HotkeyHint = TEXT("4");
+            Card.Choices.Add(Fe);
+        }
 
         ShowCard(Card);
         return;
@@ -5355,6 +5666,47 @@ void UAftertoneStorySubsystem::ExecuteChoiceLogic(FName ChoiceId)
         DismissDialogue(true);
         return;
     }
+    if (ChoiceId == TEXT("confront_full_evidence"))
+    {
+        SetFlag(TEXT("full_evidence_confronted"));
+        OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
+        RecordJournal(
+            TEXT("full_evidence_confronted"),
+            TEXT("★ 全证深层质询 · 00:17 完整闭环"),
+            TEXT("你结合 106.6 MHz 残缺求救波与四项 00:17 矛盾推演，完整还原了三年前报零重播、十七分钟物资缺口、温控名义续氧与折叠气囊密藏的全部链条。"));
+        FAftertoneDialogueCard Reply;
+        if (CurrentRoom == TEXT("clinic"))
+        {
+            Reply.Speaker = TEXT("岑遥 · 全证核验回响");
+            Reply.Title = TEXT("这十七分钟终于接上了");
+            Reply.Body = TEXT("岑遥听完 106.6 MHz 那句“请不要报零”，指尖发凉却长长舒了口气：“阿澄，你把四块断掉的证词全拼齐了——连我自己都没敢把 00:17 蓝纸、身高册和广播换气声摆在同一张桌上。现在无论哪艘船接我们回港，都没人能再说望潮号是一座空站。”");
+            Reply.VoiceAssetPath = TEXT("/Game/Audio/Voices/testimony");
+            Reply.FaceClipName = TEXT("testimony");
+        }
+        else if (CurrentRoom == TEXT("pumps") || CurrentRoom == TEXT("garden"))
+        {
+            Reply.Speaker = TEXT("梁秋 · 全证核验回响");
+            Reply.Title = TEXT("那句求救没掉进真空里");
+            Reply.Body = TEXT("梁秋听见收音机 106.6 MHz 里自己当年颤抖的声音，眼圈一下子红了：“那晚 00:17 发完最后一句，无线电就哑了。我还以为那句话永远漂在轨道外面，原来你一格一格把频率拧出来了，还把四个人的谎话全对上了账。”");
+            Reply.VoiceAssetPath = TEXT("/Game/Audio/M3/Voices/shoes");
+        }
+        else if (CurrentRoom == TEXT("archive"))
+        {
+            Reply.Speaker = TEXT("ARC-03 档案校验台 · ★ 全证核验写入");
+            Reply.Title = TEXT("00:17 交叉证据包已封装");
+            Reply.Body = TEXT("终端指示灯转为澄明金色。106.6 MHz 苗圃残缺求救波、COM/02 换气声纹叠合记录、+6 转乘暗戳、蓝纸底联、温控单与白鲸壁画坐标已全部写入校验头——抵达回收港后，本航次将授予「★ 全证核验」封存章。");
+        }
+        else
+        {
+            Reply.Speaker = TEXT("潮汛号短波 · 陆禾沉默良久");
+            Reply.Title = TEXT("我按下的重播，藏不住十七分钟");
+            Reply.Body = TEXT("听筒里只剩轨道白噪和陆禾压低的抽气声。过了很久她才开口：“106.6 MHz 那声‘不要报零’……是我切进公开频段前删掉的最后三秒。阿澄，你把四笔旧账全查清了。等回港那天，我跟你一起坐在调查席上，一字不漏地认。”");
+        }
+        Reply.bNonBlocking = true;
+        Reply.AutoDismissSec = 10.5f;
+        ShowCard(Reply);
+        return;
+    }
     // --- Phase 1C S4: NPC Evidence & Acoustic Echo Presentation Reactions ---
     if (ChoiceId == TEXT("show_cen_pass"))
     {
@@ -5806,7 +6158,8 @@ void UAftertoneStorySubsystem::ExecuteChoiceLogic(FName ChoiceId)
         CloseAllConsoles();
         Ending = ComputeEndingReport();
         bool bEndingsSaveFailed = false;
-        if (!IsWalkthroughActive())
+        const bool bIsQARun = FString(FCommandLine::Get()).Contains(TEXT("-QAScenario="), ESearchCase::IgnoreCase);
+        if (!IsWalkthroughActive() && !bIsQARun)
         {
             const bool bWasPresent = UnlockedEndings.Contains(Ending.EndingId);
             UnlockedEndings.Add(Ending.EndingId);
@@ -5915,6 +6268,11 @@ void UAftertoneStorySubsystem::OnRosterInspected()
 
 FString UAftertoneStorySubsystem::GetSaveFilePath() const
 {
+    if (FString(FCommandLine::Get()).Contains(TEXT("-QAScenario="), ESearchCase::IgnoreCase))
+    {
+        return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"),
+            FString::Printf(TEXT("aftertone_qa_%u.json"), FPlatformProcess::GetCurrentProcessId()));
+    }
     return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"), TEXT("aftertone_slot0.json"));
 }
 
@@ -5965,7 +6323,7 @@ bool UAftertoneStorySubsystem::SaveToDisk(FString* OutError) const
     }
 
     const FString Path = GetSaveFilePath();
-    const FString TmpPath = Path + TEXT(".tmp");
+    const FString TmpPath = FString::Printf(TEXT("%s.%u.tmp"), *Path, FPlatformProcess::GetCurrentProcessId());
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
     if (!FFileHelper::SaveStringToFile(OutStr, *TmpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
     {
@@ -6266,6 +6624,7 @@ void UAftertoneStorySubsystem::CommitParsedSaveSnapshot(const FParsedAftertoneSa
     // Commit cleanly with ZERO intermediate broadcasts (all 11 puzzle structs fully default-reconstructed!)
     PendingSpawnTag = NAME_None;
     PendingRestoreRoom = NAME_None;
+    PendingBranchJumpId = NAME_None;
     bPendingCrossMapLoad = false;
     ActiveDialogue = FAftertoneDialogueCard();
     Ending = FAftertoneEndingReport();
@@ -6304,10 +6663,32 @@ void UAftertoneStorySubsystem::CommitParsedSaveSnapshot(const FParsedAftertoneSa
     ReconcileCorrectionCopy(true);
 
     Duplex.bSolved = HasFlag(TEXT("duplex"));
+    Voiceprint.bHasBroadcastSample = HasFlag(TEXT("broadcast_sample"));
+    Voiceprint.bSolved = HasFlag(TEXT("voiceprint_matched")) || HasFlag(TEXT("tape"));
+    if (Voiceprint.bSolved)
+    {
+        Voiceprint.OffsetMs = 0.0f;
+        Voiceprint.MatchCoherence = 1.0f;
+    }
     Pressure.bSolved = HasFlag(TEXT("pressure"));
+    if (Pressure.bSolved)
+    {
+        Pressure.bBypassLeakOpen = false;
+        Pressure.MainMPa = 4.0f;
+        Pressure.SubMPa = 4.0f;
+        Pressure.BypassMPa = 0.0f;
+        Pressure.bWarn = false;
+    }
     Resonance.bSolved = HasFlag(TEXT("resonance"));
     Lamp.bSolved = HasFlag(TEXT("lampReply"));
     Circuit.bSolved = HasFlag(TEXT("circuit"));
+    if (Circuit.bSolved)
+    {
+        Circuit.bFaultCut = true;
+        Circuit.bBreakerArmed = true;
+        Circuit.BusAssign = { 1, 1, 0, 0 };
+        Circuit.bWarn = false;
+    }
     Signal.bSolved = HasFlag(TEXT("signal"));
     Pipe.bSolved = HasFlag(TEXT("resonance"));
     TapeEdit.bSolved = HasFlag(TEXT("signed"));

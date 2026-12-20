@@ -24,6 +24,7 @@ DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnAftertoneAcousticEcho, const FString& 
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneNurseryKnockBeat, int32 /*BeatCount*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneChildRollCallMatched, int32 /*ChildIdx*/);
 DECLARE_MULTICAST_DELEGATE(FOnAftertoneCircuitOverloadTrip);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnAftertoneCircuitProbeLug, int32 /*LugIdx*/, bool /*bFaultArc*/);
 
 UCLASS()
 class UAftertoneStorySubsystem : public UGameInstanceSubsystem
@@ -91,8 +92,9 @@ public:
     bool IsBlockingDialogueActive() const { return ActiveDialogue.bActive && (!ActiveDialogue.bNonBlocking || ActiveDialogue.Choices.Num() > 0); }
     bool IsNonBlockingDialogueActive() const { return ActiveDialogue.bActive && ActiveDialogue.bNonBlocking && ActiveDialogue.Choices.Num() == 0; }
 
-    // All 9 Industrial Puzzle Consoles & Ending State
+    // All Industrial Puzzle Consoles & Ending State
     const FAftertoneDuplexState& GetDuplexState() const { return Duplex; }
+    const FAftertoneVoiceprintState& GetVoiceprintState() const { return Voiceprint; }
     const FAftertonePressureState& GetPressureState() const { return Pressure; }
     const FAftertoneResonanceState& GetResonanceState() const { return Resonance; }
     const FAftertoneLampState& GetLampState() const { return Lamp; }
@@ -116,6 +118,7 @@ public:
     void MarkRoomBannerAnnounced(FName RoomId) { if (!RoomId.IsNone()) AnnouncedBannerRooms.Add(RoomId); }
 
     bool IsDuplexOpen() const { return Duplex.bOpen; }
+    bool IsVoiceprintOpen() const { return Voiceprint.bOpen; }
     bool IsPressureOpen() const { return Pressure.bOpen; }
     bool IsResonanceOpen() const { return Resonance.bOpen; }
     bool IsLampOpen() const { return Lamp.bOpen; }
@@ -129,7 +132,7 @@ public:
     bool IsDirect3DKnockActive() const { return (Resonance.bOpen && Resonance.bManualKnockStage && !Resonance.bSolved) || (Pipe.bOpen && Pipe.bGasSafeLocked && !Pipe.bSolved); }
     bool IsDirect3DMorseActive() const { return (MorseLamp.bOpen && !MorseLamp.bSolved) || (Lamp.bOpen && !Lamp.bSolved); }
     bool IsDirect3DInteractiveConsoleOpen() const { return IsDirect3DKnockActive() || IsDirect3DMorseActive(); }
-    bool IsAnyConsoleOpen() const { return Duplex.bOpen || Pressure.bOpen || Resonance.bOpen || Lamp.bOpen || Circuit.bOpen || Signal.bOpen || Pipe.bOpen || TapeEdit.bOpen || OrbitDock.bOpen || Deduction.bOpen || MorseLamp.bOpen; }
+    bool IsAnyConsoleOpen() const { return Duplex.bOpen || Voiceprint.bOpen || Pressure.bOpen || Resonance.bOpen || Lamp.bOpen || Circuit.bOpen || Signal.bOpen || Pipe.bOpen || TapeEdit.bOpen || OrbitDock.bOpen || Deduction.bOpen || MorseLamp.bOpen; }
     bool IsPointerConsoleOpen() const { return IsAnyConsoleOpen() && !IsDirect3DInteractiveConsoleOpen(); }
     bool IsCircuitBreakerArmed() const { return Circuit.bBreakerArmed && !HasFlag(TEXT("circuit")); }
     bool IsEndingActive() const { return Ending.bActive; }
@@ -177,7 +180,16 @@ public:
     void DuplexHint();
     FString GetDuplexLineResponse(int32 LineIndex, const FString& Call) const;
 
-    // 2. HYD/04 Boyle's Law Asymmetric Volume & N2 Booster Equalization (Pumps - V2.0)
+    // 1B. v3.3 Dual-Track Voiceprint Overlay Aligner (Act 1 Quarters Tape vs Broadcast Breath)
+    void OpenVoiceprintConsole();
+    void CloseVoiceprintConsole();
+    void VoiceprintSampleBroadcast();
+    void VoiceprintSetOffset(float NewOffsetMs, bool bBroadcast = false);
+    void VoiceprintShiftOffset(float DeltaMs, bool bBroadcast = false);
+    void VoiceprintCommitMatch();
+    float ComputeVoiceprintCoherence(float OffsetMs) const;
+
+    // 2. HYD/04 Boyle's Law Asymmetric Volume & N2 Booster Equalization (Pumps - V2.0 + v3.3 UV Bypass)
     void OpenPressureConsole();
     void ClosePressureConsole();
     void PressureToggleBypassValve();
@@ -185,6 +197,7 @@ public:
     void PressureRecoverBypass();
     void PressureInjectN2();
     void PressureEqualizeBoyle();
+    void PressureEngineerBypassSolve();
     void PressureTransfer(float DeltaMPa);
     void PressureReset();
     void PressureHint();
@@ -305,10 +318,14 @@ public:
     void MorseLampClear();
     void MorseLampHint();
 
-    // Ending film, arrival report & cross-run 7-ending collection gallery
+    // Ending film, arrival report & cross-run 7-ending collection gallery + v3.3 Timeline Branch Select
     void FinishEndingFilm();
     void StartNewVoyageFromEnding();
     void RequestReturnToTitleScreen();
+    bool HasFullEvidenceConfrontationUnlocked() const;
+    bool JumpToTimelineBranch(FName BranchId);
+    FName ConsumePendingBranchJump();
+    void UnlockEndingInMemoryForQA(FName EndingId);
 
     // Title screen session flow & save inspection
     bool HasDismissedTitleScreen() const { return bTitleScreenDismissed; }
@@ -363,6 +380,7 @@ public:
     FOnAftertoneNurseryKnockBeat OnNurseryKnockBeat;
     FOnAftertoneChildRollCallMatched OnChildRollCallMatched;
     FOnAftertoneCircuitOverloadTrip OnCircuitOverloadTrip;
+    FOnAftertoneCircuitProbeLug OnCircuitProbeLug;
 
 private:
     void ExecuteChoiceLogic(FName ChoiceId);
@@ -412,6 +430,7 @@ private:
     FName PendingSpawnTag = NAME_None;
     FName PendingRestoreRoom = NAME_None;
     FName PendingOriginRollbackRoom = NAME_None;
+    FName PendingBranchJumpId = NAME_None;
     FString PendingStartupToast;
     bool bPendingCrossMapLoad = false;
     bool bHasStagedSaveSnapshot = false;
@@ -434,6 +453,7 @@ private:
     FAftertoneDialogueCard ActiveDialogue;
 
     FAftertoneDuplexState Duplex;
+    FAftertoneVoiceprintState Voiceprint;
     FAftertonePressureState Pressure;
     FAftertoneResonanceState Resonance;
     FAftertoneLampState Lamp;

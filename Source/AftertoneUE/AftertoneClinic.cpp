@@ -227,14 +227,14 @@ void AAftertoneClinicCharacter::BeginPlay()
     Super::BeginPlay();
     DoorThresholdCooldown = 2.5f;
 
-    // Isolate QA scenario runs onto a dedicated temp prefs file so automated QA NEVER dirties player preferences!
+    // Isolate QA scenario runs onto a dedicated PID-scoped temp prefs file so automated QA NEVER dirties player preferences!
     {
         FString QaScenCheck;
         if (FParse::Value(FCommandLine::Get(), TEXT("QAScenario="), QaScenCheck) && !QaScenCheck.IsEmpty()
             && !FAftertoneUserSettingsStore::HasPrefsPathOverride())
         {
             const FString QaTempPrefs = FPaths::ConvertRelativePathToFull(
-                FPaths::ProjectSavedDir() / TEXT("Config/AftertoneQAPrefs_Temp.json"));
+                FPaths::ProjectSavedDir() / FString::Printf(TEXT("Config/AftertoneQAPrefs_Temp_%u.json"), FPlatformProcess::GetCurrentProcessId()));
             IFileManager::Get().Delete(*QaTempPrefs, false, true, true);
             FAftertoneUserSettingsStore::SetPrefsPathOverride(QaTempPrefs);
         }
@@ -290,6 +290,7 @@ void AAftertoneClinicCharacter::BeginPlay()
             Story->OnNurseryKnockBeat.AddUObject(this, &AAftertoneClinicCharacter::OnNurseryKnockBeat);
             Story->OnChildRollCallMatched.AddUObject(this, &AAftertoneClinicCharacter::OnChildRollCallMatched);
             Story->OnCircuitOverloadTrip.AddUObject(this, &AAftertoneClinicCharacter::OnCircuitOverloadTrip);
+            Story->OnCircuitProbeLug.AddUObject(this, &AAftertoneClinicCharacter::OnCircuitProbeLug);
             bLastRouteWasEmpty = Story->GetRoute().IsNone();
             bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
         }
@@ -689,7 +690,20 @@ void AAftertoneClinicCharacter::BeginPlay()
         const FName SpawnTag = Story ? Story->ConsumePendingSpawnTag() : NAME_None;
         if (!bRestoringCrossMapSave)
         {
-            if (SpawnTag == TEXT("from_clinic"))
+            const FName BranchJump = Story ? Story->ConsumePendingBranchJump() : NAME_None;
+            if (BranchJump == TEXT("branch_act1_cell"))
+            {
+                SetActorLocation(FVector(-120.f, 20.f, 92.f));
+                if (AController* Ctrl = GetController())
+                {
+                    Ctrl->SetControlRotation(FRotator(-2.f, 0.f, 0.f));
+                }
+                bTitleScreenActive = false;
+                bIntroFilmPlaying = false;
+                if (Story) Story->SetCurrentRoom(TEXT("commons"));
+                if (AmbientVentAudio.IsValid()) AmbientVentAudio->SetVolumeMultiplier(1.0f * GetEffectiveSfxGain());
+            }
+            else if (SpawnTag == TEXT("from_clinic"))
             {
                 SetActorLocation(FVector(335.f, -155.f, 92.f));
                 if (AController* Ctrl = GetController())
@@ -745,7 +759,17 @@ void AAftertoneClinicCharacter::BeginPlay()
         const FName SpawnTag = Story ? Story->ConsumePendingSpawnTag() : NAME_None;
         if (!bRestoringCrossMapSave)
         {
-            if (SpawnTag == TEXT("from_antenna"))
+            const FName BranchJump = Story ? Story->ConsumePendingBranchJump() : NAME_None;
+            if (BranchJump == TEXT("branch_m3_hyd"))
+            {
+                SetActorLocation(FVector(-600.f, 155.f, 92.f));
+                if (AController* Ctrl = GetController())
+                {
+                    Ctrl->SetControlRotation(FRotator(2.f, 90.f, 0.f));
+                }
+                if (Story) Story->SetCurrentRoom(TEXT("pumps"));
+            }
+            else if (SpawnTag == TEXT("from_antenna"))
             {
                 // Arriving from Relay Outer-Ring Antenna straight into Escape Pod Bay (cradle)!
                 SetActorLocation(FVector(860.f, 0.f, 92.f));
@@ -809,12 +833,22 @@ void AAftertoneClinicCharacter::BeginPlay()
         const FName SpawnTag = Story ? Story->ConsumePendingSpawnTag() : NAME_None;
         if (!bRestoringCrossMapSave)
         {
+            const FName BranchJump = Story ? Story->ConsumePendingBranchJump() : NAME_None;
             if (Story)
             {
                 Story->MarkTitleScreenDismissed();
                 Story->EnsureStandaloneRelayDefaults();
             }
-            if (SpawnTag == TEXT("from_cradle"))
+            if (BranchJump == TEXT("branch_m4_mag09"))
+            {
+                SetActorLocation(FVector(300.f, 130.f, 92.f));
+                if (AController* Ctrl = GetController())
+                {
+                    Ctrl->SetControlRotation(FRotator(2.f, 90.f, 0.f));
+                }
+                if (Story) Story->SetCurrentRoom(TEXT("archive"));
+            }
+            else if (SpawnTag == TEXT("from_cradle"))
             {
                 SetActorLocation(FVector(820.f, 250.f, 92.f));
                 if (AController* Ctrl = GetController())
@@ -895,6 +929,7 @@ void AAftertoneClinicCharacter::BeginPlay()
     InitFirstPersonRig();
     InitPhase2VisualAndScreenSystems();
     InitV31WorldSystems();
+    InitV33WorldProps();
     if (VoiceAudio)
     {
         VoiceAudio->OnAudioSingleEnvelopeValue.AddDynamic(this, &AAftertoneClinicCharacter::HandleVoiceEnvelope);
@@ -1193,6 +1228,18 @@ void AAftertoneClinicCharacter::ReturnToTitleFromUI()
     }
 }
 
+void AAftertoneClinicCharacter::StartTimelineBranchFromUI(FName BranchId)
+{
+    if (IsTravelLocked() || !Story) return;
+    ResetTransientPresentation();
+    bTitleScreenActive = false;
+    bIntroFilmPlaying = false;
+    bPauseMenuOpen = false;
+    bSettingsMenuOpen = false;
+    bJournalOpen = false;
+    Story->JumpToTimelineBranch(BranchId);
+}
+
 void AAftertoneClinicCharacter::QuitGameFromUI()
 {
     if (EndingMediaPlayer) EndingMediaPlayer->Close();
@@ -1254,8 +1301,11 @@ void AAftertoneClinicCharacter::SyncDisplayPrefsFromActiveViewport()
     int32 LiveY = UserPrefs.ResolutionY;
     FAftertoneUserSettingsStore::QueryActualViewportDisplay(LiveMode, LiveX, LiveY);
     UserPrefs.WindowMode = FMath::Clamp(LiveMode, 0, 2);
-    UserPrefs.ResolutionX = FMath::Clamp(LiveX, 1280, 3840);
-    UserPrefs.ResolutionY = FMath::Clamp(LiveY, 720, 2160);
+    if (LiveX >= 320 && LiveY >= 240)
+    {
+        UserPrefs.ResolutionX = LiveX;
+        UserPrefs.ResolutionY = LiveY;
+    }
 }
 
 void AAftertoneClinicCharacter::OpenSettingsMenu(int32 TabIdx)
@@ -1421,8 +1471,8 @@ void AAftertoneClinicCharacter::ApplyAudioVolumesNow()
 void AAftertoneClinicCharacter::SetDisplayConfig(int32 WindowModeIdx, int32 ResX, int32 ResY, bool bApplyNow)
 {
     const int32 ReqMode = FMath::Clamp(WindowModeIdx, 0, 2);
-    const int32 ReqX = FMath::Clamp(ResX, 1280, 3840);
-    const int32 ReqY = FMath::Clamp(ResY, 720, 2160);
+    const int32 ReqX = FMath::Clamp(ResX, 320, 7680);
+    const int32 ReqY = FMath::Clamp(ResY, 240, 4320);
     UserPrefs.WindowMode = ReqMode;
     UserPrefs.ResolutionX = ReqX;
     UserPrefs.ResolutionY = ReqY;
@@ -1433,8 +1483,13 @@ void AAftertoneClinicCharacter::SetDisplayConfig(int32 WindowModeIdx, int32 ResX
         int32 ConfirmedY = ReqY;
         FAftertoneUserSettingsStore::ApplyDisplayModeAndResolution(ReqMode, ReqX, ReqY, &ConfirmedMode, &ConfirmedX, &ConfirmedY);
         UserPrefs.WindowMode = FMath::Clamp(ConfirmedMode, 0, 2);
-        UserPrefs.ResolutionX = FMath::Clamp(ConfirmedX, 1280, 3840);
-        UserPrefs.ResolutionY = FMath::Clamp(ConfirmedY, 720, 2160);
+        if (ConfirmedX >= 320 && ConfirmedY >= 240)
+        {
+            UserPrefs.ResolutionX = ConfirmedX;
+            UserPrefs.ResolutionY = ConfirmedY;
+        }
+        // Defer a 2-frame readback so OS window resize completes before final UI refresh & JSON save!
+        PendingDisplaySyncFrames = 2;
     }
     FAftertoneUserSettingsStore::Save(UserPrefs);
     if (HudWidget.IsValid())
@@ -1511,8 +1566,12 @@ void AAftertoneClinicCharacter::ResetAllUserPrefsToDefaults()
             UserPrefs.WindowMode, UserPrefs.ResolutionX, UserPrefs.ResolutionY,
             &ConfirmedMode, &ConfirmedX, &ConfirmedY);
         UserPrefs.WindowMode = FMath::Clamp(ConfirmedMode, 0, 2);
-        UserPrefs.ResolutionX = FMath::Clamp(ConfirmedX, 1280, 3840);
-        UserPrefs.ResolutionY = FMath::Clamp(ConfirmedY, 720, 2160);
+        if (ConfirmedX >= 320 && ConfirmedY >= 240)
+        {
+            UserPrefs.ResolutionX = ConfirmedX;
+            UserPrefs.ResolutionY = ConfirmedY;
+        }
+        PendingDisplaySyncFrames = 2;
     }
     else
     {
@@ -1608,6 +1667,7 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
         Story->OnNurseryKnockBeat.RemoveAll(this);
         Story->OnChildRollCallMatched.RemoveAll(this);
         Story->OnCircuitOverloadTrip.RemoveAll(this);
+        Story->OnCircuitProbeLug.RemoveAll(this);
     }
     ResetV31Transient();
     SetGameplayMpcScalar(TEXT("SteamMistAlpha"), 0.f);
@@ -1646,6 +1706,7 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
     Input->BindKey(EKeys::Three, IE_Pressed, this, &AAftertoneClinicCharacter::HandleChoice3);
     Input->BindKey(EKeys::Four, IE_Pressed, this, &AAftertoneClinicCharacter::HandleChoice4);
     Input->BindKey(EKeys::Five, IE_Pressed, this, &AAftertoneClinicCharacter::HandleChoice5);
+    Input->BindKey(EKeys::Six, IE_Pressed, this, &AAftertoneClinicCharacter::HandleChoice6);
     Input->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &AAftertoneClinicCharacter::HandleInspectAction);
     Input->BindKey(EKeys::LeftMouseButton, IE_Released, this, &AAftertoneClinicCharacter::HandleLeftMouseReleased);
     Input->BindKey(EKeys::F5, IE_Pressed, this, &AAftertoneClinicCharacter::HandleQuickSave);
@@ -1783,6 +1844,20 @@ void AAftertoneClinicCharacter::Strafe(float Value)
     if (bRadioTunerOpen)
     {
         if (FMath::Abs(Value) > KINDA_SMALL_NUMBER) TuneRadio(Value * 0.14f);
+        return;
+    }
+    if (Story && Story->IsVoiceprintOpen())
+    {
+        if (!IsSystemOverlayActive() && !IsTravelLocked() && FMath::Abs(Value) > KINDA_SMALL_NUMBER)
+        {
+            const float Dt = GetWorld() ? FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.001f, 0.05f) : 0.016f;
+            Story->VoiceprintShiftOffset(Value * 320.0f * Dt);
+            if (VoiceprintScrubSfxCooldown <= 0.f)
+            {
+                VoiceprintScrubSfxCooldown = 0.22f;
+                PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"), 0.25f);
+            }
+        }
         return;
     }
     if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
@@ -2516,6 +2591,17 @@ void AAftertoneClinicCharacter::HandleToggleRecLamp()
         return;
     }
     PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_rec_click"), 0.85f);
+    // v3.3 P1-4 fix: In Act 1, pressing [R] samples the looping evacuation broadcast while KEEPING REC ON
+    // so reaching Cen Yao in Clinic still triggers her "[1 / R] 关掉录音红灯" single-press promise cleanly!
+    if (bIsAct1Level && !Story->IsWalkthroughActive() && !Story->HasFlag(TEXT("broadcast_sample")))
+    {
+        if (!Story->IsRecLampOn())
+        {
+            Story->ToggleRecLamp();
+        }
+        Story->VoiceprintSampleBroadcast();
+        return;
+    }
     Story->ToggleRecLamp();
 }
 
@@ -2717,11 +2803,6 @@ void AAftertoneClinicCharacter::HandleEscapePressed()
 
 void AAftertoneClinicCharacter::HandleCancelOrBack()
 {
-    if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
-    {
-        ApplyCopperRubDelta(0.14f);
-        return;
-    }
     if (Story && Story->IsEndingActive())
     {
         if (Story->GetEndingReport().bPlayingFilm)
@@ -3669,43 +3750,127 @@ void AAftertoneClinicCharacter::TriggerContactMicWallPing()
         // Nursery door response knock!
         if (!Story->HasFlag(TEXT("resonance")) && FVector::Dist(P, FVector(65.f, 0.f, 130.f)) < 240.f)
         {
-            AcousticPingFeedback = TEXT("敲击苗圃钢门……门后传来一下极轻的回敲，孩子们听见你了！");
+            AcousticPingFeedback = TEXT("敲击苗圃钢门……门后传来三短一长极轻回敲，孩子们听见你了！");
+            EmitDirectionalPingReply(FVector(352.f, 138.f, 108.f), TEXT("第七苗圃 · 三短一长回敲"), true);
             FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this)]()
             {
                 if (WeakThis.IsValid())
                 {
-                    WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_pipe_child_taps"), 0.72f);
+                    WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_pipe_child_taps"), 0.78f);
+                }
+            });
+            GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.48f, false);
+            return;
+        }
+        // Liang Qiu shaft / pipes / vent grate response!
+        if (!Story->HasFlag(TEXT("rescuedLiang")) && !Story->HasFlag(TEXT("nursery"))
+            && (FVector::Dist(P, FVector(-295.f, -305.f, 135.f)) < 280.f || Story->IsInsideVentTunnel()))
+        {
+            AcousticPingFeedback = TEXT("管壁传回两下扳手轻响——井底的梁秋回应了你！");
+            EmitDirectionalPingReply(FVector(-480.f, -90.f, 65.f), TEXT("检修井底 · 梁秋扳手回敲"), true);
+            FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this)]()
+            {
+                if (WeakThis.IsValid())
+                {
+                    WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_pipe_cough_wrench"), 0.80f);
+                }
+            });
+            GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.54f, false);
+            return;
+        }
+        // Ship-wide fallback in Medical Lower: distant spatial reply from nearest living sector!
+        const bool bLiangInShaft = !Story->HasFlag(TEXT("rescuedLiang")) && !Story->HasFlag(TEXT("nursery"));
+        const FVector LivingLoc = bLiangInShaft ? FVector(-480.f, -90.f, 65.f) : FVector(352.f, 138.f, 108.f);
+        const float DistM = FVector::Dist(P, LivingLoc) * 0.01f;
+        const float Atten = FMath::Clamp(1.0f - (DistM / 18.0f), 0.25f, 0.80f);
+        AcousticPingFeedback = FString::Printf(TEXT("钢壁远端（约 %.1f m）传来微弱金属回敲——雷达已锁定生还者方位！"), DistM);
+        EmitDirectionalPingReply(LivingLoc, bLiangInShaft ? TEXT("远端管网 · 梁秋回音") : TEXT("远端舱壁 · 苗圃轻敲"), true);
+        FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this), Atten, bLiangInShaft]()
+        {
+            if (WeakThis.IsValid())
+            {
+                WeakThis->PlayOneShotSfx(bLiangInShaft ? TEXT("/Game/Audio/M3/SFX/sfx_pipe_cough_wrench") : TEXT("/Game/Audio/M3/SFX/sfx_pipe_child_taps"), Atten);
+            }
+        });
+        GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.52f, false);
+        return;
+    }
+    else if (bIsClinicLevel)
+    {
+        // v3.3: L_Clinic_Awakening bulkhead knocking -> Cen Yao cryo-pod glass resonance & Liang Qiu below pumps bulkhead!
+        if (FVector::Dist(P, FVector(-115.f, -435.f, 125.f)) < 260.f)
+        {
+            AcousticPingFeedback = TEXT("南侧泵房隔墙下传来两声沉闷扳手回敲——下层泵井里有人在回应你！");
+            EmitDirectionalPingReply(FVector(-115.f, -435.f, 125.f), TEXT("下层泵井 · 梁秋扳手回应"), true);
+            FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this)]()
+            {
+                if (WeakThis.IsValid())
+                {
+                    WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_pipe_cough_wrench"), 0.72f);
                 }
             });
             GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.52f, false);
             return;
         }
-        // Liang Qiu shaft / pipes / vent grate response!
-        if (!Story->HasFlag(TEXT("rescuedLiang")) && !Story->HasFlag(TEXT("nursery"))
-            && (FVector::Dist(P, FVector(-295.f, -305.f, 135.f)) < 260.f || Story->IsInsideVentTunnel()))
+        const float DistCenM = FVector::Dist(P, FVector(0.f, 12.f, 122.f)) * 0.01f;
+        const float Atten = FMath::Clamp(1.0f - (DistCenM / 12.0f), 0.35f, 0.85f);
+        AcousticPingFeedback = Story->HasFlag(TEXT("awakened"))
+            ? TEXT("诊疗室冷眠舱体共鸣清亮——岑遥轻轻敲回两下：“阿澄，我在听。”")
+            : TEXT("冷眠舱玻璃与舱壁传出极缓慢的低频心跳共振——岑遥的生命维持仍在运转！");
+        EmitDirectionalPingReply(FVector(0.f, 12.f, 122.f), TEXT("低温冷眠舱 · 岑遥脉搏回声"), true);
+        FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this), Atten]()
         {
-            AcousticPingFeedback = TEXT("管壁传回两下扳手轻响——井底的梁秋回应了你！");
-            FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this)]()
+            if (WeakThis.IsValid())
             {
-                if (WeakThis.IsValid())
-                {
-                    WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_pipe_cough_wrench"), 0.76f);
-                }
-            });
-            GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.58f, false);
-            return;
-        }
-    }
-    else if (bIsRelayUpperLevel && !Story->HasFlag(TEXT("circuit")) && FVector::Dist(P, FVector(-520.f, 295.f, 145.f)) < 280.f)
-    {
-        AcousticPingFeedback = TEXT("墙内线槽回响刺耳 50Hz 漏电嗡鸣——锁定为 C 支路检修灯带 0.2 MΩ 故障！");
-        PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"), 0.75f);
+                WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_knock_short"), Atten);
+            }
+        });
+        GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.44f, false);
         return;
     }
-    else if (bIsAct1Level && FVector::Dist(P, FVector(-440.f, 0.f, 125.f)) < 240.f)
+    else if (bIsRelayUpperLevel)
     {
-        AcousticPingFeedback = TEXT("气闸钢壁深处回荡着极远的三短一长余响……站内有人活着");
-        PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_hull_knock_sssl"), 0.52f);
+        if (!Story->HasFlag(TEXT("circuit")) && FVector::Dist(P, FVector(-520.f, 295.f, 145.f)) < 320.f)
+        {
+            AcousticPingFeedback = TEXT("墙内线槽回响刺耳 50Hz 漏电嗡鸣——声呐已标定 C 支路 0.2 MΩ 故障方位！");
+            EmitDirectionalPingReply(FVector(-631.5f, 268.f, 145.f), TEXT("C 支路 · 50Hz 漏电嗡鸣"), false);
+            PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"), 0.78f);
+            return;
+        }
+        // Distant lower-deck hull reply from trapped survivors below Cargo Lift!
+        const FVector WellLoc(-600.f, -200.f, 60.f);
+        const float DistM = FVector::Dist(P, WellLoc) * 0.01f;
+        const float Atten = FMath::Clamp(1.0f - (DistM / 24.0f), 0.28f, 0.72f);
+        AcousticPingFeedback = TEXT("升降井下层船体深处回荡着极远的三短一长轻敲……下方隔舱有人活着");
+        EmitDirectionalPingReply(WellLoc, TEXT("下层船体 · 三短一长求生回响"), true);
+        FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this), Atten]()
+        {
+            if (WeakThis.IsValid())
+            {
+                WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_hull_knock_sssl"), Atten);
+            }
+        });
+        GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.56f, false);
+        return;
+    }
+    else if (bIsAct1Level)
+    {
+        // Act1 ship-wide bulkhead knock -> directional distance-attenuated SSSL reply from Clinic/Nursery bulkhead!
+        const FVector ReplyTarget = (P.X < -100.f) ? FVector(-440.f, 0.f, 125.f) : FVector(434.f, -155.f, 130.f);
+        const float DistM = FVector::Dist(P, ReplyTarget) * 0.01f;
+        const float Atten = FMath::Clamp(1.0f - (DistM / 18.0f), 0.30f, 0.78f);
+        AcousticPingFeedback = (P.X < -100.f)
+            ? TEXT("气闸钢壁深处回荡着三短一长余响……雷达已标定生还回敲方位！")
+            : TEXT("东南侧低温诊疗室方向穿过舱壁传回微弱三短一长轻敲……站内有人活着！");
+        EmitDirectionalPingReply(ReplyTarget, TEXT("站内深处 · 三短一长回敲"), true);
+        FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this), Atten]()
+        {
+            if (WeakThis.IsValid())
+            {
+                WeakThis->PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_hull_knock_sssl"), Atten);
+            }
+        });
+        GetWorldTimerManager().SetTimer(AcousticPingReplyTimer, Del, 0.50f, false);
         return;
     }
 
@@ -3955,9 +4120,8 @@ void AAftertoneClinicCharacter::UpdatePhase2PropInspectLight(float DeltaSeconds)
     }
     else if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
     {
-        const float Oblique = FMath::Max(FMath::Fmod(AbsYaw, 90.f), AbsPitch);
-        const float Sweet = 1.f - FMath::Clamp(FMath::Abs(Oblique - 30.f) / 26.f, 0.f, 1.f);
-        TargetReveal = FMath::Clamp(0.25f + 0.75f * Sweet, 0.f, 1.f);
+        // v3.3: Lock PaperTiltReveal directly to CopperRubProgress so dynamic charcoal graphite stays pinned at 0%..100%!
+        TargetReveal = FMath::Clamp(CopperRubProgress, 0.f, 1.f);
     }
 
     CurrentPaperTiltReveal = FMath::FInterpTo(CurrentPaperTiltReveal, TargetReveal, FMath::Clamp(DeltaSeconds, 0.f, 0.05f), 8.f);
@@ -4048,6 +4212,13 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     CinemaLetterboxAlpha = 0.f;
     InspectDofAlpha = 0.f;
     ZoomDofAlpha = 0.f;
+    PingReplySonarTimer = 0.f;
+    bPingReplyIsLiving = false;
+    PingReplyLabel.Empty();
+    V33PwrArcTimer = 0.f;
+    bLastVoiceprintOpen = false;
+    bLastPressureOpen = false;
+    bLastCircuitOpen = false;
     ContactFocusAlpha = 0.f;
     ConsoleFocusAlpha = 0.f;
     ConsoleLeanOffsetX = 0.f;
@@ -6045,6 +6216,9 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
     {
         const bool bLeaking = Story && (!Story->AreAllPumpLeaksFixed() || (Story->GetPressureState().bBypassLeakOpen && !Story->HasFlag(TEXT("pressure")))) && !Story->IsEndingActive();
         HydHissAudio->SetVolumeMultiplier(FMath::FInterpTo(HydHissAudio->VolumeMultiplier, (bLeaking ? 0.34f : 0.f) * SfxGain, DeltaSeconds, 8.f));
+        const float MaxP = Story ? FMath::Max(Story->GetPressureState().MainMPa, Story->GetPressureState().SubMPa) : 8.0f;
+        const float TargetHissPitch = FMath::Clamp(0.84f + MaxP * 0.048f, 0.80f, 1.32f);
+        HydHissAudio->SetPitchMultiplier(FMath::FInterpTo(HydHissAudio->PitchMultiplier, TargetHissPitch, DeltaSeconds, 5.f));
     }
     if (PipeLeftAudio && bIsMedicalLowerLevel)
     {
@@ -6295,6 +6469,7 @@ void AAftertoneClinicCharacter::OnStoryStateChanged()
             bLastRouteWasEmpty = false;
             PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_fuse_weld"), 0.92f);
             AddCameraShake(0.22f);
+            TriggerDistributorWingBlackout(Story->GetRoute());
         }
         if (bLastDuplexWasFalse && Story->HasFlag(TEXT("duplex")))
         {
@@ -6339,6 +6514,27 @@ void AAftertoneClinicCharacter::OnStoryStateChanged()
                 BeginSoftCameraAim(FVector(1950.f, -220.f, 185.f), 0.42f);
             }
             bLastSignalOrOrbitOpen = bCurSigOrOrb;
+
+            const bool bCurVp = Story->IsVoiceprintOpen();
+            if (bCurVp && !bLastVoiceprintOpen)
+            {
+                BeginSoftCameraAim(FVector(235.f, 835.f, 96.f), 0.36f);
+            }
+            bLastVoiceprintOpen = bCurVp;
+
+            const bool bCurPr = Story->IsPressureOpen();
+            if (bCurPr && !bLastPressureOpen)
+            {
+                BeginSoftCameraAim(FVector(-600.f, 286.f, 148.f), 0.36f);
+            }
+            bLastPressureOpen = bCurPr;
+
+            const bool bCurCir = Story->IsCircuitOpen();
+            if (bCurCir && !bLastCircuitOpen)
+            {
+                BeginSoftCameraAim(FVector(-620.f, 266.f, 134.f), 0.36f);
+            }
+            bLastCircuitOpen = bCurCir;
         }
     }
     RefreshM3CastVisibility();
@@ -6840,10 +7036,26 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
         Story->TickOrbitDock(DeltaSeconds);
     }
 
+    // Deferred 2-frame display readback after resolution/window-mode changes so OS window sizing finishes first
+    if (PendingDisplaySyncFrames > 0)
+    {
+        --PendingDisplaySyncFrames;
+        if (PendingDisplaySyncFrames == 0)
+        {
+            SyncDisplayPrefsFromActiveViewport();
+            FAftertoneUserSettingsStore::Save(UserPrefs);
+            if (HudWidget.IsValid() && bSettingsMenuOpen && SettingsActiveTab == 0)
+            {
+                HudWidget->RebuildDynamicSections();
+            }
+        }
+    }
+
     UpdateFocusRaycast();
     UpdateDiegetic3DScreens(DeltaSeconds);
     UpdatePhase2PropInspectLight(DeltaSeconds);
     TickV31Systems(DeltaSeconds);
+    TickV33WorldProps(DeltaSeconds);
     UpdateAcousticEarpiece(DeltaSeconds);
     UpdateAdaptiveBgm(DeltaSeconds);
     if (Story && Story->IsWalkthroughActive())

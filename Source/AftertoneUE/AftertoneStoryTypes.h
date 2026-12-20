@@ -123,6 +123,35 @@ struct FAftertoneDuplexState
     bool bSolved = false;
 };
 
+// v3.3: Act 1 Quarters Dual-Track Voiceprint Overlay Aligner (Rehearsal Tape vs COM/02 Broadcast)
+USTRUCT(BlueprintType)
+struct FAftertoneVoiceprintState
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bOpen = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bSolved = false;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bHasBroadcastSample = false;
+
+    // Track B rehearsal tape offset relative to Track A broadcast (-600..+600 ms; target lock = 0 +- 35 ms)
+    UPROPERTY(BlueprintReadOnly)
+    float OffsetMs = -420.0f;
+
+    UPROPERTY(BlueprintReadOnly)
+    float MatchCoherence = 0.0f;
+
+    UPROPERTY(BlueprintReadOnly)
+    FString StatusText;
+
+    UPROPERTY(BlueprintReadOnly)
+    bool bWarn = false;
+};
+
 // HYD/04 Boyle's Law Asymmetric Volume & N2 Booster Equalization Console (M3 Pumps - V2.0)
 USTRUCT(BlueprintType)
 struct FAftertonePressureState
@@ -593,6 +622,10 @@ struct FAftertoneEndingReport
 
     UPROPERTY(BlueprintReadOnly)
     FString MovieFileName;
+
+    // v3.3: Runtime-computed full-evidence badge (106.6 MHz FM + 4/4 Deductions; zero Save v5 impact)
+    UPROPERTY(BlueprintReadOnly)
+    bool bFullEvidenceVerified = false;
 };
 
 // Phase D: Semantic focus badge categories (native CJK aerospace labels, zero Emoji dependence)

@@ -6,6 +6,7 @@
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
@@ -115,8 +116,8 @@ void FAftertoneUserPrefs::ClampAll()
     VoiceVolume = FMath::Clamp(VoiceVolume, 0.0f, 1.0f);
     SfxVolume = FMath::Clamp(SfxVolume, 0.0f, 1.0f);
     WindowMode = FMath::Clamp(WindowMode, 0, 2);
-    ResolutionX = FMath::Clamp(ResolutionX, 1280, 3840);
-    ResolutionY = FMath::Clamp(ResolutionY, 720, 2160);
+    ResolutionX = FMath::Clamp(ResolutionX, 320, 7680);
+    ResolutionY = FMath::Clamp(ResolutionY, 240, 4320);
     SubtitleSizeMode = FMath::Clamp(SubtitleSizeMode, 0, 1);
 
     // Rebuild keybindings through deterministic conflict-swapping replay onto defaults so
@@ -359,11 +360,11 @@ bool FAftertoneUserSettingsStore::Save(const FAftertoneUserPrefs& Prefs)
         return false;
     }
 
-    // Atomic write: save to same-directory .tmp file first, then atomically replace target so abrupt exit never corrupts JSON!
+    // Atomic write: save to same-directory PID-scoped .tmp file first, then atomically replace target so abrupt exit or concurrent runs never corrupt JSON!
     const FString Path = GetPrefsFilePath();
     const FString Dir = FPaths::GetPath(Path);
     IFileManager::Get().MakeDirectory(*Dir, true);
-    const FString TmpPath = Path + TEXT(".tmp");
+    const FString TmpPath = FString::Printf(TEXT("%s.%u.tmp"), *Path, FPlatformProcess::GetCurrentProcessId());
     if (!FFileHelper::SaveStringToFile(OutJson, *TmpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
     {
         return false;

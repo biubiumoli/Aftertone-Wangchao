@@ -4,11 +4,13 @@
 #include "SAftertoneHUD.h"
 #include "Camera/CameraComponent.h"
 #include "Components/LocalLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/Engine.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -101,6 +103,9 @@ void AAftertoneClinicCharacter::QATakeShot(const FString& Suffix)
 
 void AAftertoneClinicCharacter::QAFinish()
 {
+    const FString QaSave = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"),
+        FString::Printf(TEXT("aftertone_qa_%u.json"), FPlatformProcess::GetCurrentProcessId()));
+    IFileManager::Get().Delete(*QaSave, false, true, true);
     if (QAExitTimer < 0.f)
     {
         QAExitTimer = 0.85f;
@@ -1359,7 +1364,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 return;
             }
             if (!FAftertoneUserSettingsStore::HasPrefsPathOverride()
-                || !FAftertoneUserSettingsStore::GetPrefsFilePath().EndsWith(TEXT("AftertoneQAPrefs_Temp.json")))
+                || !FAftertoneUserSettingsStore::GetPrefsFilePath().Contains(TEXT("AftertoneQAPrefs_Temp_")))
             {
                 QAFail(FString::Printf(TEXT("qa_prefs_not_isolated path=%s"), *FAftertoneUserSettingsStore::GetPrefsFilePath()));
                 return;
@@ -1716,6 +1721,879 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             QAStageTimer = 0.f;
         }
         else if (QAStage == 6 && QAStageTimer >= 0.45f)
+        {
+            QAFinish();
+        }
+        return;
+    }
+
+    // =========================================================================
+    // v3.3 LOCKED-CAMERA A/B BASELINE CAPTURE SCENARIOS (v33_ab_before_*)
+    // =========================================================================
+    if (QAScenarioName.Equals(TEXT("v33_ab_before_act1"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(76.f);
+            Story->SetFlag(TEXT("cell"));
+            Story->SetFlag(TEXT("duplex"));
+            QASetLockedCam(FVector(-130.f, 20.f, 128.f), FVector(260.f, 20.f, 118.f));
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.65f)
+        {
+            QATakeShot(TEXT("01_distributor_wings"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.35f)
+        {
+            if (Eyes) Eyes->SetFieldOfView(66.f);
+            QASetLockedCam(FVector(135.f, 760.f, 108.f), FVector(235.f, 835.f, 90.f));
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.65f)
+        {
+            QATakeShot(TEXT("02_quarters_tape"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.35f)
+        {
+            QAPass(TEXT("v33_ab_before_act1_captured=2"));
+            QAStage = 5;
+            QAFinish();
+        }
+        return;
+    }
+
+    if (QAScenarioName.Equals(TEXT("v33_ab_before_m3"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(66.f);
+            Story->SetFlag(TEXT("valves_sealed"));
+            QASetLockedCam(FVector(-600.f, 172.f, 122.f), FVector(-600.f, 316.f, 148.f));
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.65f)
+        {
+            QATakeShot(TEXT("03_hyd04_panel"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.35f)
+        {
+            QAPass(TEXT("v33_ab_before_m3_captured=1"));
+            QAStage = 3;
+            QAFinish();
+        }
+        return;
+    }
+
+    if (QAScenarioName.Equals(TEXT("v33_ab_before_m4"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(66.f);
+            QASetLockedCam(FVector(-620.f, 148.f, 122.f), FVector(-620.f, 280.f, 148.f));
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.65f)
+        {
+            QATakeShot(TEXT("04_pwr06_panel"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.35f)
+        {
+            Story->SetFlag(TEXT("circuit"));
+            QATeleportFacing(FVector(-480.f, -55.f, 118.f), 160.f, 92.f);
+            Story->TriggerInteract(TEXT("seal"));
+            CopperRubProgress = 0.50f;
+            SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.50f);
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.65f)
+        {
+            QATakeShot(TEXT("05_copper_seal_50"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.35f)
+        {
+            QAPass(TEXT("v33_ab_before_m4_captured=2"));
+            QAStage = 5;
+            QAFinish();
+        }
+        return;
+    }
+
+    // =========================================================================
+    // v3.3 PHASE 2 AUTOMATED STATE-MACHINE VERIFICATION & LOCKED-CAM AFTER SUITE
+    // =========================================================================
+
+    // 1. v33_voiceprint_align: [R] broadcast sample (keeps REC ON!) + persistent 0-rebuild drag/wheel/Strafe scrub + real rect audit
+    if (QAScenarioName.Equals(TEXT("v33_voiceprint_align"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_null")); return; }
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(66.f);
+            HandleToggleRecLamp();
+            if (!Story->HasFlag(TEXT("broadcast_sample"))) { QAFail(TEXT("r_key_did_not_sample_broadcast")); return; }
+            if (!Story->IsRecLampOn()) { QAFail(TEXT("r_key_in_act1_turned_rec_lamp_off")); return; }
+            QASetLockedCam(FVector(135.f, 760.f, 108.f), FVector(235.f, 835.f, 90.f));
+            Story->TriggerInteract(TEXT("tape"));
+            if (!Story->IsVoiceprintOpen()) { QAFail(TEXT("tape_did_not_open_voiceprint")); return; }
+            // Verify misaligned commit is cleanly rejected!
+            Story->VoiceprintCommitMatch();
+            if (Story->HasFlag(TEXT("voiceprint_matched")) || !Story->IsVoiceprintOpen())
+            {
+                QAFail(TEXT("misaligned_voiceprint_accepted"));
+                return;
+            }
+            HudWidget->ClearTransientBanners();
+            HudWidget->RebuildDynamicSections();
+            QAAux = HudWidget->GetVoiceprintRebuildCount();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.65f)
+        {
+            const FAftertoneHudRectAuditResult A1 = HudWidget->AuditVisibleHudOverlaps();
+            UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=v33_voiceprint_misaligned checked=%d overlaps=%d oob=%d rects=%s"),
+                A1.CheckedCount, A1.OverlapCount, A1.OutOfBoundsCount, *A1.Summary);
+            if (A1.OverlapCount > 0 || A1.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("voiceprint_misaligned_overlap=%d oob=%d detail=%s"), A1.OverlapCount, A1.OutOfBoundsCount, *A1.Summary));
+                return;
+            }
+            QATakeShot(TEXT("misaligned"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.25f)
+        {
+            // Exercise REAL input scrub paths (Strafe A/D, MouseWheel, continuous drag SetOffset) & assert ZERO widget rebuilds!
+            const float BeforeOffset = Story->GetVoiceprintState().OffsetMs;
+            Strafe(1.0f);
+            HandleMouseWheelUp();
+            const float MidOffset = Story->GetVoiceprintState().OffsetMs;
+            if (FMath::IsNearlyEqual(BeforeOffset, MidOffset, 0.1f))
+            {
+                QAFail(TEXT("voiceprint_strafe_wheel_scrub_no_effect"));
+                return;
+            }
+            for (int32 Step = 0; Step < 8; ++Step)
+            {
+                Story->VoiceprintSetOffset(FMath::Lerp(MidOffset, 0.0f, float(Step + 1) / 8.0f));
+            }
+            if (HudWidget->GetVoiceprintRebuildCount() != QAAux)
+            {
+                QAFail(FString::Printf(TEXT("voiceprint_panel_rebuilt_mid_scrub before=%d after=%d"), QAAux, HudWidget->GetVoiceprintRebuildCount()));
+                return;
+            }
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.55f)
+        {
+            const FAftertoneVoiceprintState& VP = Story->GetVoiceprintState();
+            if (VP.MatchCoherence < 0.98f) { QAFail(TEXT("voiceprint_coherence_low")); return; }
+            const FAftertoneHudRectAuditResult A2 = HudWidget->AuditVisibleHudOverlaps();
+            UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=v33_voiceprint_aligned checked=%d overlaps=%d oob=%d rects=%s"),
+                A2.CheckedCount, A2.OverlapCount, A2.OutOfBoundsCount, *A2.Summary);
+            if (A2.OverlapCount > 0 || A2.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("voiceprint_aligned_overlap=%d oob=%d detail=%s"), A2.OverlapCount, A2.OutOfBoundsCount, *A2.Summary));
+                return;
+            }
+            QATakeShot(TEXT("aligned"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.25f)
+        {
+            const float Coh = Story->GetVoiceprintState().MatchCoherence;
+            Story->VoiceprintCommitMatch();
+            if (!Story->HasFlag(TEXT("tape")) || !Story->HasFlag(TEXT("voiceprint_matched")) || Story->IsVoiceprintOpen())
+            {
+                QAFail(TEXT("voiceprint_commit_failed"));
+                return;
+            }
+            QAPass(FString::Printf(TEXT("broadcast_sample=1 rec_kept_on=1 zero_scrub_rebuilds=1 reject_misalign=1 coherence=%.2f committed=1 overlap_count=0 oob=0"), Coh));
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.35f)
+        {
+            QAFinish();
+        }
+        return;
+    }
+
+    // 2. v33_wall_knock_sonar: Ship-wide [Q] Contact Mic bulkhead knock & directional seismic sonar pulse
+    if (QAScenarioName.Equals(TEXT("v33_wall_knock_sonar"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.4f && FParse::Param(FCommandLine::Get(), TEXT("QAClinic")) && !bIsClinicLevel)
+        {
+            QAStage = 99;
+            UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Clinic_Awakening")));
+            return;
+        }
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_null")); return; }
+            if (Story->GetEarpieceMode() != EAftertoneEarpieceMode::ContactMic)
+            {
+                Story->ToggleEarpieceMode();
+            }
+            if (bIsClinicLevel)
+            {
+                // Illuminate Clinic bulkhead cleanly with tactical flashlight & clear auto-wake letterbox!
+                if (!bFlashlightOn) HandleToggleFlashlight();
+                CinemaLetterboxAlpha = 0.f;
+                EmotionalBreathTimer = 0.f;
+                QASetLockedCam(FVector(-115.f, -295.f, 92.f), FVector(-115.f, -435.f, 125.f));
+            }
+            else
+            {
+                QASetLockedCam(FVector(-560.f, 0.f, 92.f), FVector(-440.f, 0.f, 125.f));
+            }
+            HudWidget->ClearTransientBanners();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.45f)
+        {
+            TriggerContactMicWallPing();
+            if (GetPingReplySonarAlpha() < 0.5f || GetPingReplyLabel().IsEmpty())
+            {
+                QAFail(TEXT("wall_knock_missing_directional_sonar_reply"));
+                return;
+            }
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.40f)
+        {
+            const FAftertoneHudRectAuditResult A = HudWidget->AuditVisibleHudOverlaps();
+            UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=v33_wall_knock_sonar checked=%d overlaps=%d oob=%d rects=%s"),
+                A.CheckedCount, A.OverlapCount, A.OutOfBoundsCount, *A.Summary);
+            if (A.OverlapCount > 0 || A.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("sonar_overlap=%d oob=%d detail=%s"), A.OverlapCount, A.OutOfBoundsCount, *A.Summary));
+                return;
+            }
+            QATakeShot(TEXT("sonar_reply"));
+            QAPass(FString::Printf(TEXT("sonar_alpha=%.2f bearing=%.1f living=%d label=%s overlap_count=0 oob=0"),
+                GetPingReplySonarAlpha(), GetPingReplyBearingDeg(), IsPingReplyLiving() ? 1 : 0, *GetPingReplyLabel()));
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.45f)
+        {
+            QAFinish();
+        }
+        return;
+    }
+
+    // 3. v33_cell_blackout: Act1 Single Cell 3D insertion + Opposite-Wing Blackout + F5/F9 Rollback + Rect Audit
+    if (QAScenarioName.Equals(TEXT("v33_cell_blackout"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(76.f);
+            Story->SetFlag(TEXT("cell"));
+            Story->SetFlag(TEXT("duplex"));
+            // Save pre-choice v5 snapshot to isolated QA save file to prove F9 rollback restores both wings!
+            if (!Story->SaveToDisk()) { QAFail(TEXT("pre_blackout_save_failed")); return; }
+            QASetLockedCam(FVector(-130.f, 20.f, 128.f), FVector(260.f, 20.f, 118.f));
+            BeginArmedPhysicalHold(EAftertoneHoldKind::DistributorFuse, TEXT("distributor"), TEXT("medical"), FVector(128.f, 20.f, 148.f));
+            HoldHud.bHolding = true;
+            HoldHud.Progress = 0.55f;
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.55f)
+        {
+            if (!V33DistCellActor.IsValid() || V33DistCellActor->IsHidden())
+            {
+                QAFail(TEXT("dist_cell_prop_missing_or_hidden_during_slide"));
+                return;
+            }
+            QATakeShot(TEXT("sliding"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.25f)
+        {
+            CommitCompletedPhysicalHold();
+            QASetLockedCam(FVector(-130.f, 20.f, 128.f), FVector(260.f, 20.f, 118.f));
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.90f)
+        {
+            QASetLockedCam(FVector(-130.f, 20.f, 128.f), FVector(260.f, 20.f, 118.f));
+            const float ClinicLum = V33ClinicPathSpot.IsValid() ? V33ClinicPathSpot->Intensity : -1.f;
+            const float LiftLum = V33LiftPathSpot.IsValid() ? V33LiftPathSpot->Intensity : -1.f;
+            const bool bBeaconVis = V33DistLockBeaconLift.IsValid() && !V33DistLockBeaconLift->IsHidden();
+            if (Story->GetRoute() != TEXT("medical") || LiftLum > 5.0f || ClinicLum < 3500.f || !bBeaconVis)
+            {
+                QAFail(FString::Printf(TEXT("blackout_failed route=%s clinicLum=%.0f liftLum=%.0f beacon=%d"),
+                    *Story->GetRoute().ToString(), ClinicLum, LiftLum, bBeaconVis ? 1 : 0));
+                return;
+            }
+            EmotionalBreathTimer = 0.f;
+            CinemaLetterboxAlpha = 0.f;
+            if (HudWidget.IsValid())
+            {
+                HudWidget->ClearTransientBanners();
+                const FAftertoneHudRectAuditResult A = HudWidget->AuditVisibleHudOverlaps();
+                UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=v33_cell_blackout checked=%d overlaps=%d oob=%d rects=%s"),
+                    A.CheckedCount, A.OverlapCount, A.OutOfBoundsCount, *A.Summary);
+                if (A.OverlapCount > 0 || A.OutOfBoundsCount > 0)
+                {
+                    QAFail(FString::Printf(TEXT("cell_blackout_overlap=%d oob=%d"), A.OverlapCount, A.OutOfBoundsCount));
+                    return;
+                }
+            }
+            QATakeShot(TEXT("blackout"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.25f)
+        {
+            // Verify P0-3 F9 rollback restores killed Lift wing spotlight, MPC cables & hides red lock beacon!
+            FString Err;
+            if (!Story->LoadFromDisk(&Err, true))
+            {
+                QAFail(FString::Printf(TEXT("rollback_load_failed=%s"), *Err));
+                return;
+            }
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.30f)
+        {
+            const float ClinicLum = V33ClinicPathSpot.IsValid() ? V33ClinicPathSpot->Intensity : -1.f;
+            const float LiftLum = V33LiftPathSpot.IsValid() ? V33LiftPathSpot->Intensity : -1.f;
+            const bool bBeaconHidden = !V33DistLockBeaconLift.IsValid() || V33DistLockBeaconLift->IsHidden();
+            if (!Story->GetRoute().IsNone() || LiftLum < 1000.f || ClinicLum < 1000.f || !bBeaconHidden)
+            {
+                QAFail(FString::Printf(TEXT("f9_rollback_corrupt route=%s clinicLum=%.0f liftLum=%.0f beaconHidden=%d"),
+                    *Story->GetRoute().ToString(), ClinicLum, LiftLum, bBeaconHidden ? 1 : 0));
+                return;
+            }
+            QAPass(FString::Printf(TEXT("route=medical blackout_verified=1 f9_rollback_restored=1 clinic_lum=%.0f lift_lum=%.0f overlap_count=0 oob=0"),
+                ClinicLum, LiftLum));
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6 && QAStageTimer >= 0.30f)
+        {
+            QAFinish();
+        }
+        return;
+    }
+
+    // 4. v33_hyd04_3d: M3 HYD/04 3D Twin-Cylinder Rig + Rotating Needles + UV Shortcut + F5/F9 Forward & Backward Reload
+    if (QAScenarioName.Equals(TEXT("v33_hyd04_3d"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.4f && !bIsMedicalLowerLevel)
+        {
+            QAStage = 99;
+            UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Medical_Lower")));
+            return;
+        }
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_null")); return; }
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(66.f);
+            Story->SetFlag(TEXT("valves_sealed"));
+            Story->InteractPumpValve(0);
+            Story->InteractPumpValve(2);
+            Story->SetFlag(TEXT("uv_pumps"));
+            // Save unsolved snapshot to verify F9 backward rollback reverts green fluid/beacon to cyan!
+            if (!Story->SaveToDisk()) { QAFail(TEXT("hyd_pre_save_failed")); return; }
+            QASetLockedCam(FVector(-600.f, 172.f, 122.f), FVector(-600.f, 316.f, 148.f));
+            Story->OpenPressureConsole();
+            if (!Story->IsPressureOpen()) { QAFail(TEXT("pressure_console_failed_open")); return; }
+            HudWidget->ClearTransientBanners();
+            HudWidget->RebuildDynamicSections();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.65f)
+        {
+            QASetLockedCam(FVector(-600.f, 172.f, 122.f), FVector(-600.f, 316.f, 148.f));
+            const FAftertoneHudRectAuditResult A = HudWidget->AuditVisibleHudOverlaps();
+            UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=v33_hyd04_open checked=%d overlaps=%d oob=%d rects=%s"),
+                A.CheckedCount, A.OverlapCount, A.OutOfBoundsCount, *A.Summary);
+            if (A.OverlapCount > 0 || A.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("hyd04_overlap=%d oob=%d detail=%s"), A.OverlapCount, A.OutOfBoundsCount, *A.Summary));
+                return;
+            }
+            QATakeShot(TEXT("open_unequalized"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.25f)
+        {
+            Story->PressureEngineerBypassSolve();
+            if (!Story->HasFlag(TEXT("pressure"))) { QAFail(TEXT("uv_pumps_bypass_shortcut_failed")); return; }
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.95f)
+        {
+            QASetLockedCam(FVector(-600.f, 172.f, 122.f), FVector(-600.f, 316.f, 148.f));
+            if (!bV33HydGreenApplied || !V33HydFluidMain.IsValid() || !V33HydNeedleMain.IsValid())
+            {
+                QAFail(TEXT("hyd04_3d_props_not_locked_green"));
+                return;
+            }
+            HudWidget->ClearTransientBanners();
+            QATakeShot(TEXT("locked_4mpa"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.25f)
+        {
+            // Backward F9 reload (solved -> unsolved) must revert bV33HydGreenApplied & restore 8/0/2 MPa!
+            FString Err;
+            if (!Story->LoadFromDisk(&Err, true)) { QAFail(FString::Printf(TEXT("hyd_rollback_load_failed=%s"), *Err)); return; }
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.30f)
+        {
+            if (bV33HydGreenApplied || Story->HasFlag(TEXT("pressure")) || Story->GetPressureState().MainMPa < 7.5f)
+            {
+                QAFail(FString::Printf(TEXT("hyd_rollback_corrupt green=%d main=%.2f"), bV33HydGreenApplied ? 1 : 0, Story->GetPressureState().MainMPa));
+                return;
+            }
+            // Now test forward reload (save solved -> reload solved) restores 4.0/4.0/0.0 MPa & green lock!
+            Story->SetFlag(TEXT("pressure"));
+            if (!Story->SaveToDisk()) { QAFail(TEXT("hyd_solved_save_failed")); return; }
+            FString Err;
+            if (!Story->LoadFromDisk(&Err, true)) { QAFail(FString::Printf(TEXT("hyd_forward_load_failed=%s"), *Err)); return; }
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6 && QAStageTimer >= 0.35f)
+        {
+            const FAftertonePressureState& P = Story->GetPressureState();
+            if (!bV33HydGreenApplied || FMath::Abs(P.MainMPa - 4.0f) > 0.05f || FMath::Abs(P.SubMPa - 4.0f) > 0.05f || P.BypassMPa > 0.05f)
+            {
+                QAFail(FString::Printf(TEXT("hyd_forward_reload_corrupt green=%d m=%.2f s=%.2f b=%.2f"),
+                    bV33HydGreenApplied ? 1 : 0, P.MainMPa, P.SubMPa, P.BypassMPa));
+                return;
+            }
+            QAPass(FString::Printf(TEXT("uv_shortcut_solved=1 f9_backward_reverted=1 f9_forward_4mpa=1 vis_main=%.2f vis_sub=%.2f overlap_count=0 oob=0"),
+                V33HydVisMainMPa, V33HydVisSubMPa));
+            QAStage = 7;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 7 && QAStageTimer >= 0.30f)
+        {
+            QAFinish();
+        }
+        return;
+    }
+
+    // 5. v33_pwr06_probe_arc: M4 PWR/06 Elevated 4-Lug Busbar + Megohmmeter Probe + Legible Arc + Knives + F9 Reload
+    if (QAScenarioName.Equals(TEXT("v33_pwr06_probe_arc"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.4f && !bIsRelayUpperLevel)
+        {
+            QAStage = 99;
+            UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Relay_Upper")));
+            return;
+        }
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_null")); return; }
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(66.f);
+            QASetLockedCam(FVector(-620.f, 148.f, 122.f), FVector(-620.f, 280.f, 148.f));
+            Story->OpenCircuitConsole();
+            if (!Story->IsCircuitOpen()) { QAFail(TEXT("circuit_console_failed_open")); return; }
+            Story->CircuitProbeFeed(0);
+            Story->CircuitProbeFeed(2); // Fault C (0.2 MOhm) -> triggers blue arc + probe slide!
+            HudWidget->ClearTransientBanners();
+            HudWidget->RebuildDynamicSections();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.55f)
+        {
+            QASetLockedCam(FVector(-620.f, 148.f, 122.f), FVector(-620.f, 280.f, 148.f));
+            const bool bProbeVis = V33PwrProbe.IsValid() && !V33PwrProbe->IsHidden();
+            const bool bArcActive = (V33PwrArcTimer > 0.f) || (V33PwrArcSpark.IsValid() && !V33PwrArcSpark->IsHidden());
+            if (!bProbeVis || !bArcActive)
+            {
+                QAFail(FString::Printf(TEXT("pwr06_probe_or_arc_missing probe=%d arc=%d"), bProbeVis ? 1 : 0, bArcActive ? 1 : 0));
+                return;
+            }
+            const FAftertoneHudRectAuditResult A = HudWidget->AuditVisibleHudOverlaps();
+            UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=v33_pwr06_probe checked=%d overlaps=%d oob=%d rects=%s"),
+                A.CheckedCount, A.OverlapCount, A.OutOfBoundsCount, *A.Summary);
+            if (A.OverlapCount > 0 || A.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("pwr06_overlap=%d oob=%d detail=%s"), A.OverlapCount, A.OutOfBoundsCount, *A.Summary));
+                return;
+            }
+            // Calibrated 85 lm arc peak so LUG C nameplate text remains 100% legible!
+            if (V33PwrArcSpark.IsValid()) V33PwrArcSpark->SetActorHiddenInGame(false);
+            if (V33PwrArcLight.IsValid()) V33PwrArcLight->SetIntensity(85.f);
+            QATakeShot(TEXT("probe_arc"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.25f)
+        {
+            Story->CircuitIsolateSelected();
+            Story->CircuitToggleLoad(2);
+            Story->CircuitToggleLoad(3);
+            HudWidget->RebuildDynamicSections();
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.55f)
+        {
+            QASetLockedCam(FVector(-620.f, 148.f, 122.f), FVector(-620.f, 280.f, 148.f));
+            if (V33PwrKnifeAngles[2] < 25.f || V33PwrKnifeAngles[3] < 25.f)
+            {
+                QAFail(FString::Printf(TEXT("knife_switches_did_not_throw k2=%.1f k3=%.1f"), V33PwrKnifeAngles[2], V33PwrKnifeAngles[3]));
+                return;
+            }
+            QATakeShot(TEXT("knives_thrown"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.25f)
+        {
+            // Verify P0-3 solved PWR/06 save-reload keeps bFaultCut=true & BusAssign={1,1,0,0} (knives C/D OPEN!)
+            Story->CircuitArmPhysicalBreaker();
+            Story->CircuitEnergizePhysical();
+            if (!Story->HasFlag(TEXT("circuit"))) { QAFail(TEXT("pwr06_energize_failed")); return; }
+            if (!Story->SaveToDisk()) { QAFail(TEXT("pwr06_save_failed")); return; }
+            FString Err;
+            if (!Story->LoadFromDisk(&Err, true)) { QAFail(FString::Printf(TEXT("pwr06_reload_failed=%s"), *Err)); return; }
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.35f)
+        {
+            const FAftertoneCircuitState& C = Story->GetCircuitState();
+            if (!C.bFaultCut || C.BusAssign.Num() < 4 || C.BusAssign[2] != 0 || C.BusAssign[3] != 0 || V33PwrKnifeAngles[2] < 25.f || V33PwrKnifeAngles[3] < 25.f)
+            {
+                QAFail(FString::Printf(TEXT("pwr06_reload_corrupt faultCut=%d k2=%.1f k3=%.1f"), C.bFaultCut ? 1 : 0, V33PwrKnifeAngles[2], V33PwrKnifeAngles[3]));
+                return;
+            }
+            QAPass(FString::Printf(TEXT("probe_vis=1 arc_triggered=1 k2_deg=%.1f k3_deg=%.1f f9_knives_restored=1 amps=%.1f overlap_count=0 oob=0"),
+                V33PwrKnifeAngles[2], V33PwrKnifeAngles[3], Story->GetCircuitTotalAmps()));
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6 && QAStageTimer >= 0.30f)
+        {
+            QAFinish();
+        }
+        return;
+    }
+
+    // 6. v33_copper_graphite_0_50_100: CopperSeal dynamic graphite reveal 0% / 50% / 100% + [Esc] close + Rect Audit!
+    if (QAScenarioName.Equals(TEXT("v33_copper_graphite_0_50_100"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.4f && !bIsRelayUpperLevel)
+        {
+            QAStage = 99;
+            UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Relay_Upper")));
+            return;
+        }
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            bLockFovForABCapture = true;
+            if (Eyes) Eyes->SetFieldOfView(66.f);
+            Story->SetFlag(TEXT("circuit"));
+            QATeleportFacing(FVector(-480.f, -55.f, 118.f), 160.f, 92.f);
+            Story->TriggerInteract(TEXT("seal"));
+            CopperRubProgress = 0.0f;
+            CurrentPaperTiltReveal = 0.0f;
+            SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.0f);
+            if (HudWidget.IsValid()) HudWidget->ClearTransientBanners();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.55f)
+        {
+            QATakeShot(TEXT("rub_0"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.25f)
+        {
+            CopperRubProgress = 0.50f;
+            CurrentPaperTiltReveal = 0.50f;
+            SetGameplayMpcScalar(TEXT("PaperTiltReveal"), 0.50f);
+            if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.45f)
+        {
+            QATakeShot(TEXT("rub_50"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.25f)
+        {
+            ApplyCopperRubDelta(0.55f);
+            if (!Story->HasFlag(TEXT("seal")) || CopperRubProgress < 0.99f)
+            {
+                QAFail(TEXT("copper_seal_100_commit_failed"));
+                return;
+            }
+            if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.45f)
+        {
+            if (HudWidget.IsValid())
+            {
+                const FAftertoneHudRectAuditResult A = HudWidget->AuditVisibleHudOverlaps();
+                UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=v33_copper_rub_100 checked=%d overlaps=%d oob=%d rects=%s"),
+                    A.CheckedCount, A.OverlapCount, A.OutOfBoundsCount, *A.Summary);
+                if (A.OverlapCount > 0 || A.OutOfBoundsCount > 0)
+                {
+                    QAFail(FString::Printf(TEXT("copper_seal_overlap=%d oob=%d"), A.OverlapCount, A.OutOfBoundsCount));
+                    return;
+                }
+            }
+            QATakeShot(TEXT("rub_100"));
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6 && QAStageTimer >= 0.25f)
+        {
+            HandleEscapePressed();
+            if (ActiveInspectProp != EAftertoneInspectProp::None)
+            {
+                QAFail(TEXT("esc_failed_to_close_copper_seal_inspect"));
+                return;
+            }
+            QAPass(TEXT("rub_0=1 rub_50=1 rub_100=1 seal_flag=1 esc_closes_inspect=1 overlap_count=0 oob=0"));
+            QAStage = 7;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 7 && QAStageTimer >= 0.35f)
+        {
+            QAFinish();
+        }
+        return;
+    }
+
+    // 7. v33_exploration_payoff_and_branches: Real TryDeducePair() Route-B unlock (proving P0-2!), Gold Badge & Title/Ending Rect Audits
+    if (QAScenarioName.Equals(TEXT("v33_exploration_payoff_and_branches"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.6f)
+        {
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_null")); return; }
+            Story->UnlockEndingInMemoryForQA(TEXT("allhands"));
+            bTitleScreenActive = true;
+            HudWidget->ClearTransientBanners();
+            HudWidget->RebuildDynamicSections();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1 && QAStageTimer >= 0.55f)
+        {
+            QATakeShot(TEXT("title_branches"));
+            QAStage = 2;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.25f)
+        {
+            bTitleScreenActive = false;
+            Story->MarkTitleScreenDismissed();
+            // Unlock ALL 4 deductions purely via LEGITIMATE Route-B gameplay flags + real TryDeducePair() (NO raw deduce_* flags!)
+            Story->SetFlag(TEXT("duplex"));
+            Story->SetFlag(TEXT("tape"));
+            Story->SetFlag(TEXT("uv_board"));
+            Story->SetFlag(TEXT("seal"));
+            Story->SetFlag(TEXT("manifest"));
+            Story->SetFlag(TEXT("roster"));
+            Story->SetFlag(TEXT("uv_whale"));
+            Story->SetFlag(TEXT("uv_archive"));
+            Story->SetFlag(TEXT("buoy"));
+            Story->SetFlag(TEXT("shortwave"));
+            Story->SetFlag(TEXT("toy_radio_1066"));
+
+            if (Story->TryDeducePair(TEXT("c_duplex"), TEXT("c_tape")) != TEXT("deduce_1")
+                || Story->TryDeducePair(TEXT("c_board"), TEXT("c_0017")) != TEXT("deduce_2")
+                || Story->TryDeducePair(TEXT("c_nightlamp"), TEXT("c_roster")) != TEXT("deduce_3")
+                || Story->TryDeducePair(TEXT("c_whale"), TEXT("c_uvwhale")) != TEXT("deduce_4"))
+            {
+                QAFail(TEXT("real_route_b_deduce_pairs_failed"));
+                return;
+            }
+            if (!Story->HasFullEvidenceConfrontationUnlocked())
+            {
+                QAFail(TEXT("full_evidence_confrontation_not_unlocked"));
+                return;
+            }
+            Story->CommitArmedDecision(TEXT("officialChannel"));
+            Story->DismissDialogue(true);
+            QASetLockedCam(FVector(0.f, -210.f, 92.f), FVector(0.f, -335.f, 118.f));
+            Story->TriggerInteract(TEXT("window"));
+            bool bFoundHiddenChoice = false;
+            for (const FAftertoneDialogueChoice& Opt : Story->GetActiveDialogue().Choices)
+            {
+                if (Opt.Id == TEXT("confront_full_evidence")) { bFoundHiddenChoice = true; break; }
+            }
+            if (!bFoundHiddenChoice)
+            {
+                QAFail(TEXT("confront_full_evidence_choice_missing_on_window"));
+                return;
+            }
+            HudWidget->RebuildDynamicSections();
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.55f)
+        {
+            const FAftertoneHudRectAuditResult A = HudWidget->AuditVisibleHudOverlaps();
+            UE_LOG(LogTemp, Display, TEXT("[QA_RECT_AUDIT] stage=v33_full_evidence_choice checked=%d overlaps=%d oob=%d rects=%s"),
+                A.CheckedCount, A.OverlapCount, A.OutOfBoundsCount, *A.Summary);
+            if (A.OverlapCount > 0 || A.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("full_evidence_choice_overlap=%d oob=%d"), A.OverlapCount, A.OutOfBoundsCount));
+                return;
+            }
+            QATakeShot(TEXT("full_evidence_choice"));
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.25f)
+        {
+            Story->SelectChoice(TEXT("confront_full_evidence"));
+            if (!Story->HasFlag(TEXT("full_evidence_confronted")))
+            {
+                QAFail(TEXT("confront_full_evidence_did_not_set_flag"));
+                return;
+            }
+            // Trigger Ending 4 (Route B public) to match Route-B legitimate evidence set!
+            Story->CommitArmedDecision(TEXT("relay"));
+            Story->SetFlag(TEXT("publicBroadcast"));
+            Story->CommitArmedDecision(TEXT("depart"));
+            SkipEndingFilm();
+            if (!Story->GetEndingReport().bFullEvidenceVerified)
+            {
+                QAFail(TEXT("ending_report_missing_gold_badge"));
+                return;
+            }
+            HudWidget->RebuildDynamicSections();
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.65f)
+        {
+            QATakeShot(TEXT("ending_gold_badge_branches"));
+            QAPass(TEXT("title_branches=1 real_route_b_deduce_4of4=1 full_evidence_choice=1 full_evidence_confronted=1 gold_badge=1 ending_branches=1 overlap_count=0 oob=0"));
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6 && QAStageTimer >= 0.35f)
+        {
+            QAFinish();
+        }
+        return;
+    }
+
+    // 8. v33_branch_jump_travel: Real cross-map StartTimelineBranchFromUI() OpenLevel chain across ALL 3 divergence jumps!
+    //    In Shipping (which always boots L_Act1_Wangchao), hops to L_Clinic_Awakening first, then chains all 3 jumps:
+    //    L_Clinic_Awakening -> branch_act1_cell (Act1) -> branch_m3_hyd (Medical Lower) -> branch_m4_mag09 (Relay Upper) -> PASS!
+    if (QAScenarioName.Equals(TEXT("v33_branch_jump_travel"), ESearchCase::IgnoreCase))
+    {
+        if (QAStage == 0 && QAStageTimer >= 0.55f)
+        {
+            if (bIsAct1Level && !Story->HasFlag(TEXT("cell")))
+            {
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Clinic_Awakening")));
+                return;
+            }
+            if (bIsClinicLevel)
+            {
+                Story->UnlockEndingInMemoryForQA(TEXT("allhands"));
+                StartTimelineBranchFromUI(TEXT("branch_act1_cell"));
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (bIsAct1Level)
+            {
+                if (Story->GetCurrentRoom() != TEXT("commons") || !Story->GetRoute().IsNone() || !Story->HasFlag(TEXT("tape")) || !Story->HasFlag(TEXT("cell")))
+                {
+                    QAFail(FString::Printf(TEXT("branch_act1_cell_state_bad room=%s route=%s"),
+                        *Story->GetCurrentRoom().ToString(), *Story->GetRoute().ToString()));
+                    return;
+                }
+                StartTimelineBranchFromUI(TEXT("branch_m3_hyd"));
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (bIsMedicalLowerLevel)
+            {
+                if (Story->GetCurrentRoom() != TEXT("pumps") || Story->GetRoute() != TEXT("medical") || !Story->AreAllPumpLeaksFixed())
+                {
+                    QAFail(FString::Printf(TEXT("branch_m3_hyd_state_bad room=%s route=%s leaks=%d"),
+                        *Story->GetCurrentRoom().ToString(), *Story->GetRoute().ToString(), Story->AreAllPumpLeaksFixed() ? 1 : 0));
+                    return;
+                }
+                StartTimelineBranchFromUI(TEXT("branch_m4_mag09"));
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (bIsRelayUpperLevel)
+            {
+                const FAftertoneCircuitState& C = Story->GetCircuitState();
+                if (Story->GetCurrentRoom() != TEXT("archive") || Story->GetRoute() != TEXT("relay")
+                    || !Story->HasFlag(TEXT("circuit")) || !Story->HasFlag(TEXT("seal"))
+                    || !C.bFaultCut || C.BusAssign.Num() < 4 || C.BusAssign[2] != 0 || C.BusAssign[3] != 0)
+                {
+                    QAFail(FString::Printf(TEXT("branch_m4_mag09_state_bad room=%s route=%s faultCut=%d"),
+                        *Story->GetCurrentRoom().ToString(), *Story->GetRoute().ToString(), C.bFaultCut ? 1 : 0));
+                    return;
+                }
+                QAPass(TEXT("branch_act1_cell_travel=1 branch_m3_hyd_travel=1 branch_m4_mag09_travel=1 pwr_knives_seeded=1"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.30f)
         {
             QAFinish();
         }
