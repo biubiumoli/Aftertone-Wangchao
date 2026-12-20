@@ -2,7 +2,7 @@
 
 # 《余响：望潮号 / AFTERTONE: WANGCHAO》
 
-《余响：望潮号》（AFTERTONE: WANGCHAO）是一款基于 Unreal Engine 5.8 制作的第一人称近地轨道声学调查与物理解谜叙事游戏。你将在反复播报“全员撤离”的 420 公里近地轨道空站中醒来，通过听觉辨别假象、操作真实物理机关，并在资源捉襟见肘的孤站里作出无法撤回的抉择，走向 7 种不同的归港结局。
+《余响：望潮号》（AFTERTONE: WANGCHAO）是一款基于 Unreal Engine 5.8 制作的第一人称近地轨道声学调查与物理解谜叙事游戏。你将在反复播报“全员撤离”的 420 公里近地轨道空站中醒来，通过听觉辨别假象、操作真实 3D 物理机关，并在资源捉襟见肘的孤站里作出无法撤回的抉择，走向 7 种不同的归港结局。
 
 ## 故事背景与人物
 
@@ -17,64 +17,62 @@
 - **梁秋与老严**：留守在检修井与苗圃间的保育员梁秋，以及在回压管另一端敲击旧货规灯号的老严。
 - **第七苗圃的六个孩子**：守在白鲸壁画前等待钢门打开的小穗、小南、晏晏、豆子、虾米与阿照。
 
-## 游戏设计理念
+## v3.4.0 核心新特性（v3.1.0 → v3.4.0 三阶段升级）
 
-本作围绕“声学调查、真实物理、稀缺抉择”三条设计主线构建，全站包含 10 座互联舱室、4 条完全不同的分歧路线、完整普通话配音、5 首随舱室与局势变化并自动闪避人声的场景配乐，以及 8 条独立过场短片。
+本作围绕“声学调查、真实物理、稀缺抉择”三条设计主线构建，全站包含 10 座互联舱室、4 条分歧路线、完整普通话配音、5 首自适应场景配乐以及 8 条独立过场短片。本次 `v3.4.0` 完整合入三阶段深度打磨成果：
 
-- **把听觉做成真正的侦探工具**。玩家随时在公开无线电与接触式听诊耳机之间切换，借声音分辨循环广播的换气破绽、隔墙追踪高压蒸汽泄漏点、贴近钢板听取回压管敲击节拍，并用随身录音机记录证据。
-- **用真实物理规律替代找钥匙开门**。站内所有核心关卡均建立在真实物理与工程模型之上，涵盖玻意耳等温气量守恒均压（HYD/04）、48V 直流母线欧姆减载（PWR/06）、航天生保安全混气窗口（ECLSS-07）、双基线无线电测向（RF/17）、实拍国际摩斯光信号应答，以及需要逆轨降高才能追上相位差的开普勒轨道交会（CX-NAV）。
-- **没有两全其美的标准答案**。全站只剩一枚检修电芯、一罐高压储气与一条唯一出站载波。先去低温诊疗室救人还是先去货运升降井取证，把有限空气送给检修井还是第七苗圃，公开事故母盘时是否实时消磁抹去六个孩子的姓名，每一次选择都直接改变人物命运并永久计入跨周目结局图鉴。
+- **商业级四页签设置中心与 Shipping 实效画质管线（v3.2）**：新增画面与显示、四通道音频混音（总音量 / 音乐 / 配音 / 音效）、操控与视角（灵敏度 / 反转 Y / 世界 FOV `75°–100°`，第一人称手部锁定 `58°`）及全键位自由重绑；4 档画质预设（低 / 中 / 高 / 影视）统一通过 `IConsoleManager` 驱动，在 Shipping 包内真实生效并自动持久化至 `Saved/Config/AftertoneUserPrefs.json`。
+- **SIL OFL 开源多字重字体与防叠字 HUD 架构（v3.2）**：全面内置思源黑体（Source Han Sans SC Regular / Bold）与 JetBrains Mono，建立全局 HUD 区域停靠与防遮挡机制，彻底消除 1280×720 与 1600×900 下的文本重叠，并完成全船走廊工业磨损、倒角舱门与苗圃 6 名儿童独立骨架微调。
+- **声学侦探与 3D 实体机台全面实操化（v3.3）**：
+  - **双轨声纹叠合比对仪**：在宿舍开盘磁带机前实时采样广播换气声，支持鼠标直接拖拽与滚轮微调对齐双轨声纹相干度。
+  - **全船舱壁隔墙敲击 180° 声呐**：在全船 4 张地图任意金属舱壁用 `[Q]` 敲击并接收定向生还回波与机械异常回声。
+  - **单电芯实体断电分歧**：潮汐大厅 `PWR-MAIN` 插入唯一一枚检修电芯后，实体电芯滑入槽位，未通电一侧瞬间失电转暗红警报并锁死。
+  - **3D 双缸均压、兆欧表起弧与铜盘石墨拓印**：潮汐泵房 `HYD/04` 实体透明液位管与黄铜模拟指针表盘；货运升降井 `PWR/06` 四接线柱铜母排、兆欧表探针触测蓝白电弧与 3D 物理闸刀；档案库 `00:17` 铅铜盘随拓印进度动态显影石墨齿痕。
+  - **全证深层质询与通关航程回溯**：收齐 4 组矛盾连线并调谐 `106.6 MHz` 轨道求救频率后解锁终局全证质询与金徽章；通关任意结局永久解锁「航程回溯 · 分歧点直达」，一键跳转 3 处关键岔路口补齐 7 重结局。
+- **Win64 跨平台预备、Alt+Tab 焦点保护与高 DPI 稳健性（v3.4）**：补齐 `WmfMedia -> ElectraPlayer` 过场影片双引擎回退与单音轨保护、`FShaderPipelineCache` 管线预热守护、`Alt+Tab` 失焦安全取消物理按住与复焦恢复光标、高刷屏帧率无关输入、高 DPI 缩放适配，以及面向云端 Windows GPU 机器的一键预检 / 打包 / PSO 烘焙 / QA 自动化脚本（`Scripts/win64/` 与 [docs/WINDOWS_CLOUD_BUILD_GUIDE.md](docs/WINDOWS_CLOUD_BUILD_GUIDE.md)）。
 
-## 实机画面一览（v3.1.0 沉浸式交互与电影级光照实拍）
+## 实机画面一览（v3.4.0 实机截取）
 
-![望潮号外环 270° 观景廊实机全景：三层 3D NASA 轨道地球、3D 倒角控制台与实拍磨损雷达碟和潮汛号](docs/screenshots/01_orbital_270_panorama.jpg)
+![潮汐大厅 PWR-MAIN：单检修电芯插入触发对侧失电与冷暖气闸门光影分歧](docs/screenshots/01_v34_distributor_blackout.jpg)
 
-| v3.1.0 · `[V]` 365 nm UV 紫外荧光勘察（白光隐形、紫光显影 00:17 戳记） | v3.1.0 · 潮汐泵房 7.7 s 高压喷汽安全窗与第一人称手部蓄力拧阀 |
+| 轮班宿舍 Q-04 · 双轨声纹叠合比对仪（实时拖拽对齐 + 3D 开盘磁带机） | 潮汐泵房 HYD-04 · 3D 双缸波义耳均压液位管、黄铜压力表与绿灯联锁 |
 | --- | --- |
-| ![365nm UV 紫外荧光勘察](docs/screenshots/12_v31_uv_forensics.jpg) | ![泵房手部拧阀实操](docs/screenshots/13_v31_steam_valve_hand.jpg) |
+| ![双轨声纹叠合比对](docs/screenshots/02_v34_voiceprint_aligner.jpg) | ![HYD/04 3D 双缸均压](docs/screenshots/03_v34_hyd04_twin_cylinders.jpg) |
 
-| v3.1.0 · `MAG/09` 1 kHz 消磁头真实温控过热与 1.2 s 断电保护 | v3.1.0 · `[Tab]` 调查板「00:17 矛盾推演连线」贝塞尔发光连线 |
+| 货运升降井 PWR-06 · 48V 铜母排、兆欧表触测蓝白电弧与 3D 刀闸 | 潮汐泵房高压喷汽 · 7.7 s 周期泄压窗与物理手轮阀门交互 |
 | --- | --- |
-| ![MAG/09 消磁头温控过热](docs/screenshots/14_v31_mag09_thermal.jpg) | ![调查板矛盾推演连线](docs/screenshots/15_v31_deduce_board.jpg) |
+| ![PWR/06 兆欧表电弧与刀闸](docs/screenshots/04_v34_pwr06_megohmmeter_arc.jpg) | ![潮汐泵房高压喷汽阀](docs/screenshots/05_v34_pumps_steam_valve.jpg) |
 
-| UE 5.8 原生 58° 第一人称左手战术工作灯与干爽真皮/平缝工装袖 | 第一人称右手 3/4 拧动阀门实机动作与 MetaHuman RBF 肌肉矫正 |
+| 回收气闸 AX-01 · 第一人称敲击舱壁与 180° 定向接触式拾音声呐 | `[V]` 365 nm 紫外勘察灯 · 显影隐藏货运组转乘单「+6 / 00:17」 |
 | --- | --- |
-| ![第一人称左手战术工作灯](docs/screenshots/09_v23_fp_flashlight.jpg) | ![第一人称右手拧动阀门](docs/screenshots/10_v23_fp_valve_hand.jpg) |
+| ![全船隔墙敲击 180 度声呐](docs/screenshots/06_v34_wall_knock_sonar.jpg) | ![365nm UV 荧光戳记](docs/screenshots/07_v34_uv_forensics_stamp.jpg) |
 
-| 第七苗圃 NPC 活体视线追踪、自然眨眼与语音口型同步 | 声纹档案室 MAG/09 · 倒角百叶控制台、连续贝塞尔线束与满载母带书架 |
+| 第七苗圃 NUR-07 · 紫外光显影儿童星图「六个人一起走」 | 商业级系统设置中心 · 四档画质预设、分辨率、四通道混音与键位重绑 |
 | --- | --- |
-| ![第七苗圃活体视线与口型同步](docs/screenshots/11_v23_npc_living_lookat.jpg) | ![声纹档案室实机画面](docs/screenshots/08_archive_tapedecks.jpg) |
+| ![苗圃儿童星图 UV 线索](docs/screenshots/08_v34_uv_nursery_stars.jpg) | ![商业级四页签设置中心](docs/screenshots/09_v34_settings_center.jpg) |
 
-| 潮汐泵房 · 3D 铆接压力罐、倒角控制台与丝印铸铁信息板 | A2 线 · 红橙体积湍流蒸汽与实拍波纹铁皮维修通风管 |
-| --- | --- |
-| ![潮汐泵房实机画面](docs/screenshots/02_pumps_boilers_plaques.jpg) | ![上层 3D 通风管实机画面](docs/screenshots/05_a2_vent_tunnel.jpg) |
+![低温诊疗室 C-07：4K MetaHuman 岑遥冷眠苏醒与舷窗外近地轨道地球](docs/screenshots/10_v34_cryo_clinic_cenyao.jpg)
 
-| 潮汐大厅 · 全景舷窗外 3D NASA 地球、潮汛号与铆接配电柜 | 实时毛玻璃航天 HUD · COM/02 双工声学控制台与 3D 锻造工牌 |
-| --- | --- |
-| ![潮汐大厅实机画面](docs/screenshots/04_commons_3d_earth.jpg) | ![毛玻璃控制台实机画面](docs/screenshots/07_com02_frosted_hud.jpg) |
+## 下载与游玩（v3.4.0 · macOS Apple Silicon）
 
-## 下载与游玩（v3.1.0 · macOS Apple Silicon）
+当前预编译正式版支持 **Apple Silicon Mac（M1 / M2 / M3 / M4 / M5）**，要求 **macOS 14.0 或更高系统**，解压后约占用 3.0 GB 磁盘空间。Windows 64 位 DX12 / SM6 跨平台配置与云端 GPU 打包脚本已随本版合入 `main`，待后续在真实 Windows GPU 机器上完成实机验证后发布独立 Win64 预编译包。
 
-当前预编译正式版仅支持 Apple Silicon Mac（M1 / M2 / M3 / M4 / M5），要求 macOS 14.0 或更高系统，解压后约占用 2.9 GB 磁盘空间，暂未提供 Intel Mac 与 Windows 预编译版本。
-
-- **itch.io 官方主页（v3.1.0 最新版，推荐直下）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2727292`，约 2.5 GB，免注册直下，亦支持通过 itch 客户端一键安装与增量更新）。
-- **百度网盘国内单文件直连（v3.1.0 最新版，永久有效）**：[**Aftertone_v3.1.0_macOS_arm64.dmg**](https://pan.baidu.com/s/1YJ9Nt0AlP12wBa4tDvB0Lw)（提取码 `9syj`，约 2.6 GB，完整镜像 SHA-256 `20e64940647f9a5afca23081bc93169c9eb2a818587ea9ba04b95fe1ea3908c5`）。
-- **GitHub Releases 官方最新版（v3.1.0，分卷直下 + 1080p 演示视频）**：前往 [**`v3.1.0` Release**](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.1.0) 下载完整 `.dmg` 分卷（`partaa` + `partab`，共约 2.6 GB）及 1080p 新机制实机体验演示视频；完整镜像 `Aftertone_v3.1.0_macOS_arm64.dmg` SHA-256 为 `20e64940647f9a5afca23081bc93169c9eb2a818587ea9ba04b95fe1ea3908c5`。在终端合并分卷并校验：
+- **itch.io 官方主页（v3.4.0 最新版，推荐直下）**：前往 [**biubiugamehit.itch.io/aftertone-wangchao**](https://biubiugamehit.itch.io/aftertone-wangchao) 免费下载完整客户端（Build `#2786764`，免注册直下，支持 itch 客户端 122 MiB 增量热更新）。
+- **GitHub Releases 官方最新版（v3.4.0，1.5 GiB 分卷直下）**：前往 [**`v3.4.0` Release**](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.4.0) 下载完整 `.dmg` 分卷（`partaa` + `partab`，共 2.55 GiB）与 `SHA256SUMS.txt`；完整镜像 `Aftertone_v3.4.0_macOS_arm64.dmg` SHA-256 为 `762b826275fecfd0c5a49bde4cb2e76da43a1facf114fa568a6376a4cc084006`。在终端合并分卷并校验：
 
 ```bash
-cat Aftertone_v3.1.0_macOS_arm64.dmg.part* > Aftertone_v3.1.0_macOS_arm64.dmg
+cat Aftertone_v3.4.0_macOS_arm64.dmg.part* > Aftertone_v3.4.0_macOS_arm64.dmg
 shasum -a 256 -c SHA256SUMS.txt
 ```
-- **版本分支与历史镜像留档**：
-  - `v3.1.0` 代码与脚本对应 [`release/v3.1.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v3.1.0) 分支与 [`v3.1.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.1.0)（完整 `.dmg` SHA-256 `20e64940647f9a5afca23081bc93169c9eb2a818587ea9ba04b95fe1ea3908c5`，约 2.6 GB）。
-  - `v2.3.2` 代码与脚本对应 [`release/v2.3.2`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.2) 分支与 [`v2.3.2` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.2)（本地 `.dmg` 镜像 SHA-256 `af3a310e4a2e070a7ae73338e6e5187db4047d32500aa3c18ef990d7d6b0682f`，约 2.5 GB）。
-  - `v2.3.1` 代码与脚本对应 [`release/v2.3.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.1) 分支与 [`v2.3.1` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.1)（本地 `.dmg` 镜像 SHA-256 `bf6abe0d2f57f7c55935d7dafad33eb7ecdcc65acedc066254e00da245a9b33f`，约 2.5 GB）。
-  - `v2.3.0` 代码与脚本对应 [`release/v2.3.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.3.0) 分支与 [`v2.3.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.3.0)（本地 `.dmg` 镜像 SHA-256 `dc2e756847bffddda0466e739b9cf30aa4dd45d70d25aa9b8c06b9e2e54fc772`，约 2.5 GB）。
-  - `v2.2.0` 代码与脚本对应 [`release/v2.2.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.2.0) 分支与 [`v2.2.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v2.2.0)（本地 `.dmg` 镜像 SHA-256 `deb59f194265dba1217f223ec1e68fbc9b1ba6aa59021f694e10a2e4bf4af61a`，2.47 GiB）。
-  - `v2.1.0` 代码与文档保留在 [`release/v2.1.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.1.0) 分支（国内百度网盘 `v2.1.0` 留档镜像 [**Aftertone_v2.1.0_macOS_arm64.dmg**](https://pan.baidu.com/s/1pqmfvM74IAUSnX8n7ZNQOQ)，提取码 `q5w4`，SHA-256 `b0e82908ff16c8ab455d1c446a6682bc017d97723f6b191cd01673f5b592cace`）。
-  - `v2.0.1` 代码与文档保留在 [`release/v2.0.1`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v2.0.1) 分支（Google Drive 旧版 `v2.0.1` 镜像 [`Aftertone_v2.0.1_macOS_arm64.dmg`](https://drive.google.com/file/d/1vPvDvmHmjrnfjxrbIeLtKGbrO7m6koh4/view?usp=sharing)）。
 
-1. 解压 zip 包或双击挂载 `.dmg` 镜像，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 Applications 文件夹。
+- **版本分支与历史镜像留档**：
+  - `v3.4.0`（当前最新）：对应 `main` 分支与 [`v3.4.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.4.0)（完整 `.dmg` SHA-256 `762b826275fecfd0c5a49bde4cb2e76da43a1facf114fa568a6376a4cc084006`，2.55 GiB；详见 [docs/RELEASE_NOTES_v3.4.0.md](docs/RELEASE_NOTES_v3.4.0.md)）。
+  - `v3.1.0`：对应 [`release/v3.1.0`](https://github.com/biubiumoli/Aftertone-Wangchao/tree/release/v3.1.0) 分支与 [`v3.1.0` Release](https://github.com/biubiumoli/Aftertone-Wangchao/releases/tag/v3.1.0)（含百度网盘 `v3.1.0` 历史归档镜像，完整 `.dmg` SHA-256 `20e64940647f9a5afca23081bc93169c9eb2a818587ea9ba04b95fe1ea3908c5`）。
+  - `v2.3.2` / `v2.3.1` / `v2.3.0` / `v2.2.0` / `v2.1.0` / `v2.0.1`：均完整保留于对应 `release/v*` 分支与历史 GitHub Releases。
+
+安装步骤：
+
+1. 解压 zip 包或双击挂载 `.dmg` 镜像，将里面的 `Aftertone.app`（系统显示名「余响：望潮号」）拖入 `Applications` 文件夹。
 2. 因个人免费开源作品未使用付费 Apple Developer 账号公证，首次双击若提示无法验证开发者或文件已损坏，请在终端执行一次以下命令解除隔离属性，随后直接双击即可进入游戏。
 
 ```bash
@@ -85,38 +83,39 @@ xattr -cr /Applications/Aftertone.app
 
 ## 基础键位与全路线通关手册
 
-| 按键 | 功能 |
+所有常用功能键均可在游戏内「系统设置中心 → 04 键位绑定」自由重绑：
+
+| 默认按键 | 功能 |
 | --- | --- |
-| W / A / S / D | 移动 |
-| 鼠标 / 触控板 / 方向键 ← → ↑ ↓ | 转动视角（检视物件时旋转物件） |
+| W / A / S / D | 移动（声纹比对 / 铜盘拓印 / 收音机界面微调） |
+| 鼠标 / 触控板 / 滚轮 | 转动视角、检视物件旋转、声纹拖拽与调频微调 |
 | E | 交互、推进对话或长按蓄力操作阀门 / 绞盘 / 断路器 |
-| Q / 鼠标右键 | 切换公开无线电与接触式听诊耳机（含 180° 声学雷达） |
-| F | 开关左手白光战术工作灯（HUD 同步显示 `◆ 灯开 / ◇ 灯关`） |
-| V | 开关 365 nm UV 紫外荧光勘察灯（扫出全船 6 处隐形荧光线索） |
-| R / G | 开关录音红灯 / 举起检视旧工牌 |
+| Q / 鼠标右键 | 切换公开无线电与接触式听诊耳机（含敲击舱壁 180° 声呐） |
+| F / V | 开关左手白光战术工作灯 / 365 nm UV 紫外勘察灯 |
+| R / G | 开关录音笔采样 / 举起检视旧工牌 |
 | H | 切换极简纯净 HUD 模式 |
-| C / Z | 蹲下 / 拉近镜头 |
+| C / Z | 下蹲 / 专注推镜观察 |
 | Tab | 打开四页调查板（核查物证 / 声纹册 / 归港档案 / 矛盾连线） |
-| F5 / F9 | 快速保存 / 快速读取存档 |
-| Esc | 关闭当前控制台或打开暂停 / 四档画质预设菜单 |
+| F5 / F9 | 快速保存 / 快速读取存档（Save v5） |
+| Esc | 关闭当前控制台或打开暂停 / 系统设置中心 |
 
-遇到解谜瓶颈或希望收齐全部 7 重结局，可查阅完整中文攻略 [**《余响：望潮号》全路线与 7 结局通关手册**](docs/WALKTHROUGH_CN.md)。
+遇到解谜瓶颈或希望收齐全部 7 重结局与全证金徽章，可查阅完整中文攻略 [**《余响：望潮号》全路线与 7 结局通关手册**](docs/WALKTHROUGH_CN.md)。
 
-## 开源仓库结构与构建说明
+## 开源仓库结构与跨平台构建说明
 
-本仓库公开全部游戏 C++ 逻辑、Slate 工业界面、物理机关系统、工程配置，以及 Blender 建模、UE 自动化装配与音频合成脚本。受 Epic 协议与 AI 影像分发边界约束，仓库不包含 MetaHuman 原始资产与过场视频文件，详见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+本仓库公开全部游戏 C++ 逻辑、Slate 工业界面、物理机关系统、工程配置、Win64 云端构建脚手架，以及 Blender 建模、UE 自动化装配与音频合成脚本。受 Epic 协议与 AI 影像分发边界约束，仓库不包含 MetaHuman 原始资产与过场视频文件，详见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 
 ```text
-AftertoneUE.uproject        UE 5.8 工程清单
-Source/AftertoneUE/         全部 C++ 游戏源码（角色、叙事子系统、物理机关、Slate HUD、自适应 BGM）
-Config/                     渲染、输入（含 macOS 触控板兼容配置）与打包设置
-Scripts/                    Blender 场景/道具建模、贴图/铭牌生成、Qwen3-TTS 配音、BGM 合成与 UE 自动化装配脚本
-Build/Mac/Resources/        macOS Info.plist 模板与定制应用图标 Asset Catalog
-docs/                       玩家通关手册与实机展示图
+AftertoneUE.uproject             UE 5.8 工程与跨平台插件清单
+Source/AftertoneUE/              全部 C++ 游戏源码（角色、叙事子系统、设置持久化、物理机关、Slate HUD、自适应 BGM）
+Config/                          跨平台渲染、输入与 Win64 DX12/SM6 + PSO 配置（Config/Windows/WindowsEngine.ini）
+Scripts/                         Blender 建模、材质贴图、音频合成、UE 自动化装配与 Win64 云端出包/PSO/QA 脚本（Scripts/win64/）
+Build/Mac/Resources/             macOS Info.plist 模板与定制应用图标 Asset Catalog
+docs/                            玩家通关手册、版本发布说明、Win64 云端构建指南与 v3.4.0 实机展示图
 ```
 
-开发者如需从源码编译，可安装 Unreal Engine 5.8 与对应版本的 Xcode（macOS）或 Visual Studio 2022（Windows），打开 `AftertoneUE.uproject` 后即可编译 `Source/AftertoneUE/` 模块进行阅读或二次开发。源码与配置未依赖 macOS 专属 API，具备移植至 Windows 的代码基础，但在编辑器内运行完整带角色的关卡时需自行导入或替换角色资产。
+开发者可在 macOS（Xcode + UE 5.8）或 Windows（Visual Studio 2022 + UE 5.8，参考 [docs/WINDOWS_CLOUD_BUILD_GUIDE.md](docs/WINDOWS_CLOUD_BUILD_GUIDE.md)）打开 `AftertoneUE.uproject` 编译 `Source/AftertoneUE/` 模块；运行完整带角色关卡时需自行导入或替换角色与媒体资产。
 
 ## 许可协议与合规声明
 
-本仓库原创源码、配置、脚本与文档采用 Apache License 2.0 协议开源，完整条款见 [LICENSE](LICENSE)。概念封面图、预编译成品包内的 Unreal Engine 5.8 与 MetaHuman 运行时组件、Poly Haven（CC0 1.0）实拍 PBR 与 3D 模型、NASA Visible Earth（公有领域）地球纹理、Google Droid Sans Fallback（Apache-2.0）中文字体、本地 Qwen3-TTS（Apache-2.0）合成配音以及 AI 辅助生成的过场短片，详细授权边界与非商业试玩声明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+本仓库原创源码、配置、脚本与文档采用 Apache License 2.0 协议开源，完整条款见 [LICENSE](LICENSE)。预编译成品包内嵌 SIL OFL 1.1 开源字体（Source Han Sans SC、JetBrains Mono）、Google Droid Sans Fallback（Apache-2.0）、Poly Haven（CC0 1.0）实拍 PBR 与 3D 模型、NASA Visible Earth（公有领域）地球纹理、Unreal Engine 5.8 与 MetaHuman 运行时组件、本地 Qwen3-TTS（Apache-2.0）合成配音以及 AI 辅助生成的过场短片，详细授权边界与非商业试玩声明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
