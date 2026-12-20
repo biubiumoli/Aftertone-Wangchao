@@ -23,6 +23,7 @@ import sys
 REPO = str(Path(__file__).resolve().parent.parent)
 SRC_DIR = os.path.join(REPO, "Source", "AftertoneUE")
 EN_JSON = os.path.join(REPO, "Content", "Localization", "en.json")
+CINEMA_SUBS_JSON = os.path.join(REPO, "Content", "Localization", "cinema_subtitles.json")
 
 CJK_RE = re.compile(r'[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]')
 # Only genuine CJK ideographs trigger extraction (fullwidth punctuation alone without ideographs like "｜" or "·" is checked carefully)
@@ -172,6 +173,33 @@ def extract_all_strings():
                         'specs': PRINTF_SPEC_RE.findall(val),
                         'batch': batch,
                     }
+
+    # v4.0 C2: Also include every canonical Chinese subtitle cue & title card string from cinema_subtitles.json!
+    if os.path.exists(CINEMA_SUBS_JSON):
+        with open(CINEMA_SUBS_JSON, 'r', encoding='utf-8') as f:
+            cdata = json.load(f)
+        for fid, fmeta in cdata.items():
+            tc = fmeta.get('title_card', {})
+            for fld in ('kicker', 'main_title', 'subtitle'):
+                val = tc.get(fld, '')
+                if val and val not in EXACT_SKIP and (IDEO_RE.search(val) or val in PUNCT_KEYS_KEEP):
+                    if val not in found:
+                        found[val] = {
+                            'first_loc': f'cinema_subtitles.json:{fid}.title_card.{fld}',
+                            'has_printf': False,
+                            'specs': [],
+                            'batch': 'batch7_cinema_subtitles',
+                        }
+            for idx, cue in enumerate(fmeta.get('cues', [])):
+                val = cue.get('text', '')
+                if val and val not in EXACT_SKIP and (IDEO_RE.search(val) or val in PUNCT_KEYS_KEEP):
+                    if val not in found:
+                        found[val] = {
+                            'first_loc': f'cinema_subtitles.json:{fid}.cue[{idx}]',
+                            'has_printf': False,
+                            'specs': [],
+                            'batch': 'batch7_cinema_subtitles',
+                        }
     return found
 
 def cmd_extract(out_dir: str):

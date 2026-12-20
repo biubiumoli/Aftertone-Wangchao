@@ -21,6 +21,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Sound/SoundBase.h"
 #include "UnrealClient.h"
 
 void AAftertoneClinicCharacter::InitQAScenarioIfRequested()
@@ -3480,6 +3481,331 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 QAFinish();
             }
             return;
+        }
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // v4.0 C2: Expressive Audio, 3-Track Synced Cinema Isolation & Live Bilingual
+    // Cinema Subtitles / Title Cards Audit (Dev & Shipping, 720p 122% & 900p!)
+    // -------------------------------------------------------------------------
+    if (QAScenarioName == TEXT("v40_c2_audio_cinema_audit"))
+    {
+        if (!Story || !HudWidget.IsValid())
+        {
+            QAFail(TEXT("missing_story_or_hud"));
+            return;
+        }
+        if (QATotalTimer > 75.0f)
+        {
+            QAFail(FString::Printf(TEXT("c2_cinema_audit_timeout_stage_%d"), QAStage));
+            return;
+        }
+
+        auto VerifyVolumeIsolation = [&](const TCHAR* Tag) -> bool
+        {
+            // Restore Master=1.0, test BGM=0 / Voice=1 / SFX=0.5 -> BGM=1 / Voice=0 / SFX=0.25 -> restore
+            SetAudioVolumeChannel(0, 1.0f, false);
+            SetAudioVolumeChannel(1, 0.0f, false);
+            SetAudioVolumeChannel(2, 1.0f, false);
+            SetAudioVolumeChannel(3, 0.5f, false);
+            const float BgmA = GetCinemaBgmEffectiveVolume();
+            const float VoA  = GetCinemaVoEffectiveVolume();
+            const float SfxA = GetCinemaSfxEffectiveVolume();
+            if (BgmA > 0.002f || VoA < 0.98f || FMath::Abs(SfxA - 0.50f) > 0.03f)
+            {
+                QAFail(FString::Printf(TEXT("%s_iso_A_fail bgm=%.3f vo=%.3f sfx=%.3f"), Tag, BgmA, VoA, SfxA));
+                return false;
+            }
+
+            SetAudioVolumeChannel(1, 1.0f, false);
+            SetAudioVolumeChannel(2, 0.0f, false);
+            SetAudioVolumeChannel(3, 0.25f, false);
+            const float BgmB = GetCinemaBgmEffectiveVolume();
+            const float VoB  = GetCinemaVoEffectiveVolume();
+            const float SfxB = GetCinemaSfxEffectiveVolume();
+            if (BgmB < 0.98f || VoB > 0.002f || FMath::Abs(SfxB - 0.25f) > 0.03f)
+            {
+                QAFail(FString::Printf(TEXT("%s_iso_B_fail bgm=%.3f vo=%.3f sfx=%.3f"), Tag, BgmB, VoB, SfxB));
+                return false;
+            }
+
+            SetAudioVolumeChannel(1, 0.8f, false);
+            SetAudioVolumeChannel(2, 1.0f, false);
+            SetAudioVolumeChannel(3, 0.9f, false);
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_AUDIO] %s volume_isolation PASS (A: bgm=%.2f vo=%.2f sfx=%.2f | B: bgm=%.2f vo=%.2f sfx=%.2f)"),
+                Tag, BgmA, VoA, SfxA, BgmB, VoB, SfxB);
+            return true;
+        };
+
+        auto AuditFilmFrame = [&](const TCHAR* StageTag, bool bExpectEnglish, int32 MinRects) -> bool
+        {
+            const FAftertoneHudRectAuditResult RA = HudWidget->AuditVisibleHudOverlaps();
+            const FAftertoneCjkAuditResult CA = HudWidget->AuditVisibleCjkLeaks();
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_CINEMA] stage=%s lang=%s rect_checked=%d overlaps=%d oob=%d cjk_widgets=%d cjk_leaks=%d | %s"),
+                StageTag, bExpectEnglish ? TEXT("en") : TEXT("zh-CN"),
+                RA.CheckedCount, RA.OverlapCount, RA.OutOfBoundsCount,
+                CA.CheckedWidgets, CA.LeakedCount, *RA.Summary);
+            if (RA.CheckedCount < MinRects)
+            {
+                QAFail(FString::Printf(TEXT("%s_too_few_rects_%d_lt_%d"), StageTag, RA.CheckedCount, MinRects));
+                return false;
+            }
+            if (RA.OverlapCount > 0 || RA.OutOfBoundsCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("%s_layout_fail overlap=%d oob=%d detail=%s"), StageTag, RA.OverlapCount, RA.OutOfBoundsCount, *RA.Summary));
+                return false;
+            }
+            if (CA.CheckedWidgets <= 0)
+            {
+                QAFail(FString::Printf(TEXT("%s_zero_widgets"), StageTag));
+                return false;
+            }
+            if (bExpectEnglish && CA.LeakedCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("%s_en_cjk_leak count=%d detail=%s"), StageTag, CA.LeakedCount, *CA.Summary));
+                return false;
+            }
+            if (!bExpectEnglish && CA.LeakedCount <= 0)
+            {
+                QAFail(FString::Printf(TEXT("%s_zh_no_cjk_rendered"), StageTag));
+                return false;
+            }
+            return true;
+        };
+
+        if (QAStage == 0 && QAStageTimer >= 0.40f)
+        {
+            // 1) Verify all 8 films x 3 split WAV tracks (24/24) load cleanly with matching durations,
+            //    and cinema_subtitles.json loads all 8 films!
+            if (!FAftertoneLoc::EnsureLoaded(true))
+            {
+                QAFail(TEXT("en_json_load_failed"));
+                return;
+            }
+            if (!FAftertoneLoc::EnsureCinemaSubtitlesLoaded(true))
+            {
+                QAFail(TEXT("cinema_subtitles_json_load_failed"));
+                return;
+            }
+            static const TCHAR* FilmIds[8] = {
+                TEXT("intro"), TEXT("allhands"), TEXT("lifeline"), TEXT("nursery"),
+                TEXT("public"), TEXT("redacted"), TEXT("ferrynursery"), TEXT("ferrywell")
+            };
+            float MaxDurDelta = 0.f;
+            for (const TCHAR* Fid : FilmIds)
+            {
+                USoundBase* Bgm = LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s_bgm"), Fid));
+                USoundBase* Sfx = LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s_sfx"), Fid));
+                USoundBase* Vo  = LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/Audio/Cinema/cinema_%s_vo"), Fid));
+                if (!Bgm || !Sfx || !Vo)
+                {
+                    QAFail(FString::Printf(TEXT("missing_split_cinema_track_%s bgm=%d sfx=%d vo=%d"),
+                        Fid, Bgm ? 1 : 0, Sfx ? 1 : 0, Vo ? 1 : 0));
+                    return;
+                }
+                const float DBgm = Bgm->GetDuration();
+                const float DSfx = Sfx->GetDuration();
+                const float DVo  = Vo->GetDuration();
+                const float Delta = FMath::Max(FMath::Abs(DBgm - DSfx), FMath::Abs(DBgm - DVo));
+                MaxDurDelta = FMath::Max(MaxDurDelta, Delta);
+                if (DBgm < 15.0f || Delta > 0.12f)
+                {
+                    QAFail(FString::Printf(TEXT("cinema_track_duration_mismatch_%s bgm=%.3f sfx=%.3f vo=%.3f"), Fid, DBgm, DSfx, DVo));
+                    return;
+                }
+                const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(Fid);
+                if (!Meta || Meta->Cues.Num() < 3 || Meta->TitleCard.MainTitle.IsEmpty())
+                {
+                    QAFail(FString::Printf(TEXT("cinema_subtitle_meta_invalid_%s"), Fid));
+                    return;
+                }
+            }
+            QAAuxF = MaxDurDelta;
+            UE_LOG(LogTemp, Display, TEXT("[QA_C2_AUDIO] All 24/24 split cinema tracks & 8/8 subtitle timelines verified (max_dur_delta=%.4fs)"), MaxDurDelta);
+
+            // Enable 122% large subtitles when running at <= 720p height to stress-test worst-case bounds!
+            int32 VX = 1600, VY = 900;
+            if (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport)
+            {
+                const FIntPoint Sz = GEngine->GameViewport->Viewport->GetSizeXY();
+                VX = Sz.X; VY = Sz.Y;
+            }
+            SetSubtitleSizeMode((VY <= 760) ? 1 : 0);
+
+            // Start intro film in zh-CN first
+            SetLanguage(TEXT("zh-CN"), false);
+            StartNewGameWithIntro();
+            QAStage = 1;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 1)
+        {
+            if (GetCinemaLoadedSplitTrackMask() == 7 && QAStageTimer >= 0.35f)
+            {
+                if (!VerifyVolumeIsolation(TEXT("intro"))) return;
+                const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("intro"));
+                const float CueT = (Meta && Meta->Cues.Num() >= 2) ? (Meta->Cues[1].StartSec + 0.6f) : 3.5f;
+                SetCinemaDebugTimeOverride(CueT);
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStageTimer > 12.0f)
+            {
+                QAFail(FString::Printf(TEXT("intro_media_open_timeout mask=%d"), GetCinemaLoadedSplitTrackMask()));
+                return;
+            }
+        }
+        else if (QAStage == 2 && QAStageTimer >= 0.40f)
+        {
+            if (!AuditFilmFrame(TEXT("01_c2_intro_sub_zh"), false, 4)) return;
+            QATakeShot(TEXT("01_c2_intro_sub_zh"));
+            QAStage = 20;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 20 && QAStageTimer >= 0.22f)
+        {
+            SetLanguage(TEXT("en"), false);
+            QAStage = 3;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 3 && QAStageTimer >= 0.40f)
+        {
+            if (!AuditFilmFrame(TEXT("02_c2_intro_sub_en"), true, 4)) return;
+            QATakeShot(TEXT("02_c2_intro_sub_en"));
+            QAStage = 30;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 30 && QAStageTimer >= 0.22f)
+        {
+            const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("intro"));
+            const float TitleT = Meta ? (Meta->TitleCard.StartSec + 1.5f) : 42.0f;
+            SetCinemaDebugTimeOverride(TitleT);
+            QAStage = 4;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 4 && QAStageTimer >= 0.40f)
+        {
+            if (!AuditFilmFrame(TEXT("03_c2_intro_titlecard_en"), true, 6)) return;
+            QATakeShot(TEXT("03_c2_intro_titlecard_en"));
+            QAStage = 40;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 40 && QAStageTimer >= 0.22f)
+        {
+            SetLanguage(TEXT("zh-CN"), false);
+            QAStage = 5;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 5 && QAStageTimer >= 0.40f)
+        {
+            if (!AuditFilmFrame(TEXT("04_c2_intro_titlecard_zh"), false, 6)) return;
+            QATakeShot(TEXT("04_c2_intro_titlecard_zh"));
+            QAStage = 50;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 50 && QAStageTimer >= 0.22f)
+        {
+            SkipIntroFilm();
+            if (IsIntroFilmPlaying() || GetCinemaLoadedSplitTrackMask() != 0)
+            {
+                QAFail(TEXT("intro_skip_cleanup_failed"));
+                return;
+            }
+            // Now trigger Ending Film ("public") with bPlayingFilm=true!
+            Story->ResetNewVoyage();
+            Story->CommitArmedDecision(TEXT("relay"));
+            Story->SetFlag(TEXT("publicBroadcast"));
+            Story->CommitArmedDecision(TEXT("depart"));
+            HudWidget->RebuildDynamicSections();
+            QAStage = 6;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 6)
+        {
+            if (GetCinemaLoadedSplitTrackMask() == 7 && Story->GetEndingReport().bPlayingFilm && QAStageTimer >= 0.35f)
+            {
+                if (!VerifyVolumeIsolation(TEXT("ending_public"))) return;
+                const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("public"));
+                const float CueT = (Meta && Meta->Cues.Num() >= 1) ? (Meta->Cues[0].StartSec + 0.8f) : 2.0f;
+                SetCinemaDebugTimeOverride(CueT);
+                QAStage = 7;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStageTimer > 12.0f)
+            {
+                QAFail(FString::Printf(TEXT("ending_public_media_open_timeout mask=%d playing=%d"),
+                    GetCinemaLoadedSplitTrackMask(), Story->GetEndingReport().bPlayingFilm ? 1 : 0));
+                return;
+            }
+        }
+        else if (QAStage == 7 && QAStageTimer >= 0.40f)
+        {
+            if (!AuditFilmFrame(TEXT("05_c2_ending_public_sub_zh"), false, 4)) return;
+            QATakeShot(TEXT("05_c2_ending_public_sub_zh"));
+            QAStage = 70;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 70 && QAStageTimer >= 0.22f)
+        {
+            SetLanguage(TEXT("en"), false);
+            QAStage = 8;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 8 && QAStageTimer >= 0.40f)
+        {
+            if (!AuditFilmFrame(TEXT("06_c2_ending_public_sub_en"), true, 4)) return;
+            QATakeShot(TEXT("06_c2_ending_public_sub_en"));
+            QAStage = 80;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 80 && QAStageTimer >= 0.22f)
+        {
+            const FAftertoneCinemaTrackMeta* Meta = FAftertoneLoc::GetCinemaTrackMeta(TEXT("public"));
+            const float TitleT = Meta ? (Meta->TitleCard.StartSec + 1.5f) : 33.0f;
+            SetCinemaDebugTimeOverride(TitleT);
+            QAStage = 9;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 9 && QAStageTimer >= 0.40f)
+        {
+            if (!AuditFilmFrame(TEXT("07_c2_ending_public_titlecard_en"), true, 6)) return;
+            QATakeShot(TEXT("07_c2_ending_public_titlecard_en"));
+            QAStage = 90;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 90 && QAStageTimer >= 0.22f)
+        {
+            SkipEndingFilm();
+            if (Story->GetEndingReport().bPlayingFilm || GetCinemaLoadedSplitTrackMask() != 0)
+            {
+                QAFail(TEXT("ending_skip_cleanup_failed"));
+                return;
+            }
+            HudWidget->RebuildDynamicSections();
+            QAStage = 10;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 10 && QAStageTimer >= 0.40f)
+        {
+            const FAftertoneHudRectAuditResult RA = HudWidget->AuditVisibleHudOverlaps();
+            const FAftertoneCjkAuditResult CA = HudWidget->AuditVisibleCjkLeaks();
+            if (RA.CheckedCount < 4 || RA.OverlapCount > 0 || RA.OutOfBoundsCount > 0 || CA.LeakedCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("08_arrival_fail checked=%d overlap=%d oob=%d leaks=%d"),
+                    RA.CheckedCount, RA.OverlapCount, RA.OutOfBoundsCount, CA.LeakedCount));
+                return;
+            }
+            QATakeShot(TEXT("08_c2_ending_public_arrival_en"));
+            QAPass(FString::Printf(
+                TEXT("split_tracks=24/24 max_dur_delta=%.4fs iso_intro=1 iso_ending=1 bplayingfilm_hard_rects=1 overlap=0 oob=0 cjk_leaks=0 sub_hotswitch=1 titlecard_en_clean=1"),
+                QAAuxF));
+            QAStage = 11;
+            QAStageTimer = 0.f;
+        }
+        else if (QAStage == 11 && QAStageTimer >= 0.30f)
+        {
+            QAFinish();
         }
         return;
     }

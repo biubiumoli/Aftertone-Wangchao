@@ -499,3 +499,127 @@ bool FAftertoneLoc::IsAllowedCjkInEnglishMode(const FString& Text)
     // Only the explicit language-selector button label ("简体中文") is permitted to display CJK in English mode.
     return Trimmed == TEXT("简体中文") || Trimmed == TEXT("● 简体中文") || Trimmed == TEXT("语言 / Language");
 }
+
+namespace
+{
+    TMap<FString, FAftertoneCinemaTrackMeta> GCinemaSubtitleTracks;
+    bool bGCinemaSubtitlesLoaded = false;
+}
+
+FString FAftertoneLoc::GetCinemaSubtitlesFilePath()
+{
+    return FPaths::ConvertRelativePathToFull(
+        FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Localization"), TEXT("cinema_subtitles.json")));
+}
+
+bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
+{
+    if (bGCinemaSubtitlesLoaded && !bForceReload)
+    {
+        return GCinemaSubtitleTracks.Num() > 0;
+    }
+    bGCinemaSubtitlesLoaded = true;
+    GCinemaSubtitleTracks.Empty();
+
+    const FString Path = GetCinemaSubtitlesFilePath();
+    FString RawJson;
+    if (!FFileHelper::LoadFileToString(RawJson, *Path))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[AftertoneLoc] cinema_subtitles.json not found at %s"), *Path);
+        return false;
+    }
+
+    TSharedPtr<FJsonObject> RootObj;
+    const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(RawJson);
+    if (!FJsonSerializer::Deserialize(Reader, RootObj) || !RootObj.IsValid())
+    {
+        UE_LOG(LogTemp, Error, TEXT("[AftertoneLoc] Failed to parse cinema_subtitles.json at %s"), *Path);
+        return false;
+    }
+
+    for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : RootObj->Values)
+    {
+        if (!Pair.Value.IsValid() || Pair.Value->Type != EJson::Object) continue;
+        const TSharedPtr<FJsonObject> FilmObj = Pair.Value->AsObject();
+        if (!FilmObj.IsValid()) continue;
+
+        FAftertoneCinemaTrackMeta Meta;
+        Meta.FilmId = Pair.Key;
+        Meta.DurationSec = static_cast<float>(FilmObj->GetNumberField(TEXT("duration_sec")));
+
+        if (FilmObj->HasTypedField<EJson::Object>(TEXT("title_card")))
+        {
+            const TSharedPtr<FJsonObject> TcObj = FilmObj->GetObjectField(TEXT("title_card"));
+            if (TcObj.IsValid())
+            {
+                Meta.TitleCard.StartSec = static_cast<float>(TcObj->GetNumberField(TEXT("start_sec")));
+                Meta.TitleCard.EndSec = static_cast<float>(TcObj->GetNumberField(TEXT("end_sec")));
+                TcObj->TryGetStringField(TEXT("kicker"), Meta.TitleCard.Kicker);
+                TcObj->TryGetStringField(TEXT("main_title"), Meta.TitleCard.MainTitle);
+                TcObj->TryGetStringField(TEXT("subtitle"), Meta.TitleCard.Subtitle);
+            }
+        }
+
+        const TArray<TSharedPtr<FJsonValue>>* CuesArr = nullptr;
+        if (FilmObj->TryGetArrayField(TEXT("cues"), CuesArr) && CuesArr)
+        {
+            for (const TSharedPtr<FJsonValue>& CueVal : *CuesArr)
+            {
+                if (!CueVal.IsValid() || CueVal->Type != EJson::Object) continue;
+                const TSharedPtr<FJsonObject> CueObj = CueVal->AsObject();
+                if (!CueObj.IsValid()) continue;
+                FAftertoneCinemaSubtitleCue Cue;
+                Cue.StartSec = static_cast<float>(CueObj->GetNumberField(TEXT("start_sec")));
+                Cue.EndSec = static_cast<float>(CueObj->GetNumberField(TEXT("end_sec")));
+                CueObj->TryGetStringField(TEXT("style"), Cue.Style);
+                CueObj->TryGetStringField(TEXT("text"), Cue.Text);
+                if (!Cue.Text.IsEmpty() && Cue.EndSec > Cue.StartSec)
+                {
+                    Meta.Cues.Add(MoveTemp(Cue));
+                }
+            }
+        }
+
+        GCinemaSubtitleTracks.Add(Pair.Key, MoveTemp(Meta));
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("[AftertoneLoc] Loaded %d cinema subtitle tracks from %s"), GCinemaSubtitleTracks.Num(), *Path);
+    return GCinemaSubtitleTracks.Num() > 0;
+}
+
+const FAftertoneCinemaTrackMeta* FAftertoneLoc::GetCinemaTrackMeta(const FString& FilmId)
+{
+    if (FilmId.IsEmpty()) return nullptr;
+    EnsureCinemaSubtitlesLoaded(false);
+    return GCinemaSubtitleTracks.Find(FilmId);
+}
+
+bool FAftertoneLoc::GetActiveCinemaSubtitle(const FString& FilmId, float TimeSec, FAftertoneCinemaSubtitleCue& OutCue)
+{
+    const FAftertoneCinemaTrackMeta* Meta = GetCinemaTrackMeta(FilmId);
+    if (!Meta) return false;
+    for (const FAftertoneCinemaSubtitleCue& Cue : Meta->Cues)
+    {
+        if (TimeSec >= Cue.StartSec && TimeSec <= Cue.EndSec)
+        {
+            OutCue = Cue;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FAftertoneLoc::GetActiveCinemaTitleCard(const FString& FilmId, float TimeSec, FAftertoneCinemaTitleCard& OutCard, float& OutAlpha)
+{
+    const FAftertoneCinemaTrackMeta* Meta = GetCinemaTrackMeta(FilmId);
+    if (!Meta) return false;
+    const FAftertoneCinemaTitleCard& TC = Meta->TitleCard;
+    if (TC.EndSec <= TC.StartSec || TC.MainTitle.IsEmpty()) return false;
+    if (TimeSec < TC.StartSec || TimeSec > TC.EndSec) return false;
+
+    const float FadeIn = FMath::Clamp((TimeSec - TC.StartSec) / 0.55f, 0.f, 1.f);
+    const float FadeOut = FMath::Clamp((TC.EndSec - TimeSec) / 0.70f, 0.f, 1.f);
+    OutCard = TC;
+    OutAlpha = FMath::Clamp(FMath::Min(FadeIn, FadeOut), 0.f, 1.f);
+    return true;
+}

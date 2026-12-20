@@ -1619,8 +1619,10 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
     Collect(TEXT("Pressure"), PressureCardWidget);
     Collect(TEXT("Circuit"), CircuitCardWidget);
 
-    // v3.3: Also audit Title & Ending Timeline Branch Strip container bounds and 3 branch button rects!
+    // v3.3 / v4.0 C2: Audit Title, Ending Arrival & active Cinema Film (bPlayingFilm / bIntroFilmPlaying) rects!
     const bool bInTitle = CharacterPtr.IsValid() && CharacterPtr->IsTitleScreenActive();
+    const bool bInIntroFilm = CharacterPtr.IsValid() && CharacterPtr->IsIntroFilmPlaying();
+    const bool bInEndingFilm = StoryPtr.IsValid() && StoryPtr->IsEndingActive() && StoryPtr->GetEndingReport().bPlayingFilm;
     const bool bInEnding = StoryPtr.IsValid() && StoryPtr->IsEndingActive() && !StoryPtr->GetEndingReport().bPlayingFilm;
     TArray<FNamedRect> BranchStripContainers;
     auto CollectBranchStrip = [&](const TCHAR* StripName, const TSharedPtr<SWidget>& StripW, const TSharedPtr<SWidget> Btns[3], const TCHAR* Prefix)
@@ -1645,7 +1647,40 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
     }
     if (bInEnding)
     {
+        if (EndingArrivalCardWidget.IsValid() && EndingArrivalCardWidget->GetVisibility().IsVisible())
+        {
+            const FSlateRect AR = EndingArrivalCardWidget->GetCachedGeometry().GetLayoutBoundingRect();
+            if (AR.GetSize().X > 1.f && AR.GetSize().Y > 1.f)
+            {
+                BranchStripContainers.Add({ TEXT("EndingArrivalCard"), AR });
+            }
+        }
         CollectBranchStrip(TEXT("EndingBranchStrip"), EndingBranchStripWidget, EndingBranchButtons, TEXT("EndingBranchBtn"));
+    }
+    if (bInIntroFilm || bInEndingFilm)
+    {
+        if (CinemaVideoBoxWidget.IsValid() && CinemaVideoBoxWidget->GetVisibility().IsVisible())
+        {
+            const FSlateRect VR = CinemaVideoBoxWidget->GetCachedGeometry().GetLayoutBoundingRect();
+            if (VR.GetSize().X > 1.f && VR.GetSize().Y > 1.f)
+            {
+                BranchStripContainers.Add({ TEXT("CinemaVideoBox"), VR });
+            }
+        }
+        if (CinemaTitleCardWidget.IsValid() && CinemaTitleCardWidget->GetVisibility().IsVisible())
+        {
+            const FSlateRect TR = CinemaTitleCardWidget->GetCachedGeometry().GetLayoutBoundingRect();
+            if (TR.GetSize().X > 1.f && TR.GetSize().Y > 1.f)
+            {
+                BranchStripContainers.Add({ TEXT("CinemaTitleCard"), TR });
+            }
+            Collect(TEXT("CinemaTitleKicker"), CinemaTitleKickerWidget);
+            Collect(TEXT("CinemaTitleMain"), CinemaTitleMainWidget);
+            Collect(TEXT("CinemaTitleSub"), CinemaTitleSubWidget);
+        }
+        Collect(TEXT("CinemaSubtitle"), CinemaSubtitleCardWidget);
+        Collect(TEXT("CinemaFooter"), CinemaFooterTextWidget);
+        Collect(TEXT("CinemaSkipBtn"), CinemaSkipButtonWidget);
     }
 
     Res.CheckedCount = ActiveRects.Num() + BranchStripContainers.Num();
@@ -6294,6 +6329,197 @@ TSharedRef<SWidget> SAftertoneHUD::BuildEndingsGalleryStrip() const
     ];
 }
 
+TSharedRef<SWidget> SAftertoneHUD::BuildCinemaViewportWidget(float Width, float Height)
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
+    const float SubWrapWidth = FMath::Max(520.f, Width - 120.f);
+
+    return SAssignNew(CinemaVideoBoxWidget, SBox).WidthOverride(Width).HeightOverride(Height)
+    [
+        SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor::Black).Padding(FMargin(2.f))
+        [
+            SNew(SOverlay)
+            + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)
+            [
+                SNew(SImage).Image(&EndingVideoBrush)
+            ]
+            // Live Bilingual Cinema Title Card (rendered cleanly over dark end-plate with zero hardcoded language bake!)
+            + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)
+            [
+                SAssignNew(CinemaTitleCardWidget, SBorder)
+                .BorderImage(WhiteBrush)
+                .BorderBackgroundColor_Lambda([this]()
+                {
+                    if (!CharacterPtr.IsValid()) return FLinearColor(0.f, 0.f, 0.f, 0.f);
+                    FAftertoneCinemaTitleCard TC;
+                    float Alpha = 0.f;
+                    if (FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha))
+                    {
+                        return FLinearColor(0.015f, 0.032f, 0.045f, 0.92f * Alpha);
+                    }
+                    return FLinearColor(0.f, 0.f, 0.f, 0.f);
+                })
+                .Visibility_Lambda([this]()
+                {
+                    if (!CharacterPtr.IsValid()) return EVisibility::Collapsed;
+                    FAftertoneCinemaTitleCard TC;
+                    float Alpha = 0.f;
+                    return (FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha) && Alpha > 0.02f)
+                        ? EVisibility::Visible : EVisibility::Collapsed;
+                })
+                .HAlign(HAlign_Center)
+                .VAlign(VAlign_Center)
+                .Padding(FMargin(48.f, 24.f))
+                [
+                    SNew(SBox).WidthOverride(SubWrapWidth)
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Fill).Padding(FMargin(0.f, 0.f, 0.f, 14.f))
+                        [
+                            SAssignNew(CinemaTitleKickerWidget, STextBlock)
+                            .Font(MakeDisplayFont(15))
+                            .ColorAndOpacity_Lambda([this]()
+                            {
+                                FAftertoneCinemaTitleCard TC;
+                                float Alpha = 1.f;
+                                if (CharacterPtr.IsValid())
+                                {
+                                    FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha);
+                                }
+                                return FSlateColor(FLinearColor(0.45f, 0.88f, 0.84f, Alpha));
+                            })
+                            .Justification(ETextJustify::Center)
+                            .AutoWrapText(true)
+                            .WrapTextAt(SubWrapWidth)
+                            .Text_Lambda([this]()
+                            {
+                                if (!CharacterPtr.IsValid()) return FText::GetEmpty();
+                                FAftertoneCinemaTitleCard TC;
+                                float Alpha = 0.f;
+                                if (FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha))
+                                {
+                                    return FText::FromString(ALOC(TC.Kicker));
+                                }
+                                return FText::GetEmpty();
+                            })
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 0.f, 0.f, 18.f))
+                        [
+                            SNew(SBox).WidthOverride(260.f).HeightOverride(2.f)
+                            [
+                                SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.30f, 0.78f, 0.75f, 0.85f))
+                            ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Fill).Padding(FMargin(0.f, 0.f, 0.f, 16.f))
+                        [
+                            SAssignNew(CinemaTitleMainWidget, STextBlock)
+                            .Font_Lambda([this]() { return MakeCJKFont(FAftertoneLoc::IsEnglish() ? 32 : 38); })
+                            .ColorAndOpacity_Lambda([this]()
+                            {
+                                FAftertoneCinemaTitleCard TC;
+                                float Alpha = 1.f;
+                                if (CharacterPtr.IsValid())
+                                {
+                                    FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha);
+                                }
+                                return FSlateColor(FLinearColor(0.96f, 0.97f, 0.96f, Alpha));
+                            })
+                            .Justification(ETextJustify::Center)
+                            .AutoWrapText(true)
+                            .WrapTextAt(SubWrapWidth)
+                            .Text_Lambda([this]()
+                            {
+                                if (!CharacterPtr.IsValid()) return FText::GetEmpty();
+                                FAftertoneCinemaTitleCard TC;
+                                float Alpha = 0.f;
+                                if (FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha))
+                                {
+                                    return FText::FromString(ALOC(TC.MainTitle));
+                                }
+                                return FText::GetEmpty();
+                            })
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Fill)
+                        [
+                            SAssignNew(CinemaTitleSubWidget, STextBlock)
+                            .Font_Lambda([this]() { return MakeSubtitleFont(16); })
+                            .ColorAndOpacity_Lambda([this]()
+                            {
+                                FAftertoneCinemaTitleCard TC;
+                                float Alpha = 1.f;
+                                if (CharacterPtr.IsValid())
+                                {
+                                    FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha);
+                                }
+                                return FSlateColor(FLinearColor(0.93f, 0.77f, 0.40f, Alpha));
+                            })
+                            .Justification(ETextJustify::Center)
+                            .AutoWrapText(true)
+                            .WrapTextAt(SubWrapWidth)
+                            .Text_Lambda([this]()
+                            {
+                                if (!CharacterPtr.IsValid()) return FText::GetEmpty();
+                                FAftertoneCinemaTitleCard TC;
+                                float Alpha = 0.f;
+                                if (FAftertoneLoc::GetActiveCinemaTitleCard(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), TC, Alpha))
+                                {
+                                    return FText::FromString(ALOC(TC.Subtitle));
+                                }
+                                return FText::GetEmpty();
+                            })
+                        ]
+                    ]
+                ]
+            ]
+            // Live Bilingual Cinema Subtitles (synced to MediaPlayer->GetTime() + monotonic fallback; scales live with SubtitleScale!)
+            + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(FMargin(32.f, 0.f, 32.f, 20.f))
+            [
+                SAssignNew(CinemaSubtitleCardWidget, SBorder)
+                .BorderImage(WhiteBrush)
+                .BorderBackgroundColor(FLinearColor(0.015f, 0.030f, 0.045f, 0.82f))
+                .Padding(FMargin(22.f, 10.f))
+                .Visibility_Lambda([this]()
+                {
+                    if (!CharacterPtr.IsValid()) return EVisibility::Collapsed;
+                    FAftertoneCinemaSubtitleCue Cue;
+                    return FAftertoneLoc::GetActiveCinemaSubtitle(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), Cue)
+                        ? EVisibility::Visible : EVisibility::Collapsed;
+                })
+                [
+                    SNew(STextBlock)
+                    .Font_Lambda([this]() { return MakeSubtitleFont(17); })
+                    .ColorAndOpacity_Lambda([this]()
+                    {
+                        if (!CharacterPtr.IsValid()) return FSlateColor(FLinearColor(0.96f, 0.97f, 0.95f, 1.f));
+                        FAftertoneCinemaSubtitleCue Cue;
+                        if (FAftertoneLoc::GetActiveCinemaSubtitle(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), Cue))
+                        {
+                            if (Cue.Style == TEXT("radio")) return FSlateColor(FLinearColor(0.55f, 0.92f, 0.89f, 1.f));
+                            if (Cue.Style == TEXT("voice")) return FSlateColor(FLinearColor(0.99f, 0.89f, 0.68f, 1.f));
+                        }
+                        return FSlateColor(FLinearColor(0.96f, 0.97f, 0.95f, 1.f));
+                    })
+                    .ShadowOffset(FVector2D(1.f, 2.f))
+                    .ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.90f))
+                    .Justification(ETextJustify::Center)
+                    .AutoWrapText(true)
+                    .WrapTextAt(SubWrapWidth - 40.f)
+                    .Text_Lambda([this]()
+                    {
+                        if (!CharacterPtr.IsValid()) return FText::GetEmpty();
+                        FAftertoneCinemaSubtitleCue Cue;
+                        if (FAftertoneLoc::GetActiveCinemaSubtitle(CharacterPtr->GetActiveCinemaFilmId(), CharacterPtr->GetActiveCinemaPlaybackTimeSec(), Cue))
+                        {
+                            return FText::FromString(ALOC(Cue.Text));
+                        }
+                        return FText::GetEmpty();
+                    })
+                ]
+            ]
+        ]
+    ];
+}
+
 void SAftertoneHUD::RebuildEndingOverlay()
 {
     if (!EndingBodyBox.IsValid() || !StoryPtr.IsValid()) return;
@@ -6318,27 +6544,25 @@ void SAftertoneHUD::RebuildEndingOverlay()
 
         EndingBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center)
         [
-            SNew(SBox).WidthOverride(1120.f).HeightOverride(630.f)
-            [
-                SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor::Black).Padding(FMargin(2.f))
-                [
-                    SNew(SImage).Image(&EndingVideoBrush)
-                ]
-            ]
+            BuildCinemaViewportWidget(1024.f, 576.f)
         ];
 
-        EndingBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 18.f, 0.f, 0.f))
+        EndingBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 14.f, 0.f, 0.f))
         [
-            SNew(SBox).WidthOverride(960.f)
+            SNew(SBox).WidthOverride(1024.f)
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-                [ SNew(STextBlock).Font(MakeCJKFont(24)).ColorAndOpacity(Amber).Text(FText::FromString(FAftertoneLoc::Fmt(TEXT("归港结局 // 《%s》"), *ALOC(E.Title)))) ]
-                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 10.f, 0.f, 14.f))
-                [ SNew(STextBlock).Font(MakeCJKFont(16)).ColorAndOpacity(TextPrimary).AutoWrapText(true).WrapTextAt(920.f).Text(FText::FromString(ALOC(E.EpilogueText))) ]
+                [
+                    SAssignNew(CinemaFooterTextWidget, SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                    [ SNew(STextBlock).Font(MakeCJKFont(22)).ColorAndOpacity(Amber).Text(FText::FromString(FAftertoneLoc::Fmt(TEXT("归港结局 // 《%s》"), *ALOC(E.Title)))) ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 8.f, 0.f, 10.f))
+                    [ SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(TextPrimary).AutoWrapText(true).WrapTextAt(960.f).Text(FText::FromString(ALOC(E.EpilogueText))) ]
+                ]
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
                 [
-                    SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.24f, 0.26f, 1.f))
+                    SAssignNew(CinemaSkipButtonWidget, SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.24f, 0.26f, 1.f))
                     .OnClicked_Lambda([this]()
                     {
                         if (CharacterPtr.IsValid()) CharacterPtr->SkipEndingFilm();
@@ -6353,10 +6577,11 @@ void SAftertoneHUD::RebuildEndingOverlay()
 
     // Full Arrival Report Card (compact vertical padding ensures 0 OOB at both 1280x720 and 1600x900!)
     EndingBranchStripWidget.Reset();
+    EndingArrivalCardWidget.Reset();
     for (int32 i = 0; i < 3; ++i) EndingBranchButtons[i].Reset();
     EndingBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center)
     [
-        SNew(SBox).WidthOverride(900.f)
+        SAssignNew(EndingArrivalCardWidget, SBox).WidthOverride(900.f)
         [
             SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.04f, 0.08f, 0.09f, 0.96f)).Padding(FMargin(28.f, 18.f))
             [
@@ -6497,13 +6722,7 @@ void SAftertoneHUD::RebuildIntroFilmOverlay()
 
     IntroBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center)
     [
-        SNew(SBox).WidthOverride(1120.f).HeightOverride(630.f)
-        [
-            SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor::Black).Padding(FMargin(2.f))
-            [
-                SNew(SImage).Image(&EndingVideoBrush)
-            ]
-        ]
+        BuildCinemaViewportWidget(1120.f, 630.f)
     ];
 
     IntroBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 16.f, 0.f, 0.f))
@@ -6511,20 +6730,21 @@ void SAftertoneHUD::RebuildIntroFilmOverlay()
         SNew(SBox).WidthOverride(1120.f)
         [
             SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+            + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 16.f, 0.f))
             [
-                SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(TextMuted)
+                SAssignNew(CinemaFooterTextWidget, STextBlock).Font(MakeCJKFont(FAftertoneLoc::IsEnglish() ? 13 : 15)).ColorAndOpacity(TextMuted)
+                .AutoWrapText(true)
                 .Text(FText::FromString(ALOC(TEXT("《余响：望潮号》 · 序幕：望潮号近地轨道封存回收工单"))))
             ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
             [
-                SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.24f, 0.26f, 1.f))
+                SAssignNew(CinemaSkipButtonWidget, SButton).ButtonColorAndOpacity(FLinearColor(0.14f, 0.24f, 0.26f, 1.f))
                 .OnClicked_Lambda([this]()
                 {
                     if (CharacterPtr.IsValid()) CharacterPtr->SkipIntroFilm();
                     return FReply::Handled();
                 })
-                [ SNew(STextBlock).Font(MakeCJKFont(14)).ColorAndOpacity(Amber).Text(FText::FromString(ALOC(TEXT("跳过序幕 → 登舱望潮号气闸 [Space / Esc]")))) ]
+                [ SNew(STextBlock).Font(MakeCJKFont(FAftertoneLoc::IsEnglish() ? 13 : 14)).ColorAndOpacity(Amber).Text(FText::FromString(ALOC(TEXT("跳过序幕 → 登舱望潮号气闸 [Space / Esc]")))) ]
             ]
         ]
     ];

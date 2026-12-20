@@ -84,6 +84,7 @@ private:
     void RebuildPauseMenuOverlay();
     void RebuildSettingsOverlay();
     TSharedRef<SWidget> BuildGraphicsQualityBar();
+    TSharedRef<SWidget> BuildCinemaViewportWidget(float Width, float Height);
 
     TWeakObjectPtr<AAftertoneClinicCharacter> CharacterPtr;
     TWeakObjectPtr<UAftertoneStorySubsystem> StoryPtr;
@@ -126,6 +127,15 @@ private:
     TSharedPtr<SWidget> TitleBranchButtons[3];
     TSharedPtr<SWidget> EndingBranchStripWidget;
     TSharedPtr<SWidget> EndingBranchButtons[3];
+    TSharedPtr<SWidget> EndingArrivalCardWidget;
+    TSharedPtr<SWidget> CinemaVideoBoxWidget;
+    TSharedPtr<SWidget> CinemaSubtitleCardWidget;
+    TSharedPtr<SWidget> CinemaTitleCardWidget;
+    TSharedPtr<SWidget> CinemaTitleKickerWidget;
+    TSharedPtr<SWidget> CinemaTitleMainWidget;
+    TSharedPtr<SWidget> CinemaTitleSubWidget;
+    TSharedPtr<SWidget> CinemaFooterTextWidget;
+    TSharedPtr<SWidget> CinemaSkipButtonWidget;
 
     FSlateBrush EndingVideoBrush;
 

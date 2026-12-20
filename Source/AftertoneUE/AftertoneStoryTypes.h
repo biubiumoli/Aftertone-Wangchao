@@ -477,12 +477,12 @@ struct FAftertoneOrbitDockState
     // - RelAltitudeKm * 100 = radial offset DeltaR in meters (starts +600 m higher -> slower secular rate, drifts further back)
     // - PhaseDeg * (1200/18) = along-track relative range DeltaX in meters (starts +1200 m / 1.20 km)
     // - CW closing velocity v_rel = -1.5 * n * DeltaR; exact integration: d(DeltaX)/dt = -v_rel * TimeWarpScale (x250)
-    // - RCS circularization requires BOTH |DeltaR| <= 250 m AND |DeltaX| <= 435 m capture corridor before braking into +/-25 m & <0.20 m/s!
+    // - RCS circularization requires BOTH |DeltaR| <= 250 m AND |DeltaX| <= 430 m capture corridor before braking into +/-25 m & <0.20 m/s!
     static constexpr float OrbitalMeanMotionRadPerSec = 0.00113f;
     static constexpr float MetersPerPhaseDeg = 1200.0f / 18.0f;
     static constexpr float TimeWarpScale = 250.0f;
     static constexpr float RcsMaxRadialMeters = 250.0f;
-    static constexpr float RcsMaxAlongTrackMeters = 435.0f;
+    static constexpr float RcsMaxAlongTrackMeters = 430.0f;
     static constexpr float GateMaxRadialMeters = 25.0f;
     static constexpr float GateMaxAlongTrackMeters = 25.0f;
     static constexpr float GateMaxVelocityMps = 0.20f;

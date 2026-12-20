@@ -75,6 +75,15 @@ public:
 
     // Title Screen, Intro Film, Pause Menu & Ending Cinema Media API (used by SAftertoneHUD)
     UMediaTexture* GetEndingMediaTexture() const { return EndingMediaTexture; }
+    bool IsAnyCinemaFilmPlaying() const;
+    FString GetActiveCinemaFilmId() const { return ActiveCinemaFilmId; }
+    float GetActiveCinemaPlaybackTimeSec() const;
+    void SetCinemaDebugTimeOverride(float Sec) { CinemaDebugTimeOverrideSec = Sec; }
+    void ClearCinemaDebugTimeOverride() { CinemaDebugTimeOverrideSec = -1.f; }
+    float GetCinemaBgmEffectiveVolume() const;
+    float GetCinemaSfxEffectiveVolume() const;
+    float GetCinemaVoEffectiveVolume() const;
+    int32 GetCinemaLoadedSplitTrackMask() const { return CinemaSplitTrackMask; }
     void StartNewGameWithIntro();
     void StartNewGameSkipIntro();
     void ContinueSavedGameFromTitle();
@@ -300,7 +309,8 @@ private:
     UFUNCTION()
     void HandleEndingMediaEnded();
 
-    void OpenCinemaMovieWithFallback(const FString& MoviePath, const FString& AudioAssetPath, float PlaybackFallbackSec, bool bIsIntro);
+    void OpenCinemaMovieWithFallback(const FString& MoviePath, const FString& FilmId, float PlaybackFallbackSec, bool bIsIntro);
+    void StopCinemaAudioTracks();
     void HandleCinemaOpenWatchdogTimeout();
     void HandleApplicationActivationChanged(bool bIsActive);
     uint32 GetEffectivePsoPrecompilesRemaining() const;
@@ -395,6 +405,13 @@ private:
 
     UPROPERTY(VisibleAnywhere)
     UAudioComponent* BgmAudio = nullptr;
+
+    // v4.0 C2: Independent cinema score (BGM) & cinema Foley/effects (SFX) tracks synced with VoiceAudio (VO)
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* CinemaBgmAudio = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* CinemaSfxAudio = nullptr;
 
     // M3 spatial industrial & acoustic contact audio
     UPROPERTY(VisibleAnywhere)
@@ -542,6 +559,12 @@ private:
     float AcousticLockTimer = 0.f;
     float AcousticLockFlashTimer = 0.f;
     FString PendingCinemaAudioPath;
+    FString PendingCinemaFilmId;
+    FString ActiveCinemaFilmId;
+    float CinemaMonotonicSec = 0.f;
+    float CinemaDebugTimeOverrideSec = -1.f;
+    bool bCinemaTracksStarted = false;
+    int32 CinemaSplitTrackMask = 0; // bit0=bgm, bit1=sfx, bit2=vo
     FString ActiveBgmPath;
     FString LastLoggedWalkthroughBgm;
     bool bBgmPlaybackActive = false;
@@ -818,6 +841,8 @@ private:
     bool bPendingDisplayShowToast = false;
     FName PendingRebindAction = NAME_None;
     float CurrentVoiceBaseVol = 1.0f;
+    float CurrentCinemaBgmBaseVol = 1.0f;
+    float CurrentCinemaSfxBaseVol = 1.0f;
     float CurrentRadioStaticBaseVol = 0.f;
     float CurrentRadioStationBaseVol = 0.f;
     int32 LevelWarmupFramesRemaining = 0;

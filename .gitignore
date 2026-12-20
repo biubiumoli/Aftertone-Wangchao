@@ -37,4 +37,5 @@ Thumbs.db
 Content/*
 !Content/Localization/
 !Content/Localization/en.json
+!Content/Localization/cinema_subtitles.json
 RawAssets/

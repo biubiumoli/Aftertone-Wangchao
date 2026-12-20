@@ -8,6 +8,31 @@ enum class EAftertoneLanguage : uint8
     En = 1
 };
 
+struct FAftertoneCinemaSubtitleCue
+{
+    float StartSec = 0.f;
+    float EndSec = 0.f;
+    FString Style; // "narrative", "voice", "radio"
+    FString Text;  // Canonical Chinese source key (localized live via ALOC())
+};
+
+struct FAftertoneCinemaTitleCard
+{
+    float StartSec = 0.f;
+    float EndSec = 0.f;
+    FString Kicker;
+    FString MainTitle;
+    FString Subtitle;
+};
+
+struct FAftertoneCinemaTrackMeta
+{
+    FString FilmId;
+    float DurationSec = 0.f;
+    FAftertoneCinemaTitleCard TitleCard;
+    TArray<FAftertoneCinemaSubtitleCue> Cues;
+};
+
 /**
  * Data-driven runtime Chinese/English localization engine for AFTERTONE: WANGCHAO.
  *
@@ -52,6 +77,13 @@ public:
     // Shared Unicode CJK detector used by the runtime QA Untranslated CJK Leak Guard
     static bool ContainsCjk(const FString& Text);
     static bool IsAllowedCjkInEnglishMode(const FString& Text);
+
+    // v4.0 C2: Real-time bilingual cinema subtitle & title-card timeline (Content/Localization/cinema_subtitles.json)
+    static bool EnsureCinemaSubtitlesLoaded(bool bForceReload = false);
+    static FString GetCinemaSubtitlesFilePath();
+    static const FAftertoneCinemaTrackMeta* GetCinemaTrackMeta(const FString& FilmId);
+    static bool GetActiveCinemaSubtitle(const FString& FilmId, float TimeSec, FAftertoneCinemaSubtitleCue& OutCue);
+    static bool GetActiveCinemaTitleCard(const FString& FilmId, float TimeSec, FAftertoneCinemaTitleCard& OutCard, float& OutAlpha);
 };
 
 // Concise call-site helpers (safe inside FString::Printf(*ALOC(TEXT("...")), ...) full-expressions;
