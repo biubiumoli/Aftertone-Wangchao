@@ -34,5 +34,7 @@ Thumbs.db
 #   must NOT be redistributed unpacked in a public open-source repository)
 # - AI-assisted cutscene movies (distributed only inside standalone non-commercial release builds)
 # - Large cooked/imported binary .uasset, .umap, .wav, .fbx, and .png assets
-Content/
+Content/*
+!Content/Localization/
+!Content/Localization/en.json
 RawAssets/

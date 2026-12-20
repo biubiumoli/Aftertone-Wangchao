@@ -152,7 +152,7 @@ struct FAftertoneVoiceprintState
     bool bWarn = false;
 };
 
-// HYD/04 Boyle's Law Asymmetric Volume & N2 Booster Equalization Console (M3 Pumps - V2.0)
+// HYD/04 Hydropneumatic Accumulator (N2 Back-Pressure Interlock) — Boyle's Law Equalization Console (M3 Pumps)
 USTRUCT(BlueprintType)
 struct FAftertonePressureState
 {
@@ -418,8 +418,8 @@ struct FAftertoneTapeEditState
     UPROPERTY(BlueprintReadOnly)
     int32 SelectedTrack = 0;
 
-    // Bitmask bits 0..5: 1 = erased/1kHz demagnetized tone, 0 = original preserved
-    // [0..2] = core evidence (0..7.8s), [3..5] = children names (7.8..16.0s)
+    // Bitmask bits 0..5: 1 = 1 kHz bias-erase overdubbed, 0 = original preserved
+    // [0..2] = core evidence (0.0..8.0s), [3..5] = children names (8.0..16.0s)
     UPROPERTY(BlueprintReadOnly)
     int32 RedactMask = 0;
 
@@ -444,7 +444,7 @@ struct FAftertoneTapeEditState
     UPROPERTY(BlueprintReadOnly)
     float LockdownTimerSec = 60.0f; // Legacy save/field compatibility only (no arcade countdown)
 
-    // v3.1: 1kHz degauss head thermal load (0..1, ~5.0s to saturate, cools ~35%/s) & 1.2s thermal-protection cutout
+    // v3.1 / v4.0: High-frequency bias-erase oscillator coil thermal load (0..1, ~5.0s to saturate, cools ~35%/s) & 1.2s thermal-protection cutout
     UPROPERTY(BlueprintReadOnly)
     float DegaussHeat = 0.0f;
 
@@ -458,7 +458,7 @@ struct FAftertoneTapeEditState
     FString StatusText;
 };
 
-// CX-NAV // B2 Real Kepler Orbital Mechanics Rendezvous (Retrograde Lower -> Phase Catch -> Prograde Sync) (V2.0)
+// CX-NAV // B2 Close-Range LVLH Rendezvous Corridor (Radial Lower -> Along-Track Catch-Up -> RCS Circularize & Dock)
 USTRUCT(BlueprintType)
 struct FAftertoneOrbitDockState
 {
@@ -473,9 +473,11 @@ struct FAftertoneOrbitDockState
     UPROPERTY(BlueprintReadOnly)
     bool bWarn = false;
 
-    // True Kepler orbital state: Chao Xun starts HIGHER (+6.0 km) and AHEAD (+18.0 deg) -> slower angular velocity!
-    // Retrograde burn drops altitude (-km) -> FASTER orbital angular speed -> closes PhaseDeg toward 0!
-    // Prograde burn raises altitude (+km) -> circularizes back to 0.0 km once PhaseDeg ~ 0!
+    // Close-range LVLH state (420 km LEO, n ≈ 0.00113 rad/s):
+    // - RelAltitudeKm * 100 = radial offset DeltaR in meters (starts +600 m higher -> slower secular rate, drifts further back)
+    // - PhaseDeg * (1200/18) = along-track relative range DeltaX in meters (starts +1200 m / 1.20 km)
+    // - Retrograde drops DeltaR (< 0 m) -> positive CW closing velocity v_rel = -1.5 * n * DeltaR -> closes DeltaX toward 0 m
+    // - Prograde raises DeltaR back toward 0 m, then RCS fine trim nulls into +/-25 m & <0.20 m/s docking gate!
     UPROPERTY(BlueprintReadOnly)
     float RelAltitudeKm = 6.0f;
 
@@ -493,6 +495,10 @@ struct FAftertoneOrbitDockState
 
     UPROPERTY(BlueprintReadOnly)
     FString StatusText;
+
+    float GetRadialOffsetMeters() const { return RelAltitudeKm * 100.0f; }
+    float GetAlongTrackMeters() const { return PhaseDeg * (1200.0f / 18.0f); }
+    float GetRelativeVelocityMps() const { return -1.5f * 0.00113f * GetRadialOffsetMeters(); }
 };
 
 // NUR-07 // A1 Obra-Dinn-Style Seventh Nursery Environmental Identification & Sling Weight Deduction (V2.0)
@@ -580,6 +586,10 @@ struct FAftertoneEndingReport
 
     UPROPERTY(BlueprintReadOnly)
     FString Title;
+
+    // Canonical Chinese fields preserved for Save v5 Journal cross-language round-trip
+    FString CanonicalTitle;
+    FString CanonicalPeopleSummary;
 
     UPROPERTY(BlueprintReadOnly)
     FString EpilogueText;

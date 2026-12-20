@@ -1,4 +1,5 @@
 #include "AftertoneClinic.h"
+#include "AftertoneLoc.h"
 #include "AftertoneInteractable.h"
 #include "AftertoneStorySubsystem.h"
 #include "SAftertoneHUD.h"
@@ -614,8 +615,8 @@ void AAftertoneClinicCharacter::BeginPlay()
             // Never fall through into EnsureStandalone*Defaults() on cross-map load failure: safely rollback to intact origin map & room!
             Story->ClearStagedCrossMapLoad();
             const FString ErrMsg = bMapMatches
-                ? (TEXT("跨图读档失败：") + LoadErr)
-                : TEXT("跨图读档中止：目标舱室与当前关卡不匹配，已安全返回原舱室");
+                ? (ALOC(TEXT("跨图读档失败：")) + ALOC(LoadErr))
+                : ALOC(TEXT("跨图读档中止：目标舱室与当前关卡不匹配，已安全返回原舱室"));
             if (!OriginMap.IsNone() && OriginMap != CurrentMapPath)
             {
                 Story->SetPendingOriginRollbackRoom(OriginRoom);
@@ -1115,7 +1116,7 @@ void AAftertoneClinicCharacter::BeginPlay()
         bAirlockTransitionIn = true;
         AirlockFadeAlpha = 1.0f;
         LevelWarmupFramesRemaining = 3;
-        AirlockStatusText = FString::Printf(TEXT("舱压平衡完成 · 抵达 %s"), *Story->GetCurrentRoomDisplayName());
+        AirlockStatusText = FAftertoneLoc::Fmt(TEXT("舱压平衡完成 · 抵达 %s"), *Story->GetCurrentRoomDisplayName());
         PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_airlock_open"), 0.72f);
         AddCameraShake(0.20f);
     }
@@ -1127,7 +1128,7 @@ void AAftertoneClinicCharacter::BeginPlay()
     {
         bPsoWarmupActive = true;
         PsoWarmupElapsedSec = 0.f;
-        PsoWarmupHintText = FString::Printf(TEXT("着色器管线预热中...（剩余 %u 项）"), InitialPsoRemaining);
+        PsoWarmupHintText = FAftertoneLoc::Fmt(TEXT("着色器管线预热中...（剩余 %u 项）"), InitialPsoRemaining);
         SetPsoBatchModeSafe(true);
         if (!bAirlockTransitionIn)
         {
@@ -1351,7 +1352,7 @@ void AAftertoneClinicCharacter::SetGraphicsQualityPreset(int32 PresetIndex, bool
             TEXT("高 · 推荐模式（全动态 Lumen · 2600MB 显存池 · 真发丝）"),
             TEXT("影视 · 极致模式（最高级 Lumen · 3500MB 显存池 · 3584 VSM 页）")
         };
-        HudWidget->PushToast(FString::Printf(TEXT("画质预设已切换：%s"), Labels[Idx]));
+        HudWidget->PushToast(FAftertoneLoc::Fmt(TEXT("画质预设已切换：%s"), *ALOC(Labels[Idx])));
         HudWidget->RebuildDynamicSections();
     }
 }
@@ -1570,7 +1571,7 @@ void AAftertoneClinicCharacter::SetDisplayConfig(int32 WindowModeIdx, int32 ResX
     {
         if (!bApplyNow)
         {
-            HudWidget->PushToast(FString::Printf(TEXT("显示设置已应用：%dx%d"), UserPrefs.ResolutionX, UserPrefs.ResolutionY));
+            HudWidget->PushToast(FAftertoneLoc::Fmt(TEXT("显示设置已应用：%dx%d"), UserPrefs.ResolutionX, UserPrefs.ResolutionY));
         }
         HudWidget->RebuildDynamicSections();
     }
@@ -1581,6 +1582,40 @@ void AAftertoneClinicCharacter::SetSubtitleSizeMode(int32 ModeIdx)
     UserPrefs.SubtitleSizeMode = FMath::Clamp(ModeIdx, 0, 1);
     FAftertoneUserSettingsStore::Save(UserPrefs);
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+}
+
+void AAftertoneClinicCharacter::SetLanguage(const FString& InLangCode, bool bPersist)
+{
+    FAftertoneLoc::SetLanguageFromCode(InLangCode);
+    if (bPersist)
+    {
+        FAftertoneLoc::MarkUserExplicitLanguageChange();
+        UserPrefs.Language = FAftertoneLoc::GetLanguageCode();
+        FAftertoneUserSettingsStore::Save(UserPrefs);
+    }
+    if (Story)
+    {
+        Story->RefreshLocalizedState();
+    }
+    if (bRadioTunerOpen)
+    {
+        TuneRadio(0.f);
+    }
+    FocusedPrompt.Empty();
+    AcousticPingFeedback.Empty();
+    PingReplyLabel.Empty();
+    UvScanTitle.Empty();
+    for (const TWeakObjectPtr<UWidgetComponent>& WPtr : DiegeticScreenComps)
+    {
+        if (UWidgetComponent* WC = WPtr.Get())
+        {
+            WC->RequestRedraw();
+        }
+    }
+    if (HudWidget.IsValid())
+    {
+        HudWidget->InvalidateLocalizedPanels();
+    }
 }
 
 bool AAftertoneClinicCharacter::SetCustomActionKey(FName ActionId, FKey NewKey)
@@ -1597,7 +1632,7 @@ bool AAftertoneClinicCharacter::SetCustomActionKey(FName ActionId, FKey NewKey)
     FAftertoneUserSettingsStore::Save(UserPrefs);
     if (HudWidget.IsValid())
     {
-        HudWidget->PushToast(FString::Printf(TEXT("键位已更新：[%s]"), *UserPrefs.GetActionKeyShortLabel(ActionId)));
+        HudWidget->PushToast(FAftertoneLoc::Fmt(TEXT("键位已更新：[%s]"), *UserPrefs.GetActionKeyShortLabel(ActionId)));
         HudWidget->RebuildDynamicSections();
     }
     return true;
@@ -1630,7 +1665,9 @@ bool AAftertoneClinicCharacter::HandleSettingsRebindKeyPress(const FKey& Pressed
 void AAftertoneClinicCharacter::ResetAllUserPrefsToDefaults()
 {
     PendingRebindAction = NAME_None;
+    const FString SavedLang = UserPrefs.Language;
     UserPrefs.ResetDefaults();
+    UserPrefs.Language = SavedLang;
     ApplyGraphicsQualityPresetInternal(UserPrefs.GraphicsPreset, false);
     SetWorldFovDeg(UserPrefs.WorldFovDeg, false);
     ApplyAudioVolumesNow();
@@ -2831,7 +2868,7 @@ void AAftertoneClinicCharacter::HandleToggleMinimalHud()
     if (HudWidget.IsValid())
     {
         HudWidget->PushToast(bMinimalHud
-            ? FString::Printf(TEXT("极简电影界面：已开启（按 [%s] 恢复完整战术界面）"), *GetActionKeyLabel(TEXT("MinimalHud")))
+            ? FAftertoneLoc::Fmt(TEXT("极简电影界面：已开启（按 [%s] 恢复完整战术界面）"), *GetActionKeyLabel(TEXT("MinimalHud")))
             : TEXT("完整战术界面：已恢复"));
     }
 }
@@ -2918,8 +2955,7 @@ void AAftertoneClinicCharacter::HandleSpaceReleased()
         HoldInputSource = 0;
         if (HoldHud.Kind != EAftertoneHoldKind::WinchHoist && HoldHud.Progress < 0.98f)
         {
-            HoldHud.StatusHint = FString::Printf(
-                TEXT("已松手泄压——可继续按住 [%s / 空格] 提交，或按 [Esc] 取消"),
+            HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("已松手泄压——可继续按住 [%s / 空格] 提交，或按 [Esc] 取消"),
                 *GetActionKeyLabel(TEXT("Interact")));
         }
     }
@@ -3277,6 +3313,8 @@ void AAftertoneClinicCharacter::HandleInspectAction()
 
 FString AAftertoneClinicCharacter::GetInspectTitle() const
 {
+    auto ResolveRaw = [&]() -> FString
+    {
     switch (ActiveInspectProp)
     {
     case EAftertoneInspectProp::OldPass: return TEXT("旧挂绳工牌 // WC-COM-0419");
@@ -3294,11 +3332,15 @@ FString AAftertoneClinicCharacter::GetInspectTitle() const
         return TEXT("独立机械签章 // 铅铜盘 00:17 齿轮压痕");
     default: return FString();
     }
+    };
+    return ALOC(ResolveRaw());
 }
 
 FString AAftertoneClinicCharacter::GetInspectReadout() const
 {
     if (!Story) return FString();
+    auto ResolveRaw = [&]() -> FString
+    {
     switch (ActiveInspectProp)
     {
     case EAftertoneInspectProp::OldPass:
@@ -3318,7 +3360,7 @@ FString AAftertoneClinicCharacter::GetInspectReadout() const
                 ? TEXT("★ 冷光斜射显影中 —— 00:17 蓝纸复写压痕清晰浮现：梁秋左手签收六份儿童应急呼吸面罩，加盖“六人转乘”而港务签收栏空白！")
                 : TEXT("蓝纸压痕底联：站时 00:17，梁秋左手签收六份儿童应急呼吸面罩。轻移视角倾斜纸面，借侧方冷光细察凹陷笔锋。");
         }
-        return TEXT("“温控货六箱”下写着岑遥的批注：家属床位撤销后只能从货运续领生活氧，另拨夜灯一盏（理由：怕黑）。下页粘着一张蓝色复写底联。");
+        return TEXT("“温控货六箱”下写着岑遥的批注：家属床位撤销后只能从货运续领生活氧，另拨夜灯一盏（理由：怕黑）。页边还附着剂量监测注记：近三年太阳活动正值极小平静期，加上苗圃外侧双层饮用水箱夹层的含氢辐射屏蔽，六个孩子的累计剂量徽章始终稳在安全线内。下页粘着一张蓝色复写底联。");
     case EAftertoneInspectProp::Towline:
         return Story->HasFlag(TEXT("line"))
             ? TEXT("已取下双锁牵引绳！每隔一米打有一处单结，第二枚黄铜锁爪缠着黑色防滑带——立即返回潮汐泵房操作井口绞盘接出梁秋！")
@@ -3338,10 +3380,12 @@ FString AAftertoneClinicCharacter::GetInspectReadout() const
         {
             return TEXT("★ 石墨拓印完成（100%）——边缘齿痕清晰咬在站时 00:17！独立机械签章已封存，回声纹档案库即可与事故母盘闭合证据链。");
         }
-        return FString::Printf(TEXT("铅铜盘边缘压着一道独立机械齿痕（当前拓印进度 %.0f%%）。左右反复滑动视角（或按 [A/D] / [空格]）用石墨搓拓满 100%% 封存 00:17 铁证！"),
+        return FAftertoneLoc::Fmt(TEXT("铅铜盘边缘压着一道独立机械齿痕（当前拓印进度 %.0f%%）。左右反复滑动视角（或按 [A/D] / [空格]）用石墨搓拓满 100%% 封存 00:17 铁证！"),
             CopperRubProgress * 100.f);
     default: return FString();
     }
+    };
+    return ALOC(ResolveRaw());
 }
 
 FString AAftertoneClinicCharacter::GetInspectHintBar() const
@@ -3352,26 +3396,26 @@ FString AAftertoneClinicCharacter::GetInspectHintBar() const
     {
     case EAftertoneInspectProp::OldPass:
         if (Story && Story->IsPassTapePressed())
-            return FString::Printf(TEXT("[移动视角] 倾斜借冷光细看笔锋   ｜   [%s / %s / Esc] 收回胸前"), *KInt, *KPass);
+            return FAftertoneLoc::Fmt(TEXT("[移动视角] 倾斜借冷光细看笔锋   ｜   [%s / %s / Esc] 收回胸前"), *KInt, *KPass);
         return (FMath::Abs(FMath::UnwindDegrees(InspectTargetRot.Yaw)) >= 95.f)
-            ? FString::Printf(TEXT("[鼠标左键] 用指腹压平卷起的胶带   ｜   [移动视角] 旋转   ｜   [%s / %s / Esc] 收起"), *KInt, *KPass)
-            : FString::Printf(TEXT("[鼠标左键] 翻至背面   ｜   [移动视角] 旋转检视   ｜   [%s / %s / Esc] 收起"), *KInt, *KPass);
+            ? FAftertoneLoc::Fmt(TEXT("[鼠标左键] 用指腹压平卷起的胶带   ｜   [移动视角] 旋转   ｜   [%s / %s / Esc] 收起"), *KInt, *KPass)
+            : FAftertoneLoc::Fmt(TEXT("[鼠标左键] 翻至背面   ｜   [移动视角] 旋转检视   ｜   [%s / %s / Esc] 收起"), *KInt, *KPass);
     case EAftertoneInspectProp::MedicalChart:
         return (Story && Story->IsChartCarbonLifted())
-            ? FString::Printf(TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [%s / Esc] 放回"), *KInt)
-            : FString::Printf(TEXT("[鼠标左键] 揭开首页查看蓝色复写底联   ｜   [移动视角] 旋转   ｜   [%s / Esc] 放回"), *KInt);
+            ? FAftertoneLoc::Fmt(TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [%s / Esc] 放回"), *KInt)
+            : FAftertoneLoc::Fmt(TEXT("[鼠标左键] 揭开首页查看蓝色复写底联   ｜   [移动视角] 旋转   ｜   [%s / Esc] 放回"), *KInt);
     case EAftertoneInspectProp::Towline:
-        return FString::Printf(TEXT("[移动视角] 旋转检查黄铜双锁与防滑缠带   ｜   [左键] 翻转 90°   ｜   [%s / Esc] 收起"), *KInt);
+        return FAftertoneLoc::Fmt(TEXT("[移动视角] 旋转检查黄铜双锁与防滑缠带   ｜   [左键] 翻转 90°   ｜   [%s / Esc] 收起"), *KInt);
     case EAftertoneInspectProp::HeightRoster:
-        return FString::Printf(TEXT("[移动视角] 旋转细看六名儿童身高刻度与声纹记录   ｜   [%s / Esc] 放回书桌"), *KInt);
+        return FAftertoneLoc::Fmt(TEXT("[移动视角] 旋转细看六名儿童身高刻度与声纹记录   ｜   [%s / Esc] 放回书桌"), *KInt);
     case EAftertoneInspectProp::CargoManifest:
         return (Story && Story->IsManifestCarbonLifted())
-            ? FString::Printf(TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [%s / Esc] 放回"), *KInt)
-            : FString::Printf(TEXT("[鼠标左键] 揭开货运票查看 00:17 蓝色复写底联   ｜   [移动视角] 旋转   ｜   [%s / Esc] 放回"), *KInt);
+            ? FAftertoneLoc::Fmt(TEXT("[移动视角] 倾斜纸面借冷光显影 00:17 压痕   ｜   [左键] 翻合首页   ｜   [%s / Esc] 放回"), *KInt)
+            : FAftertoneLoc::Fmt(TEXT("[鼠标左键] 揭开货运票查看 00:17 蓝色复写底联   ｜   [移动视角] 旋转   ｜   [%s / Esc] 放回"), *KInt);
     case EAftertoneInspectProp::CopperSeal:
         return (CopperRubProgress >= 0.995f)
-            ? FString::Printf(TEXT("[移动视角] 细察 00:17 铅铜齿痕   ｜   [左键] 旋转 90°   ｜   [%s / Esc] 收好拓片"), *KInt)
-            : FString::Printf(TEXT("[左右往复滑移 / A·D / 空格] 石墨拓印搓满 100%%   ｜   [左键] 旋转 90°   ｜   [%s / Esc] 放回"), *KInt);
+            ? FAftertoneLoc::Fmt(TEXT("[移动视角] 细察 00:17 铅铜齿痕   ｜   [左键] 旋转 90°   ｜   [%s / Esc] 收好拓片"), *KInt)
+            : FAftertoneLoc::Fmt(TEXT("[左右往复滑移 / A·D / 空格] 石墨拓印搓满 100%%   ｜   [左键] 旋转 90°   ｜   [%s / Esc] 放回"), *KInt);
     default: return FString();
     }
 }
@@ -3486,19 +3530,19 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
     {
         HoldHud.StageTotal = 3;
         HoldHud.ActionTitle = TEXT("拧紧高压漏汽手轮阀");
-        HoldHud.StatusHint = FString::Printf(TEXT("持续按住 [%s] 分三段拧死手轮（提前松手会被高压顶回）"), *KInt);
+        HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("持续按住 [%s] 分三段拧死手轮（提前松手会被高压顶回）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::WinchHoist)
     {
         HoldHud.StageTotal = 3;
         HoldHud.ActionTitle = TEXT("井口绞盘 · 拉起保育员梁秋");
-        HoldHud.StatusHint = FString::Printf(TEXT("按住 [%s / 空格] 控载提拉（张力冲红时短暂松手 0.4s 泄力）"), *KInt);
+        HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("按住 [%s / 空格] 控载提拉（张力冲红时短暂松手 0.4s 泄力）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::LiftBreaker)
     {
         HoldHud.StageTotal = 1;
         HoldHud.ActionTitle = TEXT("PWR/06 · 拉合 48V 实体主闸");
-        HoldHud.StatusHint = FString::Printf(TEXT("按住 [%s / 空格] 1.5s 合闸起升深井封存货台（松手取消）"), *KInt);
+        HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("按住 [%s / 空格] 1.5s 合闸起升深井封存货台（松手取消）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::DistributorFuse)
     {
@@ -3506,7 +3550,7 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
         HoldHud.ActionTitle = (DecisionId == TEXT("medical"))
             ? TEXT("主配电台 · 接入 A 路复温岑遥（不可逆）")
             : TEXT("主配电台 · 接入 B 路启动升降井（不可逆）");
-        HoldHud.StatusHint = FString::Printf(TEXT("长按 [%s / 空格] 1.5s 推入电芯烧结保险片（松手中止，[Esc] 撤回）"), *KInt);
+        HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("长按 [%s / 空格] 1.5s 推入电芯烧结保险片（松手中止，[Esc] 撤回）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::DiverterLever)
     {
@@ -3514,7 +3558,7 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
         HoldHud.ActionTitle = (DecisionId == TEXT("well"))
             ? TEXT("储气分流阀 · 扳向左路保住检修井（不可逆）")
             : TEXT("储气分流阀 · 扳向右路保住第七苗圃（不可逆）");
-        HoldHud.StatusHint = FString::Printf(TEXT("长按 [%s / 空格] 1.5s 扳落重型铅封拉杆（松手中止，[Esc] 撤回）"), *KInt);
+        HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("长按 [%s / 空格] 1.5s 扳落重型铅封拉杆（松手中止，[Esc] 撤回）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::BeaconLever)
     {
@@ -3522,7 +3566,7 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
         HoldHud.ActionTitle = (DecisionId == TEXT("nurseryAim"))
             ? TEXT("外环引航信标 · 点亮左舷接应苗圃六童（不可逆）")
             : TEXT("外环引航信标 · 点亮右舷接应梁秋与老严（不可逆）");
-        HoldHud.StatusHint = FString::Printf(TEXT("长按 [%s / 空格] 1.5s 锁定潮汛号最终靠泊舷口（松手中止，[Esc] 撤回）"), *KInt);
+        HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("长按 [%s / 空格] 1.5s 锁定潮汛号最终靠泊舷口（松手中止，[Esc] 撤回）"), *KInt);
     }
     else if (Kind == EAftertoneHoldKind::DishBroadcast)
     {
@@ -3530,7 +3574,7 @@ void AAftertoneClinicCharacter::BeginArmedPhysicalHold(EAftertoneHoldKind Kind, 
         HoldHud.ActionTitle = (DecisionId == TEXT("redact"))
             ? TEXT("高增益发报碟 · 推发脱敏护童复录带（死人开关）")
             : TEXT("高增益发报碟 · 推发完整事故母盘（不可撤回）");
-        HoldHud.StatusHint = FString::Printf(TEXT("长按 [%s / 空格] 2.5s 死人开关向十二座港口发射（松手即中止）"), *KInt);
+        HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("长按 [%s / 空格] 2.5s 死人开关向十二座港口发射（松手即中止）"), *KInt);
     }
 
     BeginSoftCameraAim(AimTarget, 0.42f);
@@ -3682,7 +3726,7 @@ void AAftertoneClinicCharacter::UpdatePhysicalHoldSystem(float DeltaSeconds)
             HoldHud.Progress = FMath::Min(1.f, HoldHud.Progress + StageRate * Dt);
             HoldHud.Tension = FMath::Clamp(0.28f + HoldHud.Progress * 0.62f, 0.f, 1.f);
             HoldHud.StageIndex = Stage;
-            HoldHud.StatusHint = FString::Printf(TEXT("阶段 %d / 3 · 高压蒸汽收窄中（%.0f° / 360°）"), Stage, HoldHud.Progress * 360.f);
+            HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("阶段 %d / 3 · 高压蒸汽收窄中（%.0f° / 360°）"), Stage, HoldHud.Progress * 360.f);
 
             const float TargetDeg = HoldHud.Progress * 360.f;
             const float DeltaDeg = TargetDeg - ValveLastVisualDeg;
@@ -3877,15 +3921,15 @@ void AAftertoneClinicCharacter::UpdatePhysicalHoldSystem(float DeltaSeconds)
                 HoldHud.StageIndex = Ports;
                 PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_rf_sample"), 0.45f + 0.03f * Ports);
             }
-            HoldHud.StatusHint = FString::Printf(TEXT("不可撤回死人开关蓄能推发中……已连通东海近岸回收港 %d / 12（松手中止）"), Ports);
+            HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("不可撤回死人开关蓄能推发中……已连通东海近岸回收港 %d / 12（松手中止）"), Ports);
         }
         else if (HoldHud.Kind == EAftertoneHoldKind::LiftBreaker)
         {
-            HoldHud.StatusHint = FString::Printf(TEXT("48V 直流主闸蓄力咬合中 %.0f%%……准备起升深井货台"), HoldHud.Progress * 100.f);
+            HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("48V 直流主闸蓄力咬合中 %.0f%%……准备起升深井货台"), HoldHud.Progress * 100.f);
         }
         else
         {
-            HoldHud.StatusHint = FString::Printf(TEXT("重型联锁蓄力提交中 %.0f%%（不可逆，松手立即中止）"), HoldHud.Progress * 100.f);
+            HoldHud.StatusHint = FAftertoneLoc::Fmt(TEXT("重型联锁蓄力提交中 %.0f%%（不可逆，松手立即中止）"), HoldHud.Progress * 100.f);
         }
 
         if (HoldHud.Progress >= 1.f)
@@ -3923,6 +3967,7 @@ void AAftertoneClinicCharacter::TriggerContactMicWallPing()
     PingReplyLabel.Empty();
     ActivePingReplyWorldLoc = FVector::ZeroVector;
 
+    bLastWallPingHitSurface = bHit;
     if (!bHit)
     {
         AcousticPingFeedback = TEXT("空挥——靠近舱壁、管道或阀门 2.5 米内敲击可监听回声");
@@ -3941,12 +3986,12 @@ void AAftertoneClinicCharacter::TriggerContactMicWallPing()
                 const bool bFaulty = (vi == 0 || vi == 2) && !Story->IsPumpValveFixed(vi);
                 if (bFaulty)
                 {
-                    AcousticPingFeedback = FString::Printf(TEXT("V-0%d 管壁回声尖锐啸叫——高压蒸汽正在剧烈泄漏！长按 [E] 拧死！"), vi + 1);
+                    AcousticPingFeedback = FAftertoneLoc::Fmt(TEXT("V-0%d 管壁回声尖锐啸叫——高压蒸汽正在剧烈泄漏！长按 [E] 拧死！"), vi + 1);
                     PlayOneShotSfx(TEXT("/Game/Audio/M3/SFX/sfx_hyd_hiss"), 0.72f);
                 }
                 else
                 {
-                    AcousticPingFeedback = FString::Printf(TEXT("V-0%d 管壁回声沉闷平稳——主密封完好，无需关断"), vi + 1);
+                    AcousticPingFeedback = FAftertoneLoc::Fmt(TEXT("V-0%d 管壁回声沉闷平稳——主密封完好，无需关断"), vi + 1);
                 }
                 return;
             }
@@ -3987,7 +4032,7 @@ void AAftertoneClinicCharacter::TriggerContactMicWallPing()
         const FVector LivingLoc = bLiangInShaft ? FVector(-480.f, -90.f, 65.f) : FVector(352.f, 138.f, 108.f);
         const float DistM = FVector::Dist(P, LivingLoc) * 0.01f;
         const float Atten = FMath::Clamp(1.0f - (DistM / 18.0f), 0.25f, 0.80f);
-        AcousticPingFeedback = FString::Printf(TEXT("钢壁远端（约 %.1f m）传来微弱金属回敲——雷达已锁定生还者方位！"), DistM);
+        AcousticPingFeedback = FAftertoneLoc::Fmt(TEXT("钢壁远端（约 %.1f m）传来微弱金属回敲——雷达已锁定生还者方位！"), DistM);
         EmitDirectionalPingReply(LivingLoc, bLiangInShaft ? TEXT("远端管网 · 梁秋回音") : TEXT("远端舱壁 · 苗圃轻敲"), true);
         FTimerDelegate Del = FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AAftertoneClinicCharacter>(this), Atten, bLiangInShaft]()
         {
@@ -4036,8 +4081,8 @@ void AAftertoneClinicCharacter::TriggerContactMicWallPing()
     {
         if (!Story->HasFlag(TEXT("circuit")) && FVector::Dist(P, FVector(-520.f, 295.f, 145.f)) < 320.f)
         {
-            AcousticPingFeedback = TEXT("墙内线槽回响刺耳 50Hz 漏电嗡鸣——声呐已标定 C 支路 0.2 MΩ 故障方位！");
-            EmitDirectionalPingReply(FVector(-631.5f, 268.f, 145.f), TEXT("C 支路 · 50Hz 漏电嗡鸣"), false);
+            AcousticPingFeedback = TEXT("墙内线槽回响刺耳的直流逆变纹波与碳化爬电嗡鸣——声呐已标定 C 支路 0.2 MΩ 绝缘击穿方位！");
+            EmitDirectionalPingReply(FVector(-631.5f, 268.f, 145.f), TEXT("C 支路 · 0.2 MΩ 碳化爬电嗡鸣"), false);
             PlayOneShotSfx(TEXT("/Game/Audio/M4/SFX/sfx_ohm_probe"), 0.78f);
             return;
         }
@@ -4712,7 +4757,7 @@ void AAftertoneClinicCharacter::HandleQuickSave()
             HudWidget->PushToast(TEXT("航行日志已保存（F5）"));
         }
     }
-    else if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("保存失败：") + Err);
+    else if (HudWidget.IsValid()) HudWidget->PushToast(ALOC(TEXT("保存失败：")) + ALOC(Err));
 }
 
 void AAftertoneClinicCharacter::HandleQuickLoad()
@@ -4734,7 +4779,7 @@ void AAftertoneClinicCharacter::HandleQuickLoad()
     // Step 1: Parse & stage validated save snapshot into Story memory ONCE (eliminates cross-map/same-map disk TOCTOU!)
     if (!Story->StageCrossMapLoadFromDisk(CurrentMapPath, Story->GetCurrentRoom(), SavedRoom, &Err))
     {
-        if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("读取失败：") + Err);
+        if (HudWidget.IsValid()) HudWidget->PushToast(ALOC(TEXT("读取失败：")) + ALOC(Err));
         return;
     }
 
@@ -4784,7 +4829,7 @@ void AAftertoneClinicCharacter::HandleQuickLoad()
     else
     {
         Story->ClearStagedCrossMapLoad();
-        if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("读取失败：") + Err);
+        if (HudWidget.IsValid()) HudWidget->PushToast(ALOC(TEXT("读取失败：")) + ALOC(Err));
     }
 }
 
@@ -4838,7 +4883,7 @@ void AAftertoneClinicCharacter::TryTriggerAreaBanner(FName RoomId)
     if (RoomId == TEXT("commons")) { Title = TEXT("潮汐大厅"); Subtitle = TEXT("SECTOR RING-00 · 中央转运与主配电环廊"); }
     else if (RoomId == TEXT("quarters")) { Title = TEXT("轮班宿舍"); Subtitle = TEXT("SECTOR Q-04 · 乘员起居舱与应急工具柜"); }
     else if (RoomId == TEXT("clinic")) { Title = TEXT("低温诊疗室"); Subtitle = TEXT("SECTOR C-07 · 休眠生命维持舱"); }
-    else if (RoomId == TEXT("pumps")) { Title = TEXT("潮汐泵房"); Subtitle = TEXT("SECTOR HYD-04 · 热控冷凝井与储气均压间"); }
+    else if (RoomId == TEXT("pumps")) { Title = TEXT("潮汐泵房"); Subtitle = TEXT("SECTOR HYD-04 · 热控冷凝井与气液蓄能均压间"); }
     else if (RoomId == TEXT("garden")) { Title = TEXT("第七苗圃"); Subtitle = TEXT("SECTOR NUR-07 · 内环儿童保育与混气生保舱"); }
     else if (RoomId == TEXT("cradle")) { Title = TEXT("逃生艇坞"); Subtitle = TEXT("SECTOR BAY-09 · 返航撤离舱与外舷对接环"); }
     else if (RoomId == TEXT("lift")) { Title = TEXT("货运升降井"); Subtitle = TEXT("SECTOR PWR-06 · 48V 主母线与深井货台"); }
@@ -6022,7 +6067,7 @@ void AAftertoneClinicCharacter::TickDisplaySyncWatch(float DeltaSeconds)
         {
             if (bPendingDisplayShowToast)
             {
-                HudWidget->PushToast(FString::Printf(TEXT("显示设置已应用：%dx%d"), UserPrefs.ResolutionX, UserPrefs.ResolutionY));
+                HudWidget->PushToast(FAftertoneLoc::Fmt(TEXT("显示设置已应用：%dx%d"), UserPrefs.ResolutionX, UserPrefs.ResolutionY));
             }
             if (bSettingsMenuOpen && SettingsActiveTab == 0)
             {
@@ -6058,7 +6103,7 @@ void AAftertoneClinicCharacter::UpdateAirlockTransition(float DeltaSeconds)
             {
                 SetPsoBatchModeSafe(true);
                 AirlockFadeAlpha = 1.0f;
-                PsoWarmupHintText = FString::Printf(TEXT("着色器管线预热中...（剩余 %u 项）"), Rem);
+                PsoWarmupHintText = FAftertoneLoc::Fmt(TEXT("着色器管线预热中...（剩余 %u 项）"), Rem);
                 return;
             }
             UE_LOG(LogTemp, Display, TEXT("[PSO] Warmup finished/timeout Rem=%u Elapsed=%.2fs Timeout=%.1fs"),
@@ -6223,7 +6268,7 @@ void AAftertoneClinicCharacter::UpdateFocusRaycast()
             }
             else if (CurName >= 0)
             {
-                FocusedPrompt = FString::Printf(TEXT("唤名点名 · 当前名牌［%s］（[E] 切换姓名 · [Z] 拉近看衣帽）"),
+                FocusedPrompt = FAftertoneLoc::Fmt(TEXT("唤名点名 · 当前名牌［%s］（[E] 切换姓名 · [Z] 拉近看衣帽）"),
                     *UAftertoneStorySubsystem::GetChildShortName(CurName));
             }
             else
@@ -6307,7 +6352,7 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
                 BestPos = Pos;
                 BestFreq = FreqHz;
                 BestDiscoverable = bDiscoverable;
-                BestLabel = Label;
+                BestLabel = ALOC(Label);
                 bHasBest = true;
             }
             return Sig;
@@ -6332,7 +6377,7 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
             const float Hum = 0.55f + 0.35f * FMath::Abs(FMath::Sin(T * 6.2f));
             SampleSource(TEXT("commons_cable"), FVector(434.f, 195.f, 125.f), 340.f,
                 CurRoute == TEXT("medical") ? (Hum * 0.62f) : Hum, 6.2f, true,
-                CurRoute == TEXT("medical") ? TEXT("B 路琥珀线 · 断电静默（升降制动锁死）") : TEXT("B 路琥珀线 · 升降井配重与漏电嗡鸣"));
+                CurRoute == TEXT("medical") ? TEXT("B 路琥珀线 · 断电静默（升降制动锁死）") : TEXT("B 路琥珀线 · 升降井配重与碳化爬电嗡鸣"));
             SampleSource(TEXT("commons_window"), FVector(0.f, -345.f, 125.f), 280.f, 0.62f, 2.8f, false, TEXT("舷窗短波 · 潮汛号守听载波"));
             // Phase 1C S1: Spatial memory #9 (Quarters bedside rehearsal tape echo)
             const float BedTape = 0.48f + 0.36f * FMath::Sin(T * 4.1f);
@@ -6380,7 +6425,7 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
             }
             if (Story && Story->GetPressureState().bBypassLeakOpen && !Story->HasFlag(TEXT("pressure")))
             {
-                SampleSource(TEXT("hyd_bypass"), FVector(-600.f, 295.f, 145.f), 320.f, 0.78f, 9.5f, false, TEXT("均压台旁通 · 高压储气管路嘶嘶泄压"));
+                SampleSource(TEXT("hyd_bypass"), FVector(-600.f, 295.f, 145.f), 320.f, 0.78f, 9.5f, false, TEXT("气液蓄能均压台旁通 · 氮气背压管路嘶嘶泄压"));
             }
             if (!bResonanceDone)
             {
@@ -6401,7 +6446,7 @@ void AAftertoneClinicCharacter::UpdateAcousticEarpiece(float DeltaSeconds)
                 const float Arc = 0.55f + 0.45f * FMath::Abs(FMath::Sin(T * 7.8f));
                 SampleSource(TEXT("lift_circuit"), FVector(-620.f, 305.f, 145.f), 340.f, Arc, 7.8f, false, TEXT("PWR/06 配电柜 · 48V 过载跳闸警报嗡鸣"));
                 const float FaultHum = 0.78f + 0.22f * FMath::Abs(FMath::Sin(T * 9.2f));
-                SampleSource(TEXT("lift_c_fault"), FVector(-480.f, 295.f, 145.f), 380.f, FaultHum, 9.2f, false, TEXT("北墙 C 支路检修灯带 · 0.2 MΩ 漏电弧光嗡鸣（建议在 PWR/06 隔离 C 支路）"));
+                SampleSource(TEXT("lift_c_fault"), FVector(-480.f, 295.f, 145.f), 380.f, FaultHum, 9.2f, false, TEXT("北墙 C 支路检修灯带 · 0.2 MΩ 盐雾碳化爬电嗡鸣（建议在 PWR/06 隔离 C 支路）"));
             }
             SampleSource(TEXT("lift_platform"), FVector(-480.f, -60.f, 110.f), 360.f, 0.52f + 0.32f * FMath::Sin(T * 2.8f), 2.8f, true, TEXT("升降井货台 · 00:17 铅铜盘齿轮咬合残响"));
             SampleSource(TEXT("archive_tape"), FVector(120.f, -245.f, 120.f), 300.f, 0.56f, 5.0f, true, TEXT("事故母盘机 · 模拟磁头与底噪震动"));

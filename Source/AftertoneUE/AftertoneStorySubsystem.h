@@ -80,6 +80,7 @@ public:
     void BroadcastRestoredState() { OnStateChanged.Broadcast(); }
     void ReconcileCorrectionCopy(bool bSilent = false);
     void CancelActiveHoldInputs();
+    void RefreshLocalizedState();
 
     // Standalone level editor launch defaults
     void EnsureStandaloneClinicDefaults();

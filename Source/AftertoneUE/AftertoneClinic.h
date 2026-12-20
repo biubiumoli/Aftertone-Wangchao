@@ -106,6 +106,8 @@ public:
     void SyncDisplayPrefsFromActiveViewport();
     void ApplyGraphicsQualityPresetInternal(int32 PresetIndex, bool bPersist);
     void SetSubtitleSizeMode(int32 ModeIdx);
+    void SetLanguage(const FString& InLangCode, bool bPersist = true);
+    FString GetLanguageCode() const { return UserPrefs.Language; }
     bool SetCustomActionKey(FName ActionId, FKey NewKey);
     void ResetAllUserPrefsToDefaults();
     void ResetKeyBindingsToDefaults();
@@ -842,6 +844,7 @@ private:
     FVector ActivePingReplyWorldLoc = FVector::ZeroVector;
     float PingReplySonarTimer = 0.f;
     bool bPingReplyIsLiving = false;
+    bool bLastWallPingHitSurface = false;
     FString PingReplyLabel;
     float VoiceprintScrubSfxCooldown = 0.f;
 

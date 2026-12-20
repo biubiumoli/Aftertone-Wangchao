@@ -1,4 +1,6 @@
 #include "AftertoneClinic.h"
+#include "AftertoneLoc.h"
+#include "Components/WidgetComponent.h"
 #include "AftertoneInteractable.h"
 #include "AftertoneStorySubsystem.h"
 #include "SAftertoneHUD.h"
@@ -2069,7 +2071,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 AcousticPingTimer = 0.f;
                 QASetLockedCam(FVector(-60.f, -200.f, 92.f), FVector(-60.f, 520.f, 160.f));
                 TriggerContactMicWallPing();
-                if (!AcousticPingFeedback.Contains(TEXT("空挥")) || GetPingReplySonarAlpha() > 0.01f || !GetPingReplyLabel().IsEmpty())
+                if (bLastWallPingHitSurface || AcousticPingFeedback.IsEmpty() || GetPingReplySonarAlpha() > 0.01f || !GetPingReplyLabel().IsEmpty())
                 {
                     QAFail(FString::Printf(TEXT("air_swing_retained_stale_sonar alpha=%.2f label=%s fb=%s"),
                         GetPingReplySonarAlpha(), *GetPingReplyLabel(), *AcousticPingFeedback));
@@ -2843,14 +2845,14 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             AirlockStatusText = TEXT("望潮号渲染管线初始化");
             LevelWarmupFramesRemaining = 1;
             SetPsoBatchModeSafe(true);
-            PsoWarmupHintText = FString::Printf(TEXT("着色器管线预热中...（剩余 %u 项）"), GetEffectivePsoPrecompilesRemaining());
+            PsoWarmupHintText = FAftertoneLoc::Fmt(TEXT("着色器管线预热中...（剩余 %u 项）"), GetEffectivePsoPrecompilesRemaining());
 
             QAStage = 3;
             QAStageTimer = 0.f;
         }
         else if (QAStage == 3 && QAStageTimer >= 0.22f)
         {
-            if (!bPsoWarmupActive || PsoLastBatchMode != 0 || !PsoWarmupHintText.Contains(TEXT("着色器管线预热中")))
+            if (!bPsoWarmupActive || PsoLastBatchMode != 0 || PsoWarmupHintText.IsEmpty())
             {
                 QAFail(FString::Printf(TEXT("pso_warmup_active_check_failed active=%d mode=%d hint=%s"),
                     bPsoWarmupActive ? 1 : 0, PsoLastBatchMode, *PsoWarmupHintText));
@@ -2942,6 +2944,450 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         else if (QAStage == 6 && QAStageTimer >= 0.30f)
         {
             QAFinish();
+        }
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // 20. v40_i18n_en_audit (3-Map Auto-Travel Chain: Act1 -> Medical Lower -> Relay Upper):
+    //   Full English-mode state-machine audit covering ALL 16 screens (Title+Branches, Settings 4 tabs,
+    //   Dock/Commons Sonar + UV translation, Voiceprint Aligner, Journal 4 tabs with Save-v5 canonical Chinese entries,
+    //   HYD/04 Hydropneumatic Accumulator, PWR/06 500V Carbonized Flashover, CX-NAV LVLH Rendezvous,
+    //   Copper Seal + Top Echo + Same-Frame Toast under 122% Large Subtitles, and Ending Arrival Report with Gold Badge).
+    //   Hard gates on EVERY stage:
+    //     (1) AuditVisibleHudOverlaps(): overlap_count == 0 && oob == 0
+    //     (2) AuditVisibleCjkLeaks(): leaked_count == 0 across BOTH HUD tree AND all 3D DiegeticScreenComps!
+    // -------------------------------------------------------------------------
+    if (QAScenarioName.Equals(TEXT("v40_i18n_en_audit"), ESearchCase::IgnoreCase))
+    {
+        auto RunStageAudits = [&](const TCHAR* StageTag, bool bRequireBranches = false) -> bool
+        {
+            if (!HudWidget.IsValid()) { QAFail(TEXT("hud_null")); return false; }
+            const FAftertoneHudRectAuditResult RA = HudWidget->AuditVisibleHudOverlaps();
+            FAftertoneCjkAuditResult CA = HudWidget->AuditVisibleCjkLeaks();
+            for (int32 di = 0; di < DiegeticScreenComps.Num(); ++di)
+            {
+                if (UWidgetComponent* WC = DiegeticScreenComps[di].Get())
+                {
+                    if (TSharedPtr<SWidget> SW = WC->GetSlateWidget())
+                    {
+                        SAftertoneHUD::AuditWidgetTreeForCjkLeaks(SW.ToSharedRef(), CA, FString::Printf(TEXT("3D_%d"), di));
+                    }
+                }
+            }
+            UE_LOG(LogTemp, Display, TEXT("[QA_V40_EN_AUDIT] stage=%s rect_checked=%d overlaps=%d oob=%d cjk_checked=%d cjk_leaks=%d cjk_detail=%s rect_detail=%s"),
+                StageTag, RA.CheckedCount, RA.OverlapCount, RA.OutOfBoundsCount, CA.CheckedWidgets, CA.LeakedCount, *CA.Summary, *RA.Summary);
+            if (RA.OverlapCount > 0 || RA.OutOfBoundsCount > 0 || (bRequireBranches && RA.CheckedCount < 4))
+            {
+                QAFail(FString::Printf(TEXT("%s_rect_fail checked=%d overlap=%d oob=%d detail=%s"),
+                    StageTag, RA.CheckedCount, RA.OverlapCount, RA.OutOfBoundsCount, *RA.Summary));
+                return false;
+            }
+            if (CA.LeakedCount > 0)
+            {
+                QAFail(FString::Printf(TEXT("%s_cjk_leak count=%d detail=%s"), StageTag, CA.LeakedCount, *CA.Summary));
+                return false;
+            }
+            return true;
+        };
+
+        // ---- MAP 1: L_Act1_Wangchao ----
+        // IMPORTANT: FScreenshotRequest executes at end-of-frame AFTER Tick(), so EVERY QATakeShot()
+        // MUST return before transitioning UI state on the next stage (~0.20s later)!
+        if (bIsAct1Level)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.45f)
+            {
+                if (!HudWidget.IsValid()) { QAFail(TEXT("hud_null")); return; }
+                if (FAftertoneLoc::GetLoadedEntryCount() < 1500)
+                {
+                    QAFail(FString::Printf(TEXT("en_json_not_loaded count=%d path=%s"),
+                        FAftertoneLoc::GetLoadedEntryCount(), *FAftertoneLoc::GetLocalizationFilePath()));
+                    return;
+                }
+                SetLanguage(TEXT("en"), false);
+                int32 CurMode = 1, CurW = 1600, CurH = 900;
+                FAftertoneUserSettingsStore::QueryActualViewportDisplay(CurMode, CurW, CurH);
+                UserPrefs.SubtitleSizeMode = (CurW <= 1366) ? 1 : 0;
+                Story->UnlockEndingInMemoryForQA(TEXT("allhands"));
+                bTitleScreenActive = true;
+                HudWidget->ClearTransientBanners();
+                HudWidget->InvalidateLocalizedPanels();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 0.45f)
+            {
+                if (!RunStageAudits(TEXT("01_en_title_branches"), true)) return;
+                QATakeShot(TEXT("01_en_title_branches"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.22f)
+            {
+                bTitleScreenActive = false;
+                Story->MarkTitleScreenDismissed();
+                OpenSettingsMenu(0);
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("02_en_settings_tab0"))) return;
+                QATakeShot(TEXT("02_en_settings_tab0"));
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 4 && QAStageTimer >= 0.22f)
+            {
+                SetSettingsActiveTab(1);
+                QAStage = 5;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 5 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("03_en_settings_tab1"))) return;
+                QATakeShot(TEXT("03_en_settings_tab1"));
+                QAStage = 6;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 6 && QAStageTimer >= 0.22f)
+            {
+                SetSettingsActiveTab(2);
+                QAStage = 7;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 7 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("04_en_settings_tab2"))) return;
+                QATakeShot(TEXT("04_en_settings_tab2"));
+                QAStage = 8;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 8 && QAStageTimer >= 0.22f)
+            {
+                SetSettingsActiveTab(3);
+                QAStage = 9;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 9 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("05_en_settings_tab3"))) return;
+                QATakeShot(TEXT("05_en_settings_tab3"));
+                QAStage = 10;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 10 && QAStageTimer >= 0.22f)
+            {
+                CloseSettingsMenu();
+                Story->SetFlag(TEXT("cell"));
+                Story->SetCurrentRoom(TEXT("commons"));
+                if (Story->GetEarpieceMode() != EAftertoneEarpieceMode::ContactMic) Story->ToggleEarpieceMode();
+                const int32 UvIdx = QAFindUvSpot(TEXT("uv_board"));
+                if (UvIdx >= 0)
+                {
+                    QATeleportFacing(UvSpots[UvIdx].Loc, 165.f, 92.f);
+                }
+                bFlashlightOn = true;
+                bUvMode = true;
+                RefreshFPDeviceMaterials();
+                TriggerContactMicWallPing();
+                UvScanTitle = UAftertoneStorySubsystem::GetUvClueTitle(TEXT("uv_board"));
+                UvScanTimer = 0.55f;
+                HudWidget->RebuildDynamicSections();
+                QAStage = 11;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 11 && QAStageTimer >= 0.45f)
+            {
+                if (!RunStageAudits(TEXT("06_en_commons_sonar_uv"))) return;
+                QATakeShot(TEXT("06_en_commons_sonar_uv"));
+                QAStage = 12;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 12 && QAStageTimer >= 0.22f)
+            {
+                bUvMode = false;
+                bFlashlightOn = false;
+                UvScanTimer = 0.f;
+                UvScanTitle.Empty();
+                RefreshFPDeviceMaterials();
+                Story->SetCurrentRoom(TEXT("quarters"));
+                Story->VoiceprintSampleBroadcast();
+                Story->OpenVoiceprintConsole();
+                Story->VoiceprintSetOffset(-180.f, true);
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 13;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 13 && QAStageTimer >= 0.45f)
+            {
+                if (!RunStageAudits(TEXT("07_en_voiceprint_aligner"))) return;
+                QATakeShot(TEXT("07_en_voiceprint_aligner"));
+                QAStage = 14;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 14 && QAStageTimer >= 0.22f)
+            {
+                Story->CloseVoiceprintConsole();
+                Story->RecordJournal(TEXT("reboost"), TEXT("同一张检修标签"),
+                    TEXT("隔离区外缘的无人姿控系统上周刚按自动星历完成了最近一次定期近地抬轨（420 km），站内旋转离心环因此三年未曾衰减坠毁、仍在维持模拟重力。紧挨着的最后一栏是七天前签发的港务封存回收工单，取件人签着阿澄的名字。"));
+                Story->SetFlag(TEXT("duplex"));
+                Story->SetFlag(TEXT("tape"));
+                Story->SetFlag(TEXT("uv_board"));
+                Story->SetFlag(TEXT("seal"));
+                Story->SetFlag(TEXT("manifest"));
+                Story->SetFlag(TEXT("roster"));
+                Story->SetFlag(TEXT("uv_whale"));
+                Story->SetFlag(TEXT("uv_archive"));
+                Story->SetFlag(TEXT("buoy"));
+                Story->SetFlag(TEXT("shortwave"));
+                Story->SetFlag(TEXT("toy_radio_1066"));
+                Story->DiscoverUvClue(TEXT("uv_nursery"));
+                Story->TryDeducePair(TEXT("c_duplex"), TEXT("c_tape"));
+                Story->TryDeducePair(TEXT("c_board"), TEXT("c_0017"));
+                Story->TryDeducePair(TEXT("c_nightlamp"), TEXT("c_roster"));
+                Story->TryDeducePair(TEXT("c_whale"), TEXT("c_uvwhale"));
+
+                bJournalOpen = true;
+                HudWidget->ClearTransientBanners();
+                HudWidget->OpenJournalOnTab(0);
+                QAStage = 15;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 15 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("08_en_journal_tab0"))) return;
+                QATakeShot(TEXT("08_en_journal_tab0"));
+                QAStage = 16;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 16 && QAStageTimer >= 0.22f)
+            {
+                HudWidget->OpenJournalOnTab(1);
+                QAStage = 17;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 17 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("09_en_journal_tab1"))) return;
+                QATakeShot(TEXT("09_en_journal_tab1"));
+                QAStage = 18;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 18 && QAStageTimer >= 0.22f)
+            {
+                HudWidget->OpenJournalOnTab(2);
+                QAStage = 19;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 19 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("10_en_journal_tab2"))) return;
+                QATakeShot(TEXT("10_en_journal_tab2"));
+                QAStage = 20;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 20 && QAStageTimer >= 0.22f)
+            {
+                HudWidget->OpenJournalOnTab(3);
+                QAStage = 21;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 21 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("11_en_journal_tab3"))) return;
+                QATakeShot(TEXT("11_en_journal_tab3"));
+                QAStage = 22;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 22 && QAStageTimer >= 0.22f)
+            {
+                bJournalOpen = false;
+                HudWidget->RebuildDynamicSections();
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Medical_Lower")));
+                return;
+            }
+            return;
+        }
+
+        // ---- MAP 2: L_Medical_Lower (HYD/04 Hydropneumatic Accumulator) ----
+        if (bIsMedicalLowerLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.50f)
+            {
+                SetLanguage(TEXT("en"), false);
+                Story->EnsureStandaloneMedicalDefaults();
+                Story->InteractPumpValve(0);
+                Story->InteractPumpValve(2);
+                QASetLockedCam(FVector(-600.f, 155.f, 128.f), FVector(-600.f, 305.f, 146.f));
+                Story->OpenPressureConsole();
+                Story->PressureToggleBypassValve();
+                Story->PressureRecoverBypass();
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 0.45f)
+            {
+                if (!RunStageAudits(TEXT("12_en_hyd04_accumulator"))) return;
+                QATakeShot(TEXT("12_en_hyd04_accumulator"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.25f)
+            {
+                Story->ClosePressureConsole();
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Relay_Upper")));
+                return;
+            }
+            return;
+        }
+
+        // ---- MAP 3: L_Relay_Upper (PWR/06 500V Flashover, CX-NAV LVLH, Copper Seal + Echo + Toast, Ending Gold Badge) ----
+        if (bIsRelayUpperLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.50f)
+            {
+                SetLanguage(TEXT("en"), false);
+                int32 CurMode = 1, CurW = 1600, CurH = 900;
+                FAftertoneUserSettingsStore::QueryActualViewportDisplay(CurMode, CurW, CurH);
+                UserPrefs.SubtitleSizeMode = (CurW <= 1366) ? 1 : 0;
+                Story->EnsureStandaloneRelayDefaults();
+                QASetLockedCam(FVector(-620.f, 145.f, 132.f), FVector(-620.f, 295.f, 148.f));
+                Story->OpenCircuitConsole();
+                Story->CircuitProbeFeed(2); // 0.2 MOhm 500V DC carbonized tracking flashover arc!
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 0.40f)
+            {
+                if (!RunStageAudits(TEXT("13_en_pwr06_flashover"))) return;
+                QATakeShot(TEXT("13_en_pwr06_flashover"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.25f)
+            {
+                Story->CloseCircuitConsole();
+                Story->SetFlag(TEXT("circuit"));
+                Story->SetFlag(TEXT("ferry"));
+                Story->SetFlag(TEXT("chaoXun"));
+                Story->SetFlag(TEXT("morse_ok"));
+                Story->SetCurrentRoom(TEXT("antenna"));
+                QASetLockedCam(FVector(935.f, 0.f, 128.f), FVector(1220.f, 0.f, 138.f));
+                Story->OpenOrbitDockConsole();
+                Story->OrbitDockRetrograde();
+                Story->OrbitDockRetrograde();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 0.45f)
+            {
+                if (!RunStageAudits(TEXT("14_en_cxnav_lvlh"))) return;
+                QATakeShot(TEXT("14_en_cxnav_lvlh"));
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 4 && QAStageTimer >= 0.25f)
+            {
+                Story->CloseOrbitDockConsole();
+                UserPrefs.SubtitleSizeMode = 1;
+                OpenPropInspect(EAftertoneInspectProp::CopperSeal);
+                ApplyCopperRubDelta(0.55f);
+                OnAcousticEchoTriggered(
+                    ALOC(TEXT("00:17 铅铜盘齿轮残响")),
+                    ALOC(TEXT("（站时 00:17，货运升降机钢缆发出最后一声闷响，铅铜盘边缘咬下深齿痕——六份儿童呼吸面罩正由梁秋亲手送往第七苗圃。）")),
+                    TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
+                HudWidget->PushToast(ALOC(TEXT("铅铜盘拓印进行中 · 空间声学残响与提示自动顺排避让")));
+                HudWidget->RebuildDynamicSections();
+                QAStage = 5;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 5 && QAStageTimer >= 0.45f)
+            {
+                if (!RunStageAudits(TEXT("15_en_copper_echo_toast"))) return;
+                QATakeShot(TEXT("15_en_copper_echo_toast"));
+                QAStage = 6;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 6 && QAStageTimer >= 0.25f)
+            {
+                ClosePropInspect();
+                EchoMemoryTimer = 0.f;
+                HudWidget->ClearTransientBanners();
+                Story->SetFlag(TEXT("duplex"));
+                Story->SetFlag(TEXT("tape"));
+                Story->SetFlag(TEXT("uv_board"));
+                Story->SetFlag(TEXT("seal"));
+                Story->SetFlag(TEXT("manifest"));
+                Story->SetFlag(TEXT("roster"));
+                Story->SetFlag(TEXT("uv_whale"));
+                Story->SetFlag(TEXT("uv_archive"));
+                Story->SetFlag(TEXT("toy_radio_1066"));
+                Story->TryDeducePair(TEXT("c_duplex"), TEXT("c_tape"));
+                Story->TryDeducePair(TEXT("c_board"), TEXT("c_0017"));
+                Story->TryDeducePair(TEXT("c_nightlamp"), TEXT("c_roster"));
+                Story->TryDeducePair(TEXT("c_whale"), TEXT("c_uvwhale"));
+                Story->CommitArmedDecision(TEXT("relay"));
+                Story->SetFlag(TEXT("publicBroadcast"));
+                Story->CommitArmedDecision(TEXT("depart"));
+                SkipEndingFilm();
+                if (!Story->GetEndingReport().bFullEvidenceVerified)
+                {
+                    QAFail(TEXT("en_ending_missing_full_forensics_badge"));
+                    return;
+                }
+                HudWidget->RebuildDynamicSections();
+                QAStage = 7;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 7 && QAStageTimer >= 0.55f)
+            {
+                if (!RunStageAudits(TEXT("16_en_ending_full_forensics"), true)) return;
+                QATakeShot(TEXT("16_en_ending_full_forensics"));
+                QAStage = 8;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 8 && QAStageTimer >= 0.25f)
+            {
+                // Live zero-restart roundtrip check: EN -> ZH -> EN, then let Slate lay out on next tick!
+                SetLanguage(TEXT("zh-CN"), false);
+                if (FAftertoneLoc::IsEnglish())
+                {
+                    QAFail(TEXT("hotswitch_to_zh_failed"));
+                    return;
+                }
+                SetLanguage(TEXT("en"), false);
+                if (!FAftertoneLoc::IsEnglish())
+                {
+                    QAFail(TEXT("hotswitch_back_to_en_failed"));
+                    return;
+                }
+                QAStage = 9;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 9 && QAStageTimer >= 0.35f)
+            {
+                if (!RunStageAudits(TEXT("17_en_hotswitch_roundtrip"), true)) return;
+                QAPass(FString::Printf(
+                    TEXT("en_entries=%d stages_audited=17 overlap_count=0 oob=0 cjk_leaks=0 gold_badge=1 hotswitch_roundtrip=1"),
+                    FAftertoneLoc::GetLoadedEntryCount()));
+                QAStage = 10;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 10 && QAStageTimer >= 0.30f)
+            {
+                QAFinish();
+            }
+            return;
         }
         return;
     }

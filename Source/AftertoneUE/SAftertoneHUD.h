@@ -16,6 +16,13 @@ struct FAftertoneHudRectAuditResult
     FString Summary;
 };
 
+struct FAftertoneCjkAuditResult
+{
+    int32 CheckedWidgets = 0;
+    int32 LeakedCount = 0;
+    FString Summary;
+};
+
 class SAftertoneHUD : public SCompoundWidget
 {
 public:
@@ -26,6 +33,7 @@ public:
 
     void Construct(const FArguments& InArgs);
     void RebuildDynamicSections();
+    void InvalidateLocalizedPanels();
     void PushToast(const FString& Message);
     void ShowOpeningTitleCard(const FString& Line1, const FString& Line2, float DurationSec = 6.5f);
     void ShowAreaBanner(const FString& Title, const FString& Subtitle, float DurationSec = 2.6f);
@@ -37,6 +45,8 @@ public:
     int32 GetVoiceprintRebuildCount() const { return VoiceprintRebuildCount; }
     bool IsSettingsBodyPopulated() const;
     FAftertoneHudRectAuditResult AuditVisibleHudOverlaps() const;
+    FAftertoneCjkAuditResult AuditVisibleCjkLeaks() const;
+    static void AuditWidgetTreeForCjkLeaks(const TSharedRef<SWidget>& Root, FAftertoneCjkAuditResult& InOutResult, const FString& ScopeTag);
 
     // Phase 2 A3: Read-only 512x256 Slate telemetry panels rendered onto 3D machine UWidgetComponents
     static TSharedRef<SWidget> CreateDiegeticScreenWidget(FName ScreenId, UAftertoneStorySubsystem* Story);

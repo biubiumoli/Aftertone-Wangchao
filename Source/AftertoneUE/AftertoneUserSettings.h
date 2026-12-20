@@ -27,6 +27,7 @@ struct FAftertoneUserPrefs
     int32 ResolutionY = 1080;
 
     int32 SubtitleSizeMode = 0;     // 0=Standard (1.0x), 1=Large (1.22x)
+    FString Language = TEXT("zh-CN"); // "zh-CN" or "en"
 
     TMap<FName, FKey> KeyBindings;
 
@@ -77,6 +78,7 @@ public:
         int32* OutConfirmedMode = nullptr, int32* OutConfirmedX = nullptr, int32* OutConfirmedY = nullptr);
 
     static const TArray<FAftertoneKeybindEntry>& GetAllKeybindDefs();
+    static FString GetKeybindDisplayLabel(const FAftertoneKeybindEntry& Entry);
     static bool IsValidActionId(FName ActionId);
     static FString FormatKeyShortName(const FKey& Key);
     static bool IsAllowedRebindKey(const FKey& Key);

@@ -1,0 +1,408 @@
+#include "AftertoneLoc.h"
+
+#include <cstdarg>
+#include "Dom/JsonObject.h"
+#include "Misc/CommandLine.h"
+#include "Misc/CString.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "Misc/VarArgs.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+
+namespace
+{
+static EAftertoneLanguage GCurrentLanguage = EAftertoneLanguage::ZhCN;
+static bool GbCliLangOverride = false;
+static bool GbUserExplicitLangChange = false;
+static bool GbEnTableLoaded = false;
+static TMap<FString, FString> GEnTable;
+
+// Load-time printf specifier extractor so a hand-edited NonUFS en.json can never trigger format-string UB in Shipping.
+static TArray<FString> ExtractPrintfSpecs(const FString& Str)
+{
+    TArray<FString> Specs;
+    const int32 Len = Str.Len();
+    for (int32 i = 0; i < Len; ++i)
+    {
+        if (Str[i] != TEXT('%')) continue;
+        if (i + 1 < Len && Str[i + 1] == TEXT('%'))
+        {
+            Specs.Add(TEXT("%%"));
+            ++i;
+            continue;
+        }
+        int32 j = i + 1;
+        while (j < Len && (Str[j] == TEXT('-') || Str[j] == TEXT('+') || Str[j] == TEXT('0') || Str[j] == TEXT(' ') || Str[j] == TEXT('#'))) ++j;
+        while (j < Len && ((Str[j] >= TEXT('0') && Str[j] <= TEXT('9')) || Str[j] == TEXT('*'))) ++j;
+        if (j < Len && Str[j] == TEXT('.'))
+        {
+            ++j;
+            while (j < Len && ((Str[j] >= TEXT('0') && Str[j] <= TEXT('9')) || Str[j] == TEXT('*'))) ++j;
+        }
+        while (j < Len && (Str[j] == TEXT('l') || Str[j] == TEXT('h') || Str[j] == TEXT('z') || Str[j] == TEXT('t'))) ++j;
+        if (j < Len)
+        {
+            const TCHAR C = Str[j];
+            if (C == TEXT('d') || C == TEXT('i') || C == TEXT('u') || C == TEXT('o') || C == TEXT('x') || C == TEXT('X')
+                || C == TEXT('f') || C == TEXT('F') || C == TEXT('e') || C == TEXT('E') || C == TEXT('g') || C == TEXT('G')
+                || C == TEXT('c') || C == TEXT('s') || C == TEXT('p'))
+            {
+                Specs.Add(FString(1, &C));
+                i = j;
+            }
+        }
+    }
+    return Specs;
+}
+
+static FString NormalizeCanonicalLookup(const FString& In)
+{
+    // Legacy Save v5 migration compatibility (v1–v3.4 Chinese Journal entries -> v4.0 canonical lookup keys)
+    static const TPair<const TCHAR*, const TCHAR*> LegacyV34Map[] = {
+        { TEXT("玻意耳双缸均压解锁"), TEXT("气液蓄能均压台解锁") },
+        { TEXT("先封堵泵房两处漏汽红轮阀，再回收旁通余压并借助 N2 辅助瓶补齐 320 MPa·L 总气量，使 20L 主缸与 60L 副缸齐平于 4.0 MPa，右侧储气分流阀联锁解除。"),
+          TEXT("先封堵泵房两处漏汽红轮阀，再回收旁通氮气余压并借助 N2 辅助瓶补齐 320 MPa·L 总气量，使 20L 主缸与 60L 副缸氮气背压蓄能器齐平于 4.00 MPa，驱动右侧储气分流阀液压联锁解除。") },
+        { TEXT("隔离 0.2 MΩ 漏电支路后按直流功率公式 I = P / 48V 减载至 25.0 A（1200 W ≤ 1440 W），主断路器稳定合闸。封存货台携 00:17 铜盘从井下轰鸣升起。"),
+          TEXT("用 500 V 直流兆欧表查出 C 支路因潮湿盐雾与碳化爬电击穿、对地绝缘跌至 0.2 MΩ 并拉闸隔离，随后按直流功率公式 I = P / 48V 减载至 25.0 A（1200 W ≤ 1440 W）稳定合闸。封存货台携 00:17 铜盘从井下轰鸣升起。") },
+        { TEXT("开普勒轨道交会完成"), TEXT("LVLH 近距交会靠泊锁定") },
+        { TEXT("先发逆向脉冲令潮汛号降入低轨追平相位，再发顺向脉冲抬轨锁速，270° 落地窗外潮汛号实景逼近并转亮对接绿灯。"),
+          TEXT("先发逆轨降高微调令潮汛号切入低轨加速追近沿轨距离，再发顺轨回升并用 RCS 制动精准锁入 ±25 m / < 0.2 m/s 靠泊门，270° 落地窗外潮汛号实景逼近并转亮对接绿灯。") },
+        { TEXT("爬越上层维修通风管绕过封锁主门后，在 ECLSS-07 配出 21% O2 / N2 缓冲 / LiOH 低 CO2 呼吸窗，并手敲三短一长让小穗亲手拉开了苗圃门栓。"),
+          TEXT("爬越上层维修通风管绕过封锁主门后，在 ECLSS-07 配出 21% O2 / N2 缓冲并投入密闭舱一次性应急 LiOH 吸附备用罐（主站常年靠再生式分子筛循环），手敲三短一长让小穗亲手拉开了苗圃门栓。") },
+        { TEXT("在 MAG/09 实机复录走带中保护了前 8.0 秒核心铁证，并精准按住 1kHz 覆写键脱敏后三段童声真名（只读源母盘仍完好封存）。东侧外环天线观景廊已解锁。"),
+          TEXT("在 MAG/09 实机复录走带中保护了前 8.0 秒核心铁证，并精准按住 1 kHz 偏磁抹音覆录键脱敏后三段童声真名（只读源母盘仍完好封存）。东侧外环天线观景廊已解锁。") },
+        { TEXT("上周，无人姿控完成了最近一次近地抬轨（420 km），旋转离心环仍在维持站内模拟重力。紧挨着的最后一栏是七天前签发的港务封存回收工单，取件人签着阿澄的名字。"),
+          TEXT("隔离区外缘的无人姿控系统上周刚按自动星历完成了最近一次定期近地抬轨（420 km），站内旋转离心环因此三年未曾衰减坠毁、仍在维持模拟重力。紧挨着的最后一栏是七天前签发的港务封存回收工单，取件人签着阿澄的名字。") },
+        { TEXT("大厅货运组物资袋背面印着“应急干粮七吨”。梁秋按月划掉三十六格，最后三格旁注着“滤芯清洗再用”。太阳翼与蓄电池一直在撑着空气再生和冷眠维持。"),
+          TEXT("大厅货运组物资袋背面印着“应急干粮七吨”。梁秋按月划掉三十六格，最后三格旁注着“再生分子筛滤芯清洗再用”。主站三年靠太阳翼与再生式分子筛维持空气循环和冷眠，一次性应急 LiOH 吸附罐只留在密闭舱救急。") },
+        { TEXT("91.4 MHz · 旧港气象"), TEXT("91.4 MHz · 东海沿岸跨电离层漏播") },
+        { TEXT("106.6 MHz · 00:17 残缺求救"), TEXT("106.6 MHz · 私改民频中继") },
+    };
+    for (const auto& Entry : LegacyV34Map)
+    {
+        if (In == Entry.Key)
+        {
+            return FString(Entry.Value);
+        }
+    }
+    if (In.Contains(TEXT("浮标")))
+    {
+        FString Fixed = In;
+        Fixed.ReplaceInline(TEXT("轨道浮标"), TEXT("轨道信标"));
+        Fixed.ReplaceInline(TEXT("通讯浮标"), TEXT("通讯信标"));
+        Fixed.ReplaceInline(TEXT("浮标"), TEXT("信标"));
+        return Fixed;
+    }
+    return In;
+}
+} // namespace
+
+FString FAftertoneLoc::GetLocalizationFilePath()
+{
+    return FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("Localization/en.json"));
+}
+
+bool FAftertoneLoc::EnsureLoaded(bool bForceReload)
+{
+    if (GbEnTableLoaded && !bForceReload)
+    {
+        return GEnTable.Num() > 0;
+    }
+
+    GbEnTableLoaded = true;
+    GEnTable.Empty();
+
+    const FString Path = GetLocalizationFilePath();
+    FString Raw;
+    if (!FFileHelper::LoadFileToString(Raw, *Path))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[AftertoneLoc] Failed to read localization table: %s"), *Path);
+        return false;
+    }
+
+    TSharedPtr<FJsonObject> Root;
+    const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Raw);
+    if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+    {
+        UE_LOG(LogTemp, Error, TEXT("[AftertoneLoc] Failed to parse JSON localization table: %s"), *Path);
+        return false;
+    }
+
+    GEnTable.Reserve(Root->Values.Num());
+    int32 RejectedBadFmt = 0;
+    for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : Root->Values)
+    {
+        FString Val;
+        if (Pair.Value.IsValid() && Pair.Value->TryGetString(Val))
+        {
+            const TArray<FString> KeySpecs = ExtractPrintfSpecs(Pair.Key);
+            const TArray<FString> ValSpecs = ExtractPrintfSpecs(Val);
+            if (KeySpecs.Num() > 0 && KeySpecs != ValSpecs)
+            {
+                ++RejectedBadFmt;
+                UE_LOG(LogTemp, Warning, TEXT("[AftertoneLoc] Rejected mismatched printf specifiers for key: %s"), *Pair.Key.Left(60));
+                continue;
+            }
+            GEnTable.Add(Pair.Key, MoveTemp(Val));
+        }
+    }
+
+    UE_LOG(LogTemp, Display, TEXT("[AftertoneLoc] Loaded %d English entries from %s (rejected_fmt=%d)"), GEnTable.Num(), *Path, RejectedBadFmt);
+    return GEnTable.Num() > 0;
+}
+
+int32 FAftertoneLoc::GetLoadedEntryCount()
+{
+    EnsureLoaded(false);
+    return GEnTable.Num();
+}
+
+void FAftertoneLoc::ApplyCliLanguageOverrideIfPresent()
+{
+    if (GbUserExplicitLangChange)
+    {
+        return;
+    }
+    FString CliLang;
+    if (FParse::Value(FCommandLine::Get(), TEXT("Lang="), CliLang))
+    {
+        CliLang.TrimStartAndEndInline();
+        if (!CliLang.IsEmpty())
+        {
+            GbCliLangOverride = true;
+            SetLanguageFromCode(CliLang);
+        }
+    }
+}
+
+void FAftertoneLoc::MarkUserExplicitLanguageChange()
+{
+    GbUserExplicitLangChange = true;
+    GbCliLangOverride = false;
+}
+
+bool FAftertoneLoc::IsCliLanguageOverrideActive()
+{
+    return GbCliLangOverride;
+}
+
+void FAftertoneLoc::SetLanguage(EAftertoneLanguage NewLang)
+{
+    GCurrentLanguage = NewLang;
+    if (NewLang == EAftertoneLanguage::En)
+    {
+        EnsureLoaded(false);
+    }
+}
+
+void FAftertoneLoc::SetLanguageFromCode(const FString& LangCode)
+{
+    FString Lower = LangCode;
+    Lower.TrimStartAndEndInline();
+    Lower.ToLowerInline();
+    if (Lower == TEXT("en") || Lower.StartsWith(TEXT("en-")) || Lower.StartsWith(TEXT("en_")) || Lower == TEXT("english"))
+    {
+        SetLanguage(EAftertoneLanguage::En);
+    }
+    else
+    {
+        SetLanguage(EAftertoneLanguage::ZhCN);
+    }
+}
+
+EAftertoneLanguage FAftertoneLoc::GetLanguage()
+{
+    return GCurrentLanguage;
+}
+
+FString FAftertoneLoc::GetLanguageCode()
+{
+    return (GCurrentLanguage == EAftertoneLanguage::En) ? TEXT("en") : TEXT("zh-CN");
+}
+
+bool FAftertoneLoc::IsEnglish()
+{
+    return GCurrentLanguage == EAftertoneLanguage::En;
+}
+
+FString FAftertoneLoc::T(const TCHAR* ZhSource)
+{
+    if (!ZhSource || !*ZhSource) return FString();
+    if (GCurrentLanguage != EAftertoneLanguage::En)
+    {
+        return FString(ZhSource);
+    }
+    EnsureLoaded(false);
+    const FString Key(ZhSource);
+    if (const FString* Found = GEnTable.Find(Key))
+    {
+        return *Found;
+    }
+    const FString Normalized = NormalizeCanonicalLookup(Key);
+    if (Normalized != Key)
+    {
+        if (const FString* FoundNorm = GEnTable.Find(Normalized))
+        {
+            return *FoundNorm;
+        }
+    }
+    return Key;
+}
+
+FString FAftertoneLoc::T(const FString& ZhSource)
+{
+    if (ZhSource.IsEmpty() || GCurrentLanguage != EAftertoneLanguage::En)
+    {
+        return ZhSource;
+    }
+    EnsureLoaded(false);
+    if (const FString* Found = GEnTable.Find(ZhSource))
+    {
+        return *Found;
+    }
+    const FString Normalized = NormalizeCanonicalLookup(ZhSource);
+    if (Normalized != ZhSource)
+    {
+        if (const FString* FoundNorm = GEnTable.Find(Normalized))
+        {
+            return *FoundNorm;
+        }
+    }
+    return ZhSource;
+}
+
+FString VARARGS FAftertoneLoc::Fmt(const TCHAR* ZhFmt, ...)
+{
+    if (!ZhFmt || !*ZhFmt) return FString();
+    const FString ResolvedFmt = T(ZhFmt);
+
+    constexpr int32 StackBufSize = 1024;
+    TCHAR StackBuf[StackBufSize];
+    int32 Result = -1;
+    const TCHAR* FmtPtr = *ResolvedFmt;
+    GET_TYPED_VARARGS_RESULT(TCHAR, StackBuf, StackBufSize, StackBufSize - 1, ZhFmt, FmtPtr, Result);
+    if (Result >= 0 && Result < StackBufSize)
+    {
+        return FString(StackBuf);
+    }
+
+    int32 BufSize = 2048;
+    while (BufSize <= 16384)
+    {
+        TArray<TCHAR> HeapBuf;
+        HeapBuf.SetNumUninitialized(BufSize);
+        Result = -1;
+        FmtPtr = *ResolvedFmt;
+        GET_TYPED_VARARGS_RESULT(TCHAR, HeapBuf.GetData(), BufSize, BufSize - 1, ZhFmt, FmtPtr, Result);
+        if (Result >= 0 && Result < BufSize)
+        {
+            return FString(HeapBuf.GetData());
+        }
+        BufSize *= 2;
+    }
+    return ResolvedFmt;
+}
+
+FString FAftertoneLoc::TCtx(const TCHAR* ContextKey, const TCHAR* ZhSource)
+{
+    if (!ZhSource || !*ZhSource) return FString();
+    if (GCurrentLanguage != EAftertoneLanguage::En)
+    {
+        return FString(ZhSource);
+    }
+    EnsureLoaded(false);
+    if (ContextKey && *ContextKey)
+    {
+        const FString Qualified = FString::Printf(TEXT("[%s]%s"), ContextKey, ZhSource);
+        if (const FString* FoundCtx = GEnTable.Find(Qualified))
+        {
+            return *FoundCtx;
+        }
+    }
+    return T(ZhSource);
+}
+
+FString FAftertoneLoc::TranslateComposite(const FString& ZhSource)
+{
+    if (ZhSource.IsEmpty() || GCurrentLanguage != EAftertoneLanguage::En)
+    {
+        return ZhSource;
+    }
+    EnsureLoaded(false);
+
+    if (const FString* Exact = GEnTable.Find(ZhSource))
+    {
+        return *Exact;
+    }
+    const FString Normalized = NormalizeCanonicalLookup(ZhSource);
+    if (Normalized != ZhSource)
+    {
+        if (const FString* ExactNorm = GEnTable.Find(Normalized))
+        {
+            return *ExactNorm;
+        }
+    }
+
+    // Pattern 1: "UV 取证 // <Title>"
+    const FString UvPrefix = TEXT("UV 取证 // ");
+    if (Normalized.StartsWith(UvPrefix))
+    {
+        const FString Rest = Normalized.Mid(UvPrefix.Len());
+        return FString::Printf(TEXT("UV Forensics // %s"), *TranslateComposite(Rest));
+    }
+
+    // Pattern 2: "声纹收录 · <Title>"
+    const FString AcousticPrefix = TEXT("声纹收录 · ");
+    if (Normalized.StartsWith(AcousticPrefix))
+    {
+        const FString Rest = Normalized.Mid(AcousticPrefix.Len());
+        return FString::Printf(TEXT("Acoustic Log · %s"), *TranslateComposite(Rest));
+    }
+
+    // Pattern 3: "<Speaker> // <Title>"
+    FString LeftPart, RightPart;
+    if (Normalized.Split(TEXT(" // "), &LeftPart, &RightPart))
+    {
+        return FString::Printf(TEXT("%s // %s"), *TranslateComposite(LeftPart), *TranslateComposite(RightPart));
+    }
+
+    // Pattern 4: "<PartA> · <PartB>" (only if at least one side resolves)
+    if (Normalized.Split(TEXT(" · "), &LeftPart, &RightPart))
+    {
+        const FString TL = T(LeftPart);
+        const FString TR = T(RightPart);
+        if (TL != LeftPart || TR != RightPart)
+        {
+            return FString::Printf(TEXT("%s · %s"), *TL, *TR);
+        }
+    }
+
+    return Normalized;
+}
+
+bool FAftertoneLoc::ContainsCjk(const FString& Text)
+{
+    for (int32 i = 0; i < Text.Len(); ++i)
+    {
+        const uint32 Ch = static_cast<uint32>(Text[i]);
+        if ((Ch >= 0x3000 && Ch <= 0x303F)     // CJK Symbols & Punctuation
+            || (Ch >= 0x3400 && Ch <= 0x4DBF)  // CJK Unified Ideographs Extension A
+            || (Ch >= 0x4E00 && Ch <= 0x9FFF)  // CJK Unified Ideographs
+            || (Ch >= 0xF900 && Ch <= 0xFAFF)  // CJK Compatibility Ideographs
+            || (Ch >= 0xFF00 && Ch <= 0xFFEF)) // Fullwidth Forms
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FAftertoneLoc::IsAllowedCjkInEnglishMode(const FString& Text)
+{
+    FString Trimmed = Text;
+    Trimmed.TrimStartAndEndInline();
+    // Only the explicit language-selector button label ("简体中文") is permitted to display CJK in English mode.
+    return Trimmed == TEXT("简体中文") || Trimmed == TEXT("● 简体中文") || Trimmed == TEXT("语言 / Language");
+}

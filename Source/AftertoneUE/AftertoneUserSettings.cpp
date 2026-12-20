@@ -1,4 +1,5 @@
 #include "AftertoneUserSettings.h"
+#include "AftertoneLoc.h"
 
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
@@ -65,6 +66,11 @@ const TArray<FAftertoneKeybindEntry>& FAftertoneUserSettingsStore::GetAllKeybind
     return Defs;
 }
 
+FString FAftertoneUserSettingsStore::GetKeybindDisplayLabel(const FAftertoneKeybindEntry& Entry)
+{
+    return Entry.DisplayLabel ? ALOC(Entry.DisplayLabel) : FString();
+}
+
 bool FAftertoneUserSettingsStore::IsValidActionId(FName ActionId)
 {
     if (ActionId.IsNone()) return false;
@@ -94,6 +100,7 @@ void FAftertoneUserPrefs::ResetDefaults()
     ResolutionX = 1920;
     ResolutionY = 1080;
     SubtitleSizeMode = 0;
+    Language = TEXT("zh-CN");
     ResetKeyBindingsOnly();
 }
 
@@ -118,6 +125,13 @@ void FAftertoneUserPrefs::ClampAll()
     WindowMode = FMath::Clamp(WindowMode, 0, 2);
     FAftertoneUserSettingsStore::ClampResolution(ResolutionX, ResolutionY);
     SubtitleSizeMode = FMath::Clamp(SubtitleSizeMode, 0, 1);
+    {
+        FString L = Language;
+        L.TrimStartAndEndInline();
+        L.ToLowerInline();
+        Language = (L == TEXT("en") || L.StartsWith(TEXT("en-")) || L.StartsWith(TEXT("en_")) || L == TEXT("english"))
+            ? TEXT("en") : TEXT("zh-CN");
+    }
 
     // Rebuild keybindings through deterministic conflict-swapping replay onto defaults so
     // hand-edited / partial / corrupted JSON can NEVER produce duplicate keys or unknown action IDs!
@@ -183,9 +197,9 @@ FString FAftertoneUserSettingsStore::FormatKeyShortName(const FKey& Key)
     if (Key == EKeys::LeftShift || Key == EKeys::RightShift) return TEXT("Shift");
     if (Key == EKeys::LeftControl || Key == EKeys::RightControl) return TEXT("Ctrl");
     if (Key == EKeys::LeftAlt || Key == EKeys::RightAlt) return TEXT("Alt");
-    if (Key == EKeys::MiddleMouseButton) return TEXT("中键");
-    if (Key == EKeys::ThumbMouseButton) return TEXT("侧键1");
-    if (Key == EKeys::ThumbMouseButton2) return TEXT("侧键2");
+    if (Key == EKeys::MiddleMouseButton) return ALOC(TEXT("中键"));
+    if (Key == EKeys::ThumbMouseButton) return ALOC(TEXT("侧键1"));
+    if (Key == EKeys::ThumbMouseButton2) return ALOC(TEXT("侧键2"));
     return Key.GetDisplayName(false).ToString();
 }
 
@@ -273,6 +287,8 @@ bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
     if (!FFileHelper::LoadFileToString(Raw, *Path))
     {
         UpdateActiveAudioGains(OutPrefs);
+        FAftertoneLoc::SetLanguageFromCode(OutPrefs.Language);
+        FAftertoneLoc::ApplyCliLanguageOverrideIfPresent();
         return false;
     }
 
@@ -281,6 +297,8 @@ bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
     if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
     {
         UpdateActiveAudioGains(OutPrefs);
+        FAftertoneLoc::SetLanguageFromCode(OutPrefs.Language);
+        FAftertoneLoc::ApplyCliLanguageOverrideIfPresent();
         return false;
     }
 
@@ -299,6 +317,8 @@ bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
     if (Root->TryGetNumberField(TEXT("resolutionX"), IntVal)) OutPrefs.ResolutionX = IntVal;
     if (Root->TryGetNumberField(TEXT("resolutionY"), IntVal)) OutPrefs.ResolutionY = IntVal;
     if (Root->TryGetNumberField(TEXT("subtitleSizeMode"), IntVal)) OutPrefs.SubtitleSizeMode = IntVal;
+    FString StrVal;
+    if (Root->TryGetStringField(TEXT("language"), StrVal) && !StrVal.IsEmpty()) OutPrefs.Language = StrVal;
 
     const TSharedPtr<FJsonObject>* KeysObj = nullptr;
     if (Root->TryGetObjectField(TEXT("keyBindings"), KeysObj) && KeysObj && KeysObj->IsValid())
@@ -321,6 +341,8 @@ bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
 
     OutPrefs.ClampAll();
     UpdateActiveAudioGains(OutPrefs);
+    FAftertoneLoc::SetLanguageFromCode(OutPrefs.Language);
+    FAftertoneLoc::ApplyCliLanguageOverrideIfPresent();
     return true;
 }
 
@@ -344,6 +366,7 @@ bool FAftertoneUserSettingsStore::Save(const FAftertoneUserPrefs& Prefs)
     Root->SetNumberField(TEXT("resolutionX"), Clean.ResolutionX);
     Root->SetNumberField(TEXT("resolutionY"), Clean.ResolutionY);
     Root->SetNumberField(TEXT("subtitleSizeMode"), Clean.SubtitleSizeMode);
+    Root->SetStringField(TEXT("language"), Clean.Language);
 
     TSharedRef<FJsonObject> KeysObj = MakeShared<FJsonObject>();
     for (const FAftertoneKeybindEntry& Def : GetAllKeybindDefs())
