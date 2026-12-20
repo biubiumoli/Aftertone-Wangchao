@@ -36,10 +36,14 @@ public:
     void RebuildDynamicSections();
     void InvalidateLocalizedPanels();
     void PushToast(const FString& Message);
+    void PushAchievementToast(const FString& Title, const FString& Desc);
+    bool IsAchievementToastVisible() const { return AchToastTimer > 0.f; }
     void ShowOpeningTitleCard(const FString& Line1, const FString& Line2, float DurationSec = 6.5f);
     void ShowAreaBanner(const FString& Title, const FString& Subtitle, float DurationSec = 2.6f);
     void ClearTransientBanners();
     void OpenJournalOnTab(int32 TabIdx);
+    void StepJournalTab(int32 Delta);
+    int32 GetActiveJournalTab() const { return ActiveJournalTab; }
     bool ClickDeduceCardFromQA(FName CardId);
     bool IsEchoBannerTopDocked() const;
     int32 GetSettingsRebuildCount() const { return SettingsRebuildCount; }
@@ -118,6 +122,7 @@ private:
     TSharedPtr<SWidget> BottomRightCardWidget;
     TSharedPtr<SWidget> TopCenterEchoCardWidget;
     TSharedPtr<SWidget> TopCenterToastCardWidget;
+    TSharedPtr<SWidget> AchievementToastCardWidget;
     TSharedPtr<SWidget> BottomInspectCardWidget;
     TSharedPtr<SWidget> BottomEchoCardWidget;
     TSharedPtr<SWidget> JournalCardWidget;
@@ -152,6 +157,9 @@ private:
 
     FString ToastMessage;
     float ToastTimer = 0.f;
+    FString AchToastTitle;
+    FString AchToastDesc;
+    float AchToastTimer = 0.f;
     FString OpeningLine1;
     FString OpeningLine2;
     float OpeningTimer = 0.f;

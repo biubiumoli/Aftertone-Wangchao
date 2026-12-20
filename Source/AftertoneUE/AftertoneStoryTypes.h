@@ -4,6 +4,13 @@
 #include "AftertoneStoryTypes.generated.h"
 
 UENUM(BlueprintType)
+enum class EAftertoneInputDevice : uint8
+{
+    KeyboardMouse UMETA(DisplayName = "KeyboardMouse"),
+    Gamepad UMETA(DisplayName = "Gamepad")
+};
+
+UENUM(BlueprintType)
 enum class EAftertoneEarpieceMode : uint8
 {
     Radio UMETA(DisplayName = "Radio"),

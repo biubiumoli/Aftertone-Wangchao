@@ -14,6 +14,7 @@ struct FAftertoneUserPrefs
 {
     int32 GraphicsPreset = 2;       // 0=Low, 1=Medium, 2=High (Recommended), 3=Cinematic
     float MouseSensitivity = 1.0f;  // 0.30..2.50
+    float GamepadSensitivity = 1.0f;// 0.30..2.50
     bool bInvertY = false;
     float WorldFovDeg = 82.0f;      // 75..100 (FirstPersonFieldOfView stays locked at 58.0!)
 

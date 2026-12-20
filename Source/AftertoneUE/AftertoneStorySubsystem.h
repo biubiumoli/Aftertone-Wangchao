@@ -347,6 +347,10 @@ public:
     bool LoadFromDisk(FString* OutError = nullptr, bool bBroadcastAfterLoad = true, FName ExpectedRoom = NAME_None);
     void ResetNewVoyage();
 
+    // v4.0 C4: Platform achievement trigger bridge (UAftertonePlatformSubsystem)
+    bool UnlockPlatformAchievement(FName AchievementId);
+    void SyncPlatformAchievements();
+
     // Automated CLI Walkthrough Director state (only active when launched with -Walkthrough=<id>)
     bool IsWalkthroughActive() const { return !WalkthroughId.IsNone(); }
     FName GetWalkthroughId() const { return WalkthroughId; }

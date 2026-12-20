@@ -1,0 +1,29 @@
+; =============================================================================
+; AFTERTONE: WANGCHAO (《余响：望潮号》) — Steamworks OnlineSubsystem Template
+; =============================================================================
+; Usage:
+;   1. Keep default builds offline-safe (AFTERTONE_ENABLE_STEAMWORKS=0, no Steam
+;      dependency for macOS / itch.io / standalone builds).
+;   2. For Steam Depot builds, compile with AFTERTONE_ENABLE_STEAMWORKS=1,
+;      enable the OnlineSubsystemSteam plugin in AftertoneUE.uproject, merge
+;      the blocks below into Config/DefaultEngine.ini, and replace 480 with the
+;      assigned production Steam AppID.
+; =============================================================================
+
+[/Script/Engine.GameEngine]
++NetDriverDefinitions=(DefName="GameNetDriver",DriverClassName="OnlineSubsystemSteam.SteamNetDriver",DriverClassNameFallback="OnlineSubsystemUtils.IpNetDriver")
+
+[OnlineSubsystem]
+DefaultPlatformService=Steam
+
+[OnlineSubsystemSteam]
+bEnabled=true
+; Replace 480 (Spacewar test AppID) with production AppID before Depot upload!
+SteamDevAppId=480
+bInitServerOnClient=false
+bUseSteamNetworking=false
+; Keep false so standalone QA / offline launch gracefully falls back to LocalLedger
+bRelaunchInSteam=false
+
+[/Script/OnlineSubsystemSteam.SteamNetDriver]
+NetConnectionClassName="OnlineSubsystemSteam.SteamNetDriver"

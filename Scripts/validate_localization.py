@@ -25,6 +25,8 @@ REPO = str(Path(__file__).resolve().parent.parent)
 SRC_DIR = os.path.join(REPO, "Source", "AftertoneUE")
 EN_JSON = os.path.join(REPO, "Content", "Localization", "en.json")
 CINEMA_SUBS_JSON = os.path.join(REPO, "Content", "Localization", "cinema_subtitles.json")
+PLATFORM_CPP = os.path.join(REPO, "Source", "AftertoneUE", "AftertonePlatformSubsystem.cpp")
+STEAM_VDF = os.path.join(REPO, "Config", "Steam", "steam_achievements_schema.vdf")
 
 REQUIRED_CINEMA_FILMS = (
     "intro", "allhands", "lifeline", "nursery",
@@ -196,8 +198,10 @@ def extract_all_strings():
     missing_films = [fid for fid in REQUIRED_CINEMA_FILMS if fid not in cdata]
     if missing_films:
         raise RuntimeError(f"cinema_subtitles.json missing required films: {missing_films}")
-    for fid in REQUIRED_CINEMA_FILMS:
-        fmeta = cdata[fid]
+    # Strictly validate EVERY root key (not only the 8 required films) so no illegal/empty extra keys slip through!
+    for fid, fmeta in cdata.items():
+        if not isinstance(fid, str) or not fid.strip():
+            raise RuntimeError(f"cinema_subtitles.json contains empty or non-string film key: {fid!r}")
         if not isinstance(fmeta, dict):
             raise RuntimeError(f"cinema_subtitles.json:{fid} must be an object")
         dur = fmeta.get('duration_sec')
@@ -236,7 +240,7 @@ def extract_all_strings():
                     or not isinstance(cs, (int, float)) or not isinstance(ce, (int, float))
                     or not math.isfinite(cs) or not math.isfinite(ce)
                     or not (0.0 <= cs < ce <= dur + 0.25)
-                    or (prev_end >= 0.0 and cs < prev_end - 0.01)):
+                    or (prev_end >= 0.0 and cs < prev_end)):
                 raise RuntimeError(f"cinema_subtitles.json:{fid}.cue[{idx}] invalid or overlapping timing [{cs}, {ce}] vs prev_end={prev_end}, dur={dur}")
             prev_end = ce
             style = cue.get('style', '')
@@ -314,6 +318,121 @@ def parse_strict_printf(s: str):
         i = m.end()
     return True, specs
 
+def parse_cpp_achievements():
+    if not os.path.exists(PLATFORM_CPP):
+        raise RuntimeError(f"Missing platform subsystem source: {PLATFORM_CPP}")
+    src = strip_comments_preserving_lines(open(PLATFORM_CPP, 'r', encoding='utf-8').read())
+    m_cat = re.search(r'static const TArray<FAftertoneAchievementDef>\s+Catalog\s*=\s*\{(.*?)\n\s*\};', src, re.S)
+    if not m_cat:
+        raise RuntimeError(f"Could not locate Achievement Catalog in {PLATFORM_CPP}")
+    entry_re = re.compile(
+        r'\{\s*TEXT\("((?:[^"\\]|\\.)*)"\)\s*,\s*TEXT\("((?:[^"\\]|\\.)*)"\)\s*,\s*TEXT\("((?:[^"\\]|\\.)*)"\)\s*,\s*(true|false)\s*\}',
+        re.S,
+    )
+    items = []
+    for m in entry_re.finditer(m_cat.group(1)):
+        items.append({
+            'id': unescape_cpp_string(m.group(1)),
+            'zh_name': unescape_cpp_string(m.group(2)),
+            'zh_desc': unescape_cpp_string(m.group(3)),
+            'hidden': m.group(4) == 'true',
+        })
+    return items
+
+
+def parse_steam_vdf_achievements():
+    if not os.path.exists(STEAM_VDF):
+        raise RuntimeError(f"Missing Steam achievements VDF: {STEAM_VDF}")
+    raw = open(STEAM_VDF, 'r', encoding='utf-8').read()
+    # Lightweight exact Valve KeyValues parser for string tokens & nested { } blocks
+    tok_re = re.compile(r'"((?:[^"\\]|\\.)*)"|(\{)|(\})')
+    tokens = []
+    for m in tok_re.finditer(raw):
+        if m.group(1) is not None:
+            tokens.append(('STR', unescape_cpp_string(m.group(1))))
+        elif m.group(2):
+            tokens.append(('LBRACE', '{'))
+        else:
+            tokens.append(('RBRACE', '}'))
+
+    idx = 0
+    def parse_obj():
+        nonlocal idx
+        obj = {}
+        while idx < len(tokens):
+            tk, val = tokens[idx]
+            if tk == 'RBRACE':
+                idx += 1
+                return obj
+            if tk != 'STR':
+                raise RuntimeError(f"Unexpected VDF token {tk}:{val}")
+            key = val
+            idx += 1
+            if idx >= len(tokens):
+                raise RuntimeError(f"Unexpected EOF after VDF key {key}")
+            ntk, nval = tokens[idx]
+            if ntk == 'STR':
+                obj[key] = nval
+                idx += 1
+            elif ntk == 'LBRACE':
+                idx += 1
+                obj[key] = parse_obj()
+            else:
+                raise RuntimeError(f"Unexpected VDF value token {ntk}:{nval} for key {key}")
+        return obj
+
+    root = parse_obj()
+    lang_tbl = root.get('lang')
+    if not isinstance(lang_tbl, dict):
+        raise RuntimeError(f"VDF missing root 'lang' block: {STEAM_VDF}")
+    items = []
+    for k in sorted(lang_tbl.keys(), key=lambda x: int(x) if x.isdigit() else 9999):
+        entry = lang_tbl[k]
+        if not isinstance(entry, dict):
+            raise RuntimeError(f"VDF entry {k} is not an object")
+        dn = entry.get('displayName', {})
+        ds = entry.get('description', {})
+        items.append({
+            'id': entry.get('name', ''),
+            'zh_name': dn.get('schinese', ''),
+            'en_name': dn.get('english', ''),
+            'zh_desc': ds.get('schinese', ''),
+            'en_desc': ds.get('english', ''),
+            'hidden': str(entry.get('hidden', '0')) == '1',
+        })
+    return items
+
+
+def validate_steam_achievements_parity(en_table: dict):
+    cpp_items = parse_cpp_achievements()
+    vdf_items = parse_steam_vdf_achievements()
+    errors = []
+    if len(cpp_items) != 16:
+        errors.append(f"C++ achievement count={len(cpp_items)} (expected 16)")
+    if len(vdf_items) != 16:
+        errors.append(f"Steam VDF achievement count={len(vdf_items)} (expected 16)")
+    if [x['id'] for x in cpp_items] != [x['id'] for x in vdf_items]:
+        errors.append(f"Achievement ID order/set mismatch between C++ and VDF")
+    else:
+        for ci, vi in zip(cpp_items, vdf_items):
+            aid = ci['id']
+            if ci['hidden'] != vi['hidden']:
+                errors.append(f"{aid}: hidden mismatch C++={ci['hidden']} vs VDF={vi['hidden']}")
+            if ci['zh_name'] != vi['zh_name']:
+                errors.append(f"{aid}: schinese displayName mismatch C++={ci['zh_name']!r} vs VDF={vi['zh_name']!r}")
+            if ci['zh_desc'] != vi['zh_desc']:
+                errors.append(f"{aid}: schinese description mismatch C++={ci['zh_desc']!r} vs VDF={vi['zh_desc']!r}")
+            en_name = en_table.get(ci['zh_name'])
+            en_desc = en_table.get(ci['zh_desc'])
+            if en_name != vi['en_name']:
+                errors.append(f"{aid}: english displayName mismatch en.json={en_name!r} vs VDF={vi['en_name']!r}")
+            if en_desc != vi['en_desc']:
+                errors.append(f"{aid}: english description mismatch en.json={en_desc!r} vs VDF={vi['en_desc']!r}")
+            if CJK_RE.search(vi['en_name']) or CJK_RE.search(vi['en_desc']):
+                errors.append(f"{aid}: CJK leak inside VDF english field")
+    return len(cpp_items), len(vdf_items), errors
+
+
 def cmd_validate():
     found = extract_all_strings()
     if not os.path.exists(EN_JSON):
@@ -353,6 +472,8 @@ def cmd_validate():
             if stray_specs:
                 printf_mismatch.append((loc, k, v, [], ['STRAY_IN_NON_FORMAT:' + ','.join(stray_specs)]))
 
+    cpp_ach_n, vdf_ach_n, ach_errors = validate_steam_achievements_parity(en)
+
     print(f"=== AftertoneUE Localization Validation ===")
     print(f"Source canonical strings : {len(found)}")
     print(f"en.json total entries    : {len(en)}")
@@ -361,6 +482,7 @@ def cmd_validate():
     print(f"CJK leaks in EN values   : {len(cjk_leaks)}")
     print(f"Printf specifier errors  : {len(printf_mismatch)}")
     print(f"Unused keys in en.json   : {len(unused)}")
+    print(f"Steam VDF achievements   : {vdf_ach_n}/{cpp_ach_n} (errors={len(ach_errors)})")
 
     if missing:
         print("\n[MISSING] (first 25):")
@@ -379,9 +501,14 @@ def cmd_validate():
         for loc, k, v, ss, ds in printf_mismatch[:40]:
             print(f"  {loc}: {ss} != {ds}\n    ZH: {k}\n    EN: {v}")
 
-    if missing or empty or cjk_leaks or printf_mismatch:
+    if ach_errors:
+        print("\n[STEAM ACHIEVEMENTS VDF/C++/EN MISMATCH]:")
+        for err in ach_errors:
+            print(f"  {err}")
+
+    if missing or empty or cjk_leaks or printf_mismatch or ach_errors:
         sys.exit(1)
-    print("\nVALIDATION PASSED: 100% coverage, 0 CJK leaks, 100% Printf parity!")
+    print("\nVALIDATION PASSED: 100% coverage, 0 CJK leaks, 100% Printf parity, 16/16 Steam VDF parity!")
 
 def main():
     ap = argparse.ArgumentParser()

@@ -1,7 +1,9 @@
 #include "SAftertoneHUD.h"
 #include "AftertoneLoc.h"
 #include "AftertoneClinic.h"
+#include "AftertonePlatformSubsystem.h"
 #include "AftertoneStorySubsystem.h"
+#include "Engine/GameInstance.h"
 #include "Fonts/CompositeFont.h"
 #include "Fonts/SlateFontInfo.h"
 #include "HAL/PlatformTime.h"
@@ -43,6 +45,63 @@ namespace AftertoneHudTokens
     static const FLinearColor AccentMint     (0.28f,  0.96f,  0.68f,  1.00f);
     static const FLinearColor AccentViolet   (0.70f,  0.50f,  1.00f,  1.00f);
     static const FLinearColor AccentDanger   (0.96f,  0.32f,  0.24f,  1.00f);
+
+// v4.0 C4: Crisp luminous virtual pointer reticle when navigating pointer UI with Gamepad / Steam Deck Left Stick
+class SGamepadVirtualCursorWidget : public SLeafWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SGamepadVirtualCursorWidget) {}
+        SLATE_ARGUMENT(TWeakObjectPtr<AAftertoneClinicCharacter>, OwnerCharacter)
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments& InArgs)
+    {
+        CharacterPtr = InArgs._OwnerCharacter;
+        SetVisibility(EVisibility::HitTestInvisible);
+    }
+
+    virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D::ZeroVector; }
+
+    virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry,
+        const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements,
+        int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override
+    {
+        if (!CharacterPtr.IsValid() || !CharacterPtr->IsGamepadVirtualCursorVisible())
+        {
+            return LayerId;
+        }
+        const FVector2D Size = AllottedGeometry.GetLocalSize();
+        if (Size.X <= 1.f || Size.Y <= 1.f) return LayerId;
+
+        const FVector2D Norm = CharacterPtr->GetVirtualCursorNormPos();
+        const FVector2D Center(Norm.X * Size.X, Norm.Y * Size.Y);
+        const float OuterR = 11.f;
+        const int32 Segs = 24;
+        TArray<FVector2D> Ring;
+        Ring.Reserve(Segs + 1);
+        for (int32 i = 0; i <= Segs; ++i)
+        {
+            const float A = (float(i) / float(Segs)) * 2.f * PI;
+            Ring.Add(Center + FVector2D(FMath::Cos(A) * OuterR, FMath::Sin(A) * OuterR));
+        }
+        FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(),
+            Ring, ESlateDrawEffect::None, FLinearColor(0.36f, 0.92f, 0.88f, 0.96f), true, 2.2f);
+
+        // Inner warm gold dot & subtle cardinal ticks
+        const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
+        FSlateDrawElement::MakeBox(
+            OutDrawElements,
+            LayerId + 2,
+            AllottedGeometry.ToPaintGeometry(FVector2D(5.f, 5.f), FSlateLayoutTransform(Center - FVector2D(2.5f, 2.5f))),
+            WhiteBrush,
+            ESlateDrawEffect::None,
+            FLinearColor(0.98f, 0.78f, 0.30f, 1.f));
+        return LayerId + 3;
+    }
+
+private:
+    TWeakObjectPtr<AAftertoneClinicCharacter> CharacterPtr;
+};
     static const FLinearColor TextPrimary    (0.94f,  0.96f,  0.95f,  1.00f);
     static const FLinearColor TextSecondary  (0.78f,  0.86f,  0.87f,  1.00f);
     static const FLinearColor TextMuted      (0.60f,  0.72f,  0.75f,  1.00f);
@@ -1612,6 +1671,7 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
     Collect(TEXT("BottomRight"), BottomRightCardWidget);
     Collect(TEXT("TopCenterEcho"), TopCenterEchoCardWidget);
     Collect(TEXT("TopCenterToast"), TopCenterToastCardWidget);
+    Collect(TEXT("AchievementToast"), AchievementToastCardWidget);
     Collect(TEXT("BottomInspect"), BottomInspectCardWidget);
     Collect(TEXT("BottomEcho"), BottomEchoCardWidget);
     Collect(TEXT("Journal"), JournalCardWidget);
@@ -1644,6 +1704,14 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
     if (bInTitle)
     {
         CollectBranchStrip(TEXT("TitleBranchStrip"), TitleBranchStripWidget, TitleBranchButtons, TEXT("TitleBranchBtn"));
+    }
+    if (CharacterPtr.IsValid() && CharacterPtr->IsSettingsMenuOpen() && SettingsBodyBox.IsValid() && SettingsBodyBox->GetVisibility().IsVisible())
+    {
+        const FSlateRect SetR = SettingsBodyBox->GetCachedGeometry().GetLayoutBoundingRect();
+        if (SetR.GetSize().X > 1.f && SetR.GetSize().Y > 1.f)
+        {
+            BranchStripContainers.Add({ TEXT("SettingsCard"), SetR });
+        }
     }
     if (bInEnding)
     {
@@ -1773,6 +1841,9 @@ void SAftertoneHUD::InvalidateLocalizedPanels()
     if (VoiceprintBodyBox.IsValid()) VoiceprintBodyBox->ClearChildren();
     ToastMessage.Empty();
     ToastTimer = 0.f;
+    AchToastTitle.Empty();
+    AchToastDesc.Empty();
+    AchToastTimer = 0.f;
     AreaBannerTitle.Empty();
     AreaBannerSubtitle.Empty();
     AreaBannerTimer = 0.f;
@@ -2191,6 +2262,10 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                         {
                             return FText::FromString(ALOC(TEXT("[Q/右键] 拾音 · [F] 白光 · [V] UV · [R] 录音 · [G] 工牌 · [Tab] 调查板 · [Esc] 菜单")));
                         }
+                        if (CharacterPtr->IsGamepadActive())
+                        {
+                            return FText::FromString(ALOC(TEXT("[A] 交互  [LB] 拾音  [X] 白光  [Y] UV  [RB] 录音  [View] 调查板  [Menu] 菜单")));
+                        }
                         return FText::FromString(FAftertoneLoc::Fmt(TEXT("[%s/右键] 拾音  [%s] 白光  [%s] UV  [%s] 录音  [%s] 工牌  [%s] 调查板  [F5/F9] 存读  [Esc] 菜单"),
                             *CharacterPtr->GetActionKeyLabel(TEXT("Earpiece")),
                             *CharacterPtr->GetActionKeyLabel(TEXT("Flashlight")),
@@ -2523,6 +2598,48 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                         8.f)
                 ]
             ]
+            + SVerticalBox::Slot().HAlign(HAlign_Center).AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+            [
+                SAssignNew(AchievementToastCardWidget, SBox)
+                .Visibility_Lambda([this]() { return AchToastTimer > 0.f ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+                [
+                    WrapGlassPanel(
+                        SNew(SBox).MaxDesiredWidth(460.f)
+                        [
+                            SNew(SVerticalBox)
+                            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                            [
+                                SNew(STextBlock)
+                                .Font(MakeMonoFont(10))
+                                .ColorAndOpacity(FLinearColor(0.98f, 0.82f, 0.34f, 1.f))
+                                .Text_Lambda([]() { return FText::FromString(ALOC(TEXT("★ 成就解锁 // ACHIEVEMENT UNLOCKED"))); })
+                            ]
+                            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+                            [
+                                SNew(STextBlock)
+                                .Font(MakeDisplayFont(14))
+                                .ColorAndOpacity(FLinearColor::White)
+                                .Justification(ETextJustify::Center)
+                                .Text_Lambda([this]() { return FText::FromString(ALOC(AchToastTitle)); })
+                            ]
+                            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+                            [
+                                SNew(STextBlock)
+                                .Font(MakeCJKFont(11))
+                                .ColorAndOpacity(FLinearColor(0.84f, 0.90f, 0.90f, 0.95f))
+                                .AutoWrapText(true)
+                                .WrapTextAt(420.f)
+                                .Justification(ETextJustify::Center)
+                                .Text_Lambda([this]() { return FText::FromString(ALOC(AchToastDesc)); })
+                            ]
+                        ],
+                        FLinearColor(0.055f, 0.048f, 0.018f, 0.92f),
+                        FLinearColor(0.98f, 0.78f, 0.28f, 1.f),
+                        FMargin(18.f, 8.f),
+                        6.0f,
+                        9.f)
+                ]
+            ]
             + SVerticalBox::Slot().HAlign(HAlign_Center).AutoHeight().Padding(FMargin(0.f, 14.f, 0.f, 0.f))
             [
                 SNew(SBorder)
@@ -2530,7 +2647,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                 .Padding(0.f)
                 .Visibility_Lambda([this]()
                 {
-                    if (AreaBannerTimer <= 0.f || OpeningTimer > 0.f || ToastTimer > 0.f) return EVisibility::Collapsed;
+                    if (AreaBannerTimer <= 0.f || OpeningTimer > 0.f || ToastTimer > 0.f || AchToastTimer > 0.f) return EVisibility::Collapsed;
                     if (StoryPtr.IsValid() && (StoryPtr->IsDepressurizeActive() || StoryPtr->IsAnyConsoleOpen() || StoryPtr->IsEndingActive())) return EVisibility::Collapsed;
                     if (CharacterPtr.IsValid() && (CharacterPtr->IsSystemOverlayActive() || CharacterPtr->IsJournalOpen())) return EVisibility::Collapsed;
                     return EVisibility::HitTestInvisible;
@@ -2630,7 +2747,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                             .Text_Lambda([this]()
                             {
                                 const EAftertoneFocusCategory Cat = CharacterPtr.IsValid() ? CharacterPtr->GetFocusedCategory() : EAftertoneFocusCategory::Inspect;
-                                const FString KeyLbl = CharacterPtr.IsValid() ? CharacterPtr->GetActionKeyLabel(TEXT("Interact")) : TEXT("E");
+                                const FString KeyLbl = CharacterPtr.IsValid() ? CharacterPtr->GetActiveGlyphLabel(TEXT("Interact")) : TEXT("E");
                                 switch (Cat)
                                 {
                                 case EAftertoneFocusCategory::Terminal: return FText::FromString(FAftertoneLoc::Fmt(TEXT("[%s · 终端]"), *KeyLbl));
@@ -2717,9 +2834,16 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                             })
                             .Text_Lambda([this]()
                             {
-                                return CharacterPtr.IsValid()
-                                    ? FText::FromString(ALOC(CharacterPtr->GetHoldHudState().StatusHint))
-                                    : FText::GetEmpty();
+                                if (!CharacterPtr.IsValid()) return FText::GetEmpty();
+                                FString HintStr = ALOC(CharacterPtr->GetHoldHudState().StatusHint);
+                                if (CharacterPtr->IsGamepadActive())
+                                {
+                                    HintStr.ReplaceInline(TEXT("[E / 空格]"), TEXT("[A]")); // i18n-skip
+                                    HintStr.ReplaceInline(TEXT("[E / Space]"), TEXT("[A]"));
+                                    HintStr.ReplaceInline(TEXT("[E]"), TEXT("[A]"));
+                                    HintStr.ReplaceInline(TEXT("[Esc]"), TEXT("[B]"));
+                                }
+                                return FText::FromString(HintStr);
                             })
                         ],
                         FLinearColor(0.015f, 0.032f, 0.044f, 0.78f),
@@ -3439,7 +3563,13 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                             })
                             .Font(MakeCJKFont(12))
                             .ColorAndOpacity(TextMuted)
-                            .Text_Lambda([]() { return FText::FromString(ALOC(TEXT("按 [Space / E / Esc] 收起字幕"))); })
+                            .Text_Lambda([this]()
+                            {
+                                const bool bPad = CharacterPtr.IsValid() && CharacterPtr->IsGamepadActive();
+                                return FText::FromString(ALOC(bPad
+                                    ? TEXT("按 [A / B] 收起字幕")
+                                    : TEXT("按 [Space / E / Esc] 收起字幕")));
+                            })
                         ]
                     ],
                     PanelBgDeep, AccentAmber, FMargin(26.f, 18.f), 7.5f, 12.f)
@@ -3574,7 +3704,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                         + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
                         [
                             SNew(SHorizontalBox)
-                            + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+                            + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
                             [
                                 SNew(SButton)
                                 .ButtonColorAndOpacity_Lambda([this]()
@@ -3583,15 +3713,15 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                         ? FSlateColor(FLinearColor(0.14f, 0.42f, 0.38f, 1.f))
                                         : FSlateColor(FLinearColor(0.07f, 0.12f, 0.15f, 0.95f));
                                 })
-                                .ContentPadding(FMargin(8.f, 7.f))
+                                .ContentPadding(FMargin(6.f, 7.f))
                                 .OnClicked_Lambda([this]() { ActiveJournalTab = 0; RebuildDynamicSections(); return FReply::Handled(); })
                                 [
-                                    SNew(STextBlock).Font(MakeCJKFont(13)).Justification(ETextJustify::Center)
+                                    SNew(STextBlock).Font(MakeCJKFont(12)).Justification(ETextJustify::Center)
                                     .ColorAndOpacity_Lambda([this, TextMuted]() { return FSlateColor(ActiveJournalTab == 0 ? FLinearColor::White : TextMuted); })
                                     .Text_Lambda([]() { return FText::FromString(ALOC(TEXT("核查与物证"))); })
                                 ]
                             ]
-                            + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+                            + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
                             [
                                 SNew(SButton)
                                 .ButtonColorAndOpacity_Lambda([this]()
@@ -3600,10 +3730,10 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                         ? FSlateColor(FLinearColor(0.14f, 0.42f, 0.38f, 1.f))
                                         : FSlateColor(FLinearColor(0.07f, 0.12f, 0.15f, 0.95f));
                                 })
-                                .ContentPadding(FMargin(8.f, 7.f))
+                                .ContentPadding(FMargin(6.f, 7.f))
                                 .OnClicked_Lambda([this]() { ActiveJournalTab = 1; RebuildDynamicSections(); return FReply::Handled(); })
                                 [
-                                    SNew(STextBlock).Font(MakeCJKFont(13)).Justification(ETextJustify::Center)
+                                    SNew(STextBlock).Font(MakeCJKFont(12)).Justification(ETextJustify::Center)
                                     .ColorAndOpacity_Lambda([this, TextMuted]() { return FSlateColor(ActiveJournalTab == 1 ? FLinearColor::White : TextMuted); })
                                     .Text_Lambda([this]()
                                     {
@@ -3612,7 +3742,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                     })
                                 ]
                             ]
-                            + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+                            + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
                             [
                                 SNew(SButton)
                                 .ButtonColorAndOpacity_Lambda([this]()
@@ -3621,10 +3751,10 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                         ? FSlateColor(FLinearColor(0.14f, 0.42f, 0.38f, 1.f))
                                         : FSlateColor(FLinearColor(0.07f, 0.12f, 0.15f, 0.95f));
                                 })
-                                .ContentPadding(FMargin(8.f, 7.f))
+                                .ContentPadding(FMargin(6.f, 7.f))
                                 .OnClicked_Lambda([this]() { ActiveJournalTab = 2; RebuildDynamicSections(); return FReply::Handled(); })
                                 [
-                                    SNew(STextBlock).Font(MakeCJKFont(13)).Justification(ETextJustify::Center)
+                                    SNew(STextBlock).Font(MakeCJKFont(12)).Justification(ETextJustify::Center)
                                     .ColorAndOpacity_Lambda([this, TextMuted]() { return FSlateColor(ActiveJournalTab == 2 ? FLinearColor::White : TextMuted); })
                                     .Text_Lambda([this]()
                                     {
@@ -3633,7 +3763,7 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                     })
                                 ]
                             ]
-                            + SHorizontalBox::Slot().FillWidth(1.f)
+                            + SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
                             [
                                 SNew(SButton)
                                 .ButtonColorAndOpacity_Lambda([this]()
@@ -3642,15 +3772,46 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                                         ? FSlateColor(FLinearColor(0.32f, 0.28f, 0.12f, 1.f))
                                         : FSlateColor(FLinearColor(0.07f, 0.12f, 0.15f, 0.95f));
                                 })
-                                .ContentPadding(FMargin(8.f, 7.f))
+                                .ContentPadding(FMargin(6.f, 7.f))
                                 .OnClicked_Lambda([this]() { ActiveJournalTab = 3; SelectedDeduceCard = NAME_None; RebuildDynamicSections(); return FReply::Handled(); })
                                 [
-                                    SNew(STextBlock).Font(MakeCJKFont(13)).Justification(ETextJustify::Center)
+                                    SNew(STextBlock).Font(MakeCJKFont(12)).Justification(ETextJustify::Center)
                                     .ColorAndOpacity_Lambda([this, AccentAmber, TextMuted]() { return FSlateColor(ActiveJournalTab == 3 ? AccentAmber : TextMuted); })
                                     .Text_Lambda([this]()
                                     {
                                         const int32 D = StoryPtr.IsValid() ? StoryPtr->GetSolvedDeduceCount() : 0;
                                         return FText::FromString(FAftertoneLoc::Fmt(TEXT("矛盾连线（%d / 4）"), D));
+                                    })
+                                ]
+                            ]
+                            + SHorizontalBox::Slot().FillWidth(1.32f)
+                            [
+                                SNew(SButton)
+                                .ButtonColorAndOpacity_Lambda([this]()
+                                {
+                                    return (ActiveJournalTab == 4)
+                                        ? FSlateColor(FLinearColor(0.36f, 0.27f, 0.09f, 1.f))
+                                        : FSlateColor(FLinearColor(0.07f, 0.12f, 0.15f, 0.95f));
+                                })
+                                .ContentPadding(FMargin(4.f, 7.f))
+                                .OnClicked_Lambda([this]() { ActiveJournalTab = 4; RebuildDynamicSections(); return FReply::Handled(); })
+                                [
+                                    SNew(STextBlock).Font(MakeCJKFont(11)).Justification(ETextJustify::Center)
+                                    .ColorAndOpacity_Lambda([this, AccentAmber, TextMuted]() { return FSlateColor(ActiveJournalTab == 4 ? AccentAmber : TextMuted); })
+                                    .Text_Lambda([this]()
+                                    {
+                                        int32 U = 0;
+                                        if (StoryPtr.IsValid())
+                                        {
+                                            if (UGameInstance* GI = StoryPtr->GetGameInstance())
+                                            {
+                                                if (UAftertonePlatformSubsystem* Plat = GI->GetSubsystem<UAftertonePlatformSubsystem>())
+                                                {
+                                                    U = Plat->GetUnlockedAchievementCount();
+                                                }
+                                            }
+                                        }
+                                        return FText::FromString(FAftertoneLoc::Fmt(TEXT("成就（%d / 16）"), U));
                                     })
                                 ]
                             ]
@@ -3898,6 +4059,11 @@ void SAftertoneHUD::Construct(const FArguments& InArgs)
                 ]
             ]
         ]
+        // 13. TOPMOST: Gamepad / Steam Deck Virtual Cursor Reticle (strictly HitTestInvisible, visible only during Gamepad pointer mode!)
+        + SOverlay::Slot()
+        [
+            SNew(AftertoneHudTokens::SGamepadVirtualCursorWidget).OwnerCharacter(CharacterPtr)
+        ]
     ];
 
     RebuildDynamicSections();
@@ -3930,15 +4096,23 @@ void SAftertoneHUD::RebuildDynamicSections()
     {
         ChoicesBox->ClearChildren();
         const FAftertoneDialogueCard& Card = StoryPtr->GetActiveDialogue();
+        const bool bPad = CharacterPtr.IsValid() && CharacterPtr->IsGamepadActive();
+        const int32 SelIdx = CharacterPtr.IsValid() ? FMath::Clamp(CharacterPtr->GetSelectedDialogueChoiceIdx(), 0, FMath::Max(0, Card.Choices.Num() - 1)) : 0;
         for (int32 i = 0; i < Card.Choices.Num(); ++i)
         {
             const FAftertoneDialogueChoice Opt = Card.Choices[i];
+            const bool bSelected = bPad && (i == SelIdx);
+            const FString BadgeText = bPad
+                ? (bSelected ? TEXT("A") : TEXT("·"))
+                : Opt.HotkeyHint;
             ChoicesBox->AddSlot()
             .AutoHeight()
             .Padding(FMargin(0.f, 4.f))
             [
                 SNew(SButton)
-                .ButtonColorAndOpacity(FLinearColor(0.10f, 0.22f, 0.24f, 0.95f))
+                .ButtonColorAndOpacity(bSelected
+                    ? FLinearColor(0.24f, 0.34f, 0.18f, 0.98f)
+                    : FLinearColor(0.10f, 0.22f, 0.24f, 0.95f))
                 .OnClicked_Lambda([this, ChoiceId = Opt.Id]()
                 {
                     if (CharacterPtr.IsValid())
@@ -3957,9 +4131,9 @@ void SAftertoneHUD::RebuildDynamicSections()
                     [
                         SNew(STextBlock)
                         .Font(MakeCJKFont(15))
-                        .ColorAndOpacity(FLinearColor(0.95f, 0.85f, 0.50f, 1.f))
+                        .ColorAndOpacity(bSelected ? FLinearColor(1.0f, 0.92f, 0.56f, 1.f) : FLinearColor(0.95f, 0.85f, 0.50f, 1.f))
                         .AutoWrapText(true)
-                        .Text(FText::FromString(FString::Printf(TEXT("[%s] %s"), *Opt.HotkeyHint, *ALOC(Opt.Label))))
+                        .Text(FText::FromString(FString::Printf(TEXT("[%s] %s"), *BadgeText, *ALOC(Opt.Label))))
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(FMargin(10.f, 0.f, 10.f, 6.f))
                     [
@@ -3970,6 +4144,16 @@ void SAftertoneHUD::RebuildDynamicSections()
                         .Text(FText::FromString(ALOC(Opt.Detail)))
                     ]
                 ]
+            ];
+        }
+        if (bPad && Card.Choices.Num() > 0)
+        {
+            ChoicesBox->AddSlot().AutoHeight().Padding(FMargin(2.f, 4.f, 2.f, 0.f))
+            [
+                SNew(STextBlock)
+                .Font(MakeMonoFont(11))
+                .ColorAndOpacity(FLinearColor(0.68f, 0.86f, 0.84f, 0.92f))
+                .Text(FText::FromString(ALOC(TEXT("[D-Pad ↑↓] 切换选项  ·  [A] 确认选择"))))
             ];
         }
     }
@@ -4322,13 +4506,102 @@ void SAftertoneHUD::RebuildDynamicSections()
                     ];
                 }
             }
+            else if (ActiveJournalTab == 4)
+            {
+                // Tab 4: 16 Bilingual Achievements & Steamworks / Auto-Cloud Status Overview
+                UAftertonePlatformSubsystem* Plat = StoryPtr->GetGameInstance()
+                    ? StoryPtr->GetGameInstance()->GetSubsystem<UAftertonePlatformSubsystem>() : nullptr;
+                const TArray<FAftertoneAchievementDef>& Catalog = UAftertonePlatformSubsystem::GetAchievementCatalog();
+                const int32 UnlockedCount = Plat ? Plat->GetUnlockedAchievementCount() : 0;
+                const FString BackendName = Plat ? Plat->GetActiveBackendName() : TEXT("LocalLedger");
+                const int32 CloudFileCount = UAftertonePlatformSubsystem::GetCloudSaveFiles().Num();
+
+                JournalEntriesBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+                [
+                    SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.07f, 0.12f, 0.15f, 0.92f)).Padding(FMargin(12.f, 7.f))
+                    [
+                        SNew(STextBlock).Font(MakeMonoFont(11)).ColorAndOpacity(FLinearColor(0.54f, 0.90f, 0.86f, 1.f))
+                        .Text(FText::FromString(FAftertoneLoc::Fmt(TEXT("航程成就进度：%d / %d  ｜  持久化后端：%s  ｜  云存档文件：%d 份"),
+                            UnlockedCount, Catalog.Num(), *BackendName, CloudFileCount)))
+                    ]
+                ];
+
+                for (int32 i = 0; i < Catalog.Num(); i += 2)
+                {
+                    TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+                    for (int32 c = 0; c < 2; ++c)
+                    {
+                        const int32 Idx = i + c;
+                        if (!Catalog.IsValidIndex(Idx))
+                        {
+                            Row->AddSlot().FillWidth(1.f) [ SNew(SSpacer) ];
+                            continue;
+                        }
+                        const FAftertoneAchievementDef& Def = Catalog[Idx];
+                        const bool bUnlocked = Plat && Plat->IsAchievementUnlocked(Def.Id);
+                        const bool bMaskSpoiler = (!bUnlocked && Def.bHidden);
+                        const FString DisplayTitle = bMaskSpoiler
+                            ? ALOC(TEXT("隐藏剧情成就"))
+                            : ALOC(Def.CanonicalTitle);
+                        const FString DisplayDesc = bMaskSpoiler
+                            ? ALOC(TEXT("达成特定剧情分支条件后自动解锁并显示完整记录。"))
+                            : ALOC(Def.CanonicalDescription);
+                        const FString StatusBadge = bUnlocked
+                            ? FString::Printf(TEXT("★ %s"), *Plat->GetUnlockedTimestampUtc(Def.Id).Left(10))
+                            : ALOC(TEXT("未解锁"));
+
+                        Row->AddSlot().FillWidth(1.f).Padding(FMargin(c == 0 ? 0.f : 6.f, 0.f, 0.f, 0.f))
+                        [
+                            SNew(SBorder).BorderImage(WhiteBrush)
+                            .BorderBackgroundColor(bUnlocked
+                                ? FLinearColor(0.11f, 0.10f, 0.04f, 0.95f)
+                                : FLinearColor(0.05f, 0.08f, 0.10f, 0.88f))
+                            .Padding(FMargin(11.f, 7.f))
+                            [
+                                SNew(SVerticalBox)
+                                + SVerticalBox::Slot().AutoHeight()
+                                [
+                                    SNew(SHorizontalBox)
+                                    + SHorizontalBox::Slot().FillWidth(1.f)
+                                    [
+                                        SNew(STextBlock).Font(MakeDisplayFont(13))
+                                        .ColorAndOpacity(bUnlocked ? FLinearColor(0.98f, 0.82f, 0.34f, 1.f) : FLinearColor(0.58f, 0.66f, 0.70f, 1.f))
+                                        .Text(FText::FromString(DisplayTitle))
+                                    ]
+                                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                                    [
+                                        SNew(STextBlock).Font(MakeMonoFont(10))
+                                        .ColorAndOpacity(bUnlocked ? FLinearColor(0.34f, 0.96f, 0.70f, 1.f) : FLinearColor(0.46f, 0.54f, 0.58f, 1.f))
+                                        .Text(FText::FromString(StatusBadge))
+                                    ]
+                                ]
+                                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 3.f, 0.f, 0.f))
+                                [
+                                    SNew(STextBlock).Font(MakeCJKFont(11))
+                                    .ColorAndOpacity(bUnlocked ? FLinearColor(0.86f, 0.90f, 0.90f, 1.f) : FLinearColor(0.50f, 0.58f, 0.62f, 0.95f))
+                                    .AutoWrapText(true).WrapTextAt(360.f)
+                                    .Text(FText::FromString(DisplayDesc))
+                                ]
+                            ]
+                        ];
+                    }
+                    JournalEntriesBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f)) [ Row ];
+                }
+            }
         }
     }
 }
 
 void SAftertoneHUD::OpenJournalOnTab(int32 TabIdx)
 {
-    ActiveJournalTab = FMath::Clamp(TabIdx, 0, 3);
+    ActiveJournalTab = FMath::Clamp(TabIdx, 0, 4);
+    SelectedDeduceCard = NAME_None;
+    RebuildDynamicSections();
+}
+
+void SAftertoneHUD::StepJournalTab(int32 Delta)
+{
+    ActiveJournalTab = ((ActiveJournalTab + Delta) % 5 + 5) % 5;
     SelectedDeduceCard = NAME_None;
     RebuildDynamicSections();
 }
@@ -6596,7 +6869,16 @@ void SAftertoneHUD::RebuildEndingOverlay()
                         if (CharacterPtr.IsValid()) CharacterPtr->SkipEndingFilm();
                         return FReply::Handled();
                     })
-                    [ SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Teal).Text(FText::FromString(ALOC(TEXT("跳过短片 → 查看东海回收港抵达档案 [Space]")))) ]
+                    [
+                        SNew(STextBlock).Font(MakeCJKFont(13)).ColorAndOpacity(Teal)
+                        .Text_Lambda([this]()
+                        {
+                            const bool bPad = CharacterPtr.IsValid() && CharacterPtr->IsGamepadActive();
+                            return FText::FromString(ALOC(bPad
+                                ? TEXT("跳过短片 → 查看东海回收港抵达档案 [A / Menu]")
+                                : TEXT("跳过短片 → 查看东海回收港抵达档案 [Space]")));
+                        })
+                    ]
                 ]
             ]
         ];
@@ -6772,7 +7054,16 @@ void SAftertoneHUD::RebuildIntroFilmOverlay()
                     if (CharacterPtr.IsValid()) CharacterPtr->SkipIntroFilm();
                     return FReply::Handled();
                 })
-                [ SNew(STextBlock).Font(MakeCJKFont(FAftertoneLoc::IsEnglish() ? 13 : 14)).ColorAndOpacity(Amber).Text(FText::FromString(ALOC(TEXT("跳过序幕 → 登舱望潮号气闸 [Space / Esc]")))) ]
+                [
+                    SNew(STextBlock).Font(MakeCJKFont(FAftertoneLoc::IsEnglish() ? 13 : 14)).ColorAndOpacity(Amber)
+                    .Text_Lambda([this]()
+                    {
+                        const bool bPad = CharacterPtr.IsValid() && CharacterPtr->IsGamepadActive();
+                        return FText::FromString(ALOC(bPad
+                            ? TEXT("跳过序幕 → 登舱望潮号气闸 [A / Menu]")
+                            : TEXT("跳过序幕 → 登舱望潮号气闸 [Space / Esc]")));
+                    })
+                ]
             ]
         ]
     ];
@@ -7446,13 +7737,20 @@ void SAftertoneHUD::RebuildSettingsOverlay()
     }
     else if (ActiveTab == 2)
     {
-        // TAB 2: Controls & Camera (Sensitivity, Invert Y, World FOV 75..100 preserving FP 58 deg)
+        // TAB 2: Controls & Camera (Mouse & Gamepad Sensitivity, Invert Y, World FOV 75..100 preserving FP 58 deg)
         AddSliderRow(
             TEXT("鼠标 / 触控板灵敏度"),
             [WeakChar]() { return FString::Printf(TEXT("%.2fx"), WeakChar.IsValid() ? WeakChar->GetUserPrefs().MouseSensitivity : 1.f); },
             [WeakChar]() { return ((WeakChar.IsValid() ? WeakChar->GetUserPrefs().MouseSensitivity : 1.f) - 0.30f) / (2.50f - 0.30f); },
             [WeakChar](float V, bool bSave) { if (WeakChar.IsValid()) WeakChar->SetMouseSensitivity(0.30f + V * 2.20f, bSave); },
             [WeakChar](int32 D) { if (WeakChar.IsValid()) WeakChar->SetMouseSensitivity(WeakChar->GetUserPrefs().MouseSensitivity + D * 0.10f, true); });
+
+        AddSliderRow(
+            TEXT("手柄摇杆灵敏度 · GAMEPAD"),
+            [WeakChar]() { return FString::Printf(TEXT("%.2fx"), WeakChar.IsValid() ? WeakChar->GetUserPrefs().GamepadSensitivity : 1.f); },
+            [WeakChar]() { return ((WeakChar.IsValid() ? WeakChar->GetUserPrefs().GamepadSensitivity : 1.f) - 0.30f) / (2.50f - 0.30f); },
+            [WeakChar](float V, bool bSave) { if (WeakChar.IsValid()) WeakChar->SetGamepadSensitivity(0.30f + V * 2.20f, bSave); },
+            [WeakChar](int32 D) { if (WeakChar.IsValid()) WeakChar->SetGamepadSensitivity(WeakChar->GetUserPrefs().GamepadSensitivity + D * 0.10f, true); });
 
         AddSliderRow(
             TEXT("世界视野角度 · FOV"),
@@ -7568,6 +7866,27 @@ void SAftertoneHUD::RebuildSettingsOverlay()
             TabBody->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f)) [ PairRow ];
         }
 
+        TabBody->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 4.f))
+        [
+            SNew(SBorder)
+            .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+            .BorderBackgroundColor(FLinearColor(0.03f, 0.08f, 0.10f, 0.92f))
+            .Padding(FMargin(11.f, 6.f))
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight()
+                [
+                    SNew(STextBlock).Font(MakeMonoFont(10)).ColorAndOpacity(Teal)
+                    .Text(FText::FromString(ALOC(TEXT("手柄 / STEAM DECK 布局（插入手柄自动切换按钮提示）"))))
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+                [
+                    SNew(STextBlock).Font(MakeCJKFont(11)).ColorAndOpacity(TextPrimary).AutoWrapText(true).WrapTextAt(745.f)
+                    .Text(FText::FromString(ALOC(TEXT("左摇杆 移动/虚拟光标 · 右摇杆 视角 · A 交互/确认/长按 · B 返回/下蹲 · X 白光 · Y UV · LB/RB 拾音/录音/切页 · LT/RT 推镜/操作 · D-Pad 选对话/调频 · View 调查板 · Menu 菜单 · L3 工牌 · R3 极简HUD"))))
+                ]
+            ]
+        ];
+
         TabBody->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
         [
             SNew(SHorizontalBox)
@@ -7645,6 +7964,13 @@ void SAftertoneHUD::PushToast(const FString& Message)
     ToastTimer = 4.0f;
 }
 
+void SAftertoneHUD::PushAchievementToast(const FString& Title, const FString& Desc)
+{
+    AchToastTitle = Title;
+    AchToastDesc = Desc;
+    AchToastTimer = 5.0f;
+}
+
 void SAftertoneHUD::ShowOpeningTitleCard(const FString& Line1, const FString& Line2, float DurationSec)
 {
     OpeningLine1 = Line1;
@@ -7670,6 +7996,9 @@ void SAftertoneHUD::ClearTransientBanners()
     AreaBannerTitle.Empty();
     AreaBannerSubtitle.Empty();
     AreaBannerTimer = 0.f;
+    AchToastTitle.Empty();
+    AchToastDesc.Empty();
+    AchToastTimer = 0.f;
     ConsoleFadeAlpha = 0.f;
     DialogueFadeAlpha = 0.f;
     InspectFadeAlpha = 0.f;
@@ -7681,6 +8010,7 @@ void SAftertoneHUD::Tick(const FGeometry& AllottedGeometry, const double InCurre
     SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
     PulsePhase += InDeltaTime;
     if (ToastTimer > 0.f) ToastTimer = FMath::Max(0.f, ToastTimer - InDeltaTime);
+    if (AchToastTimer > 0.f) AchToastTimer = FMath::Max(0.f, AchToastTimer - InDeltaTime);
     if (OpeningTimer > 0.f) OpeningTimer = FMath::Max(0.f, OpeningTimer - InDeltaTime);
     if (AreaBannerTimer > 0.f) AreaBannerTimer = FMath::Max(0.f, AreaBannerTimer - InDeltaTime);
 

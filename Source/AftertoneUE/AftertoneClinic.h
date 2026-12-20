@@ -11,7 +11,9 @@ class AAftertoneInteractableActor;
 class ALevelSequenceActor;
 class SAftertoneHUD;
 class UAnimSequence;
+class UAftertonePlatformSubsystem;
 class UAftertoneStorySubsystem;
+struct FAftertoneAchievementDef;
 class UAudioComponent;
 class UCameraComponent;
 class ULevelSequencePlayer;
@@ -113,6 +115,7 @@ public:
     void SetSettingsActiveTab(int32 TabIdx);
     const FAftertoneUserPrefs& GetUserPrefs() const { return UserPrefs; }
     void SetMouseSensitivity(float Val, bool bSaveNow = true);
+    void SetGamepadSensitivity(float Val, bool bSaveNow = true);
     void SetInvertY(bool bInvert);
     void SetWorldFovDeg(float Deg, bool bSaveNow = true);
     void SetAudioVolumeChannel(int32 ChannelIdx, float Val, bool bSaveNow = true); // 0=Master, 1=BGM, 2=Voice, 3=SFX
@@ -127,6 +130,19 @@ public:
     void ResetAllUserPrefsToDefaults();
     void ResetKeyBindingsToDefaults();
     FString GetActionKeyLabel(FName ActionId) const { return UserPrefs.GetActionKeyShortLabel(ActionId); }
+    FString GetActiveGlyphLabel(FName ActionId) const;
+    EAftertoneInputDevice GetActiveInputDevice() const { return ActiveInputDevice; }
+    bool IsGamepadActive() const { return ActiveInputDevice == EAftertoneInputDevice::Gamepad; }
+    void SetActiveInputDevice(EAftertoneInputDevice NewDevice);
+    int32 GetSelectedDialogueChoiceIdx() const { return SelectedDialogueChoiceIdx; }
+    void StepSelectedDialogueChoice(int32 Delta);
+    bool SubmitSelectedDialogueChoice();
+    bool IsGamepadVirtualCursorVisible() const;
+    FVector2D GetVirtualCursorNormPos() const { return VirtualCursorNormPos; }
+    void SetVirtualCursorNormPos(const FVector2D& NormPos, bool bSyncSlate = true);
+    bool DispatchVirtualCursorClick(bool bPressed);
+    void QAInjectGamepadStick(const FVector2D& LeftStick, const FVector2D& RightStick);
+    void QAClearGamepadStickOverride();
     FName GetPendingRebindAction() const { return PendingRebindAction; }
     void BeginListeningForKeyRebind(FName ActionId);
     void CancelListeningForKeyRebind();
@@ -216,6 +232,12 @@ private:
     void HandleQuickLoad();
     void HandleDynamicKeyPressed(FKey Key);
     void HandleDynamicKeyReleased(FKey Key);
+    void HandleGamepadButtonPressed(const FKey& Key);
+    void HandleGamepadButtonReleased(const FKey& Key);
+    void UpdateGamepadSystems(float DeltaSeconds);
+    bool IsPointerUiOpenForGamepad() const;
+    bool ResolveVirtualCursorScreenPos(FVector2D& OutScreenPos) const;
+    void OnPlatformAchievementUnlocked(const FAftertoneAchievementDef& Def);
 
     // Phase 1A/1B/1C Unified 3D Hold State Machine, Soft Camera Framing & Active Acoustic Ping
     void BeginArmedPhysicalHold(EAftertoneHoldKind Kind, FName TargetId, FName DecisionId, const FVector& AimTarget);
@@ -948,4 +970,20 @@ private:
     float V33PwrProbeX = -586.f;
     float V33PwrNeedleDeg = 42.f;
     float V33PwrArcTimer = 0.f;
+
+    // v4.0 C4: Gamepad + Steam Deck 3C, Virtual Cursor, D-Pad Dialogue Selection & Platform Subsystem
+    UPROPERTY(Transient)
+    UAftertonePlatformSubsystem* PlatformSub = nullptr;
+    EAftertoneInputDevice ActiveInputDevice = EAftertoneInputDevice::KeyboardMouse;
+    int32 SelectedDialogueChoiceIdx = 0;
+    int32 LastDialogueChoiceCount = 0;
+    FVector2D VirtualCursorNormPos = FVector2D(0.5f, 0.5f);
+    FVector2D LastVirtualCursorScreenPos = FVector2D::ZeroVector;
+    bool bVirtualCursorLeftDown = false;
+    bool bGamepadLTDown = false;
+    bool bGamepadRTDown = false;
+    bool bSuppressMouseDeviceSwitch = false;
+    bool bQAOverrideGamepadSticks = false;
+    FVector2D QAGamepadLeftStick = FVector2D::ZeroVector;
+    FVector2D QAGamepadRightStick = FVector2D::ZeroVector;
 };

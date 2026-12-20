@@ -1,0 +1,65 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "AftertonePlatformSubsystem.generated.h"
+
+class UAftertoneStorySubsystem;
+
+struct FAftertoneAchievementDef
+{
+    FName Id = NAME_None;
+    const TCHAR* CanonicalTitle = nullptr;
+    const TCHAR* CanonicalDescription = nullptr;
+    bool bHidden = false;
+};
+
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnAftertoneAchievementUnlocked, const FAftertoneAchievementDef& /*Def*/);
+
+UCLASS()
+class UAftertonePlatformSubsystem : public UGameInstanceSubsystem
+{
+    GENERATED_BODY()
+
+public:
+    virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+    virtual void Deinitialize() override;
+
+    static const TArray<FAftertoneAchievementDef>& GetAchievementCatalog();
+    static const FAftertoneAchievementDef* FindAchievementDef(FName AchievementId);
+    static int32 GetTotalAchievementCount();
+
+    bool UnlockAchievement(FName AchievementId);
+    bool IsAchievementUnlocked(FName AchievementId) const;
+    FString GetUnlockedTimestampUtc(FName AchievementId) const;
+    int32 GetUnlockedAchievementCount() const { return UnlockedTimestampsUtc.Num(); }
+
+    void SyncFromStoryProgress(const UAftertoneStorySubsystem* Story);
+
+    // Independent atomic persistence (Saved/SaveGames/aftertone_achievements.json)
+    static FString GetDefaultLedgerFilePath();
+    FString GetActiveLedgerFilePath() const;
+    void SetLedgerPathOverride(const FString& InPath);
+    void ClearLedgerPathOverride();
+    bool HasLedgerPathOverride() const { return !LedgerPathOverride.IsEmpty(); }
+    bool LoadLedgerFromDisk();
+    bool SaveLedgerToDisk() const;
+    void ResetAllInMemoryForQA();
+
+    // Steamworks / Auto-Cloud contract (safe offline fallback when AFTERTONE_ENABLE_STEAMWORKS == 0)
+    static bool IsSteamworksCompiledIn();
+    bool IsSteamBackendActive() const;
+    FString GetActiveBackendName() const;
+    static TArray<FString> GetCloudSaveFiles();
+
+    FOnAftertoneAchievementUnlocked OnAchievementUnlocked;
+
+private:
+    void TryInitSteamBackend();
+    void TryPushSteamAchievement(FName AchievementId);
+    bool ShouldPersistToDisk() const;
+
+    TMap<FName, FString> UnlockedTimestampsUtc;
+    FString LedgerPathOverride;
+    bool bSteamOnlineReady = false;
+};

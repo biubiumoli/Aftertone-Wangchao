@@ -1,8 +1,10 @@
 #include "AftertoneClinic.h"
 #include "AftertoneLoc.h"
 #include "AftertoneInteractable.h"
+#include "AftertonePlatformSubsystem.h"
 #include "AftertoneStorySubsystem.h"
 #include "SAftertoneHUD.h"
+#include "Widgets/SWindow.h"
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
 #include "CollisionQueryParams.h"
@@ -291,6 +293,11 @@ void AAftertoneClinicCharacter::BeginPlay()
 
     if (UGameInstance* GI = GetGameInstance())
     {
+        PlatformSub = GI->GetSubsystem<UAftertonePlatformSubsystem>();
+        if (PlatformSub)
+        {
+            PlatformSub->OnAchievementUnlocked.AddUObject(this, &AAftertoneClinicCharacter::OnPlatformAchievementUnlocked);
+        }
         Story = GI->GetSubsystem<UAftertoneStorySubsystem>();
         if (Story)
         {
@@ -1432,6 +1439,188 @@ void AAftertoneClinicCharacter::SetMouseSensitivity(float Val, bool bSaveNow)
     }
 }
 
+void AAftertoneClinicCharacter::SetGamepadSensitivity(float Val, bool bSaveNow)
+{
+    UserPrefs.GamepadSensitivity = FMath::Clamp(Val, 0.30f, 2.50f);
+    if (bSaveNow)
+    {
+        FAftertoneUserSettingsStore::Save(UserPrefs);
+    }
+}
+
+FString AAftertoneClinicCharacter::GetActiveGlyphLabel(FName ActionId) const
+{
+    if (ActiveInputDevice == EAftertoneInputDevice::Gamepad)
+    {
+        if (ActionId == TEXT("Interact"))    return TEXT("A");
+        if (ActionId == TEXT("Earpiece"))    return TEXT("LB");
+        if (ActionId == TEXT("Flashlight"))  return TEXT("X");
+        if (ActionId == TEXT("UvLamp"))      return TEXT("Y");
+        if (ActionId == TEXT("RecLamp"))     return TEXT("RB");
+        if (ActionId == TEXT("PassInspect")) return TEXT("L3");
+        if (ActionId == TEXT("Journal"))     return TEXT("View");
+        if (ActionId == TEXT("MinimalHud"))  return TEXT("R3");
+        if (ActionId == TEXT("Crouch"))      return TEXT("B");
+        if (ActionId == TEXT("Zoom"))        return TEXT("LT");
+    }
+    return UserPrefs.GetActionKeyShortLabel(ActionId);
+}
+
+void AAftertoneClinicCharacter::SetActiveInputDevice(EAftertoneInputDevice NewDevice)
+{
+    if (ActiveInputDevice == NewDevice) return;
+    ActiveInputDevice = NewDevice;
+    if (ActiveInputDevice == EAftertoneInputDevice::Gamepad && IsPointerUiOpenForGamepad())
+    {
+        SetVirtualCursorNormPos(VirtualCursorNormPos, true);
+    }
+    if (HudWidget.IsValid())
+    {
+        HudWidget->RebuildDynamicSections();
+    }
+}
+
+void AAftertoneClinicCharacter::StepSelectedDialogueChoice(int32 Delta)
+{
+    if (!CanSubmitDialogueInput() || !Story) return;
+    const int32 Count = Story->GetActiveDialogue().Choices.Num();
+    if (Count <= 0) return;
+    SelectedDialogueChoiceIdx = ((SelectedDialogueChoiceIdx + Delta) % Count + Count) % Count;
+    PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_rec_click"), 0.45f);
+    if (HudWidget.IsValid())
+    {
+        HudWidget->RebuildDynamicSections();
+    }
+}
+
+bool AAftertoneClinicCharacter::SubmitSelectedDialogueChoice()
+{
+    if (!CanSubmitDialogueInput() || !Story) return false;
+    const TArray<FAftertoneDialogueChoice>& Choices = Story->GetActiveDialogue().Choices;
+    if (Choices.Num() <= 0) return false;
+    const int32 SafeIdx = FMath::Clamp(SelectedDialogueChoiceIdx, 0, Choices.Num() - 1);
+    SubmitChoiceFromUI(Choices[SafeIdx].Id);
+    return true;
+}
+
+bool AAftertoneClinicCharacter::IsPointerUiOpenForGamepad() const
+{
+    const bool bNeedPointer = IsSystemOverlayActive()
+        || bJournalOpen
+        || (Story && Story->IsPointerConsoleOpen())
+        || (Story && Story->IsEndingActive())
+        || (Story && Story->HasActiveDialogue() && Story->GetActiveDialogue().Choices.Num() > 0);
+    return bNeedPointer && !IsInspectingProp() && !IsAnyCinemaFilmPlaying();
+}
+
+bool AAftertoneClinicCharacter::IsGamepadVirtualCursorVisible() const
+{
+    return (ActiveInputDevice == EAftertoneInputDevice::Gamepad) && IsPointerUiOpenForGamepad();
+}
+
+bool AAftertoneClinicCharacter::ResolveVirtualCursorScreenPos(FVector2D& OutScreenPos) const
+{
+    if (!GEngine || !GEngine->GameViewport) return false;
+    TSharedPtr<SViewport> ViewportWidget = GEngine->GameViewport->GetGameViewportWidget();
+    if (!ViewportWidget.IsValid()) return false;
+    const FGeometry Geo = ViewportWidget->GetCachedGeometry();
+    const FVector2D LocalSize = Geo.GetLocalSize();
+    if (LocalSize.X <= 1.f || LocalSize.Y <= 1.f) return false;
+    const FVector2D LocalPos(
+        FMath::Clamp(VirtualCursorNormPos.X, 0.01f, 0.99f) * LocalSize.X,
+        FMath::Clamp(VirtualCursorNormPos.Y, 0.01f, 0.99f) * LocalSize.Y);
+    OutScreenPos = Geo.LocalToAbsolute(LocalPos);
+    return true;
+}
+
+void AAftertoneClinicCharacter::SetVirtualCursorNormPos(const FVector2D& NormPos, bool bSyncSlate)
+{
+    VirtualCursorNormPos.X = FMath::Clamp(NormPos.X, 0.01f, 0.99f);
+    VirtualCursorNormPos.Y = FMath::Clamp(NormPos.Y, 0.01f, 0.99f);
+    if (!bSyncSlate || !FSlateApplication::IsInitialized()) return;
+
+    FVector2D ScreenPos = FVector2D::ZeroVector;
+    if (!ResolveVirtualCursorScreenPos(ScreenPos)) return;
+
+    bSuppressMouseDeviceSwitch = true;
+    const FVector2D PrevPos = LastVirtualCursorScreenPos.IsNearlyZero() ? ScreenPos : LastVirtualCursorScreenPos;
+    FSlateApplication::Get().SetCursorPos(ScreenPos);
+    TSet<FKey> PressedButtons;
+    if (bVirtualCursorLeftDown) PressedButtons.Add(EKeys::LeftMouseButton);
+    const FPointerEvent MoveEvt(
+        0,
+        ScreenPos,
+        PrevPos,
+        PressedButtons,
+        EKeys::Invalid,
+        0.f,
+        FModifierKeysState());
+    FSlateApplication::Get().ProcessMouseMoveEvent(MoveEvt, true);
+    LastVirtualCursorScreenPos = ScreenPos;
+    bSuppressMouseDeviceSwitch = false;
+}
+
+bool AAftertoneClinicCharacter::DispatchVirtualCursorClick(bool bPressed)
+{
+    if (!FSlateApplication::IsInitialized()) return false;
+    FVector2D ScreenPos = FVector2D::ZeroVector;
+    if (!ResolveVirtualCursorScreenPos(ScreenPos)) return false;
+
+    bVirtualCursorLeftDown = bPressed;
+    bSuppressMouseDeviceSwitch = true;
+    TSet<FKey> PressedButtons;
+    if (bPressed) PressedButtons.Add(EKeys::LeftMouseButton);
+    const FPointerEvent ClickEvt(
+        0,
+        ScreenPos,
+        ScreenPos,
+        PressedButtons,
+        EKeys::LeftMouseButton,
+        0.f,
+        FModifierKeysState());
+
+    TSharedPtr<FGenericWindow> NativeWin;
+    if (GEngine && GEngine->GameViewport && GEngine->GameViewport->GetWindow().IsValid())
+    {
+        NativeWin = GEngine->GameViewport->GetWindow()->GetNativeWindow();
+    }
+
+    const bool bHandled = bPressed
+        ? FSlateApplication::Get().ProcessMouseButtonDownEvent(NativeWin, ClickEvt)
+        : FSlateApplication::Get().ProcessMouseButtonUpEvent(ClickEvt);
+    LastVirtualCursorScreenPos = ScreenPos;
+    bSuppressMouseDeviceSwitch = false;
+    return bHandled;
+}
+
+void AAftertoneClinicCharacter::QAInjectGamepadStick(const FVector2D& LeftStick, const FVector2D& RightStick)
+{
+    bQAOverrideGamepadSticks = true;
+    QAGamepadLeftStick = LeftStick;
+    QAGamepadRightStick = RightStick;
+}
+
+void AAftertoneClinicCharacter::QAClearGamepadStickOverride()
+{
+    bQAOverrideGamepadSticks = false;
+    QAGamepadLeftStick = FVector2D::ZeroVector;
+    QAGamepadRightStick = FVector2D::ZeroVector;
+}
+
+void AAftertoneClinicCharacter::OnPlatformAchievementUnlocked(const FAftertoneAchievementDef& Def)
+{
+    PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_duplex_lock"), 0.85f);
+    if (HudWidget.IsValid())
+    {
+        HudWidget->PushAchievementToast(Def.CanonicalTitle ? Def.CanonicalTitle : TEXT(""),
+            Def.CanonicalDescription ? Def.CanonicalDescription : TEXT(""));
+        if (bJournalOpen)
+        {
+            HudWidget->RebuildDynamicSections();
+        }
+    }
+}
+
 void AAftertoneClinicCharacter::SetInvertY(bool bInvert)
 {
     UserPrefs.bInvertY = bInvert;
@@ -1778,6 +1967,10 @@ void AAftertoneClinicCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
         EndingMediaPlayer->OnEndReached.RemoveAll(this);
         EndingMediaPlayer->Close();
     }
+    if (PlatformSub)
+    {
+        PlatformSub->OnAchievementUnlocked.RemoveAll(this);
+    }
     if (Story)
     {
         Story->OnStateChanged.RemoveAll(this);
@@ -1854,10 +2047,26 @@ void AAftertoneClinicCharacter::SetupPlayerInputComponent(UInputComponent* Input
 void AAftertoneClinicCharacter::HandleDynamicKeyPressed(FKey Key)
 {
     if (!Key.IsValid()) return;
+    if (Key.IsGamepadKey())
+    {
+        SetActiveInputDevice(EAftertoneInputDevice::Gamepad);
+        HandleGamepadButtonPressed(Key);
+        return;
+    }
+    if (!bSuppressMouseDeviceSwitch)
+    {
+        SetActiveInputDevice(EAftertoneInputDevice::KeyboardMouse);
+    }
     if (bSettingsMenuOpen && !PendingRebindAction.IsNone())
     {
         HandleSettingsRebindKeyPress(Key);
         return;
+    }
+    if (CanSubmitDialogueInput() && Story && Story->GetActiveDialogue().Choices.Num() > 0)
+    {
+        if (Key == EKeys::Up) { StepSelectedDialogueChoice(-1); return; }
+        if (Key == EKeys::Down) { StepSelectedDialogueChoice(+1); return; }
+        if (Key == EKeys::Enter) { SubmitSelectedDialogueChoice(); return; }
     }
     if (Key == UserPrefs.GetBoundKey(TEXT("Interact"))) HandlePrimaryInteract();
     else if (Key == UserPrefs.GetBoundKey(TEXT("Earpiece"))) HandleToggleEarpiece();
@@ -1874,9 +2083,412 @@ void AAftertoneClinicCharacter::HandleDynamicKeyPressed(FKey Key)
 void AAftertoneClinicCharacter::HandleDynamicKeyReleased(FKey Key)
 {
     if (!Key.IsValid()) return;
+    if (Key.IsGamepadKey())
+    {
+        HandleGamepadButtonReleased(Key);
+        return;
+    }
     if (Key == UserPrefs.GetBoundKey(TEXT("Interact"))) HandlePrimaryInteractReleased();
     else if (Key == UserPrefs.GetBoundKey(TEXT("Crouch"))) Rise();
     else if (Key == UserPrefs.GetBoundKey(TEXT("Zoom"))) InspectOff();
+}
+
+void AAftertoneClinicCharacter::HandleGamepadButtonPressed(const FKey& Key)
+{
+    if (IsTravelLocked()) return;
+    if (bSettingsMenuOpen && !PendingRebindAction.IsNone())
+    {
+        CancelListeningForKeyRebind();
+        return;
+    }
+
+    if (Key == EKeys::Gamepad_FaceButton_Bottom) // A
+    {
+        if (IsAnyCinemaFilmPlaying())
+        {
+            if (bIntroFilmPlaying) SkipIntroFilm();
+            else SkipEndingFilm();
+            return;
+        }
+        if (CanSubmitDialogueInput() && Story && Story->GetActiveDialogue().Choices.Num() > 0)
+        {
+            SubmitSelectedDialogueChoice();
+            return;
+        }
+        if (IsPointerUiOpenForGamepad())
+        {
+            DispatchVirtualCursorClick(true);
+            return;
+        }
+        if (IsInspectingProp())
+        {
+            HandleInspectAction();
+            return;
+        }
+        if (Story && Story->IsDirect3DInteractiveConsoleOpen())
+        {
+            HandleSpacePressed();
+            return;
+        }
+        HandlePrimaryInteract();
+        return;
+    }
+    if (Key == EKeys::Gamepad_FaceButton_Right) // B
+    {
+        if (bSettingsMenuOpen || bPauseMenuOpen || bIntroFilmPlaying || bRadioTunerOpen || IsPhysicalHoldActive())
+        {
+            HandleEscapePressed();
+            return;
+        }
+        if (bJournalOpen || IsInspectingProp() || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive() || (CanSubmitDialogueInput() && Story->GetActiveDialogue().Choices.Num() == 0))))
+        {
+            HandleCancelOrBack();
+            return;
+        }
+        Lower();
+        return;
+    }
+    if (Key == EKeys::Gamepad_FaceButton_Left) // X
+    {
+        HandleToggleFlashlight();
+        return;
+    }
+    if (Key == EKeys::Gamepad_FaceButton_Top) // Y
+    {
+        HandleToggleUvLamp();
+        return;
+    }
+    if (Key == EKeys::Gamepad_LeftShoulder) // LB
+    {
+        if (bSettingsMenuOpen)
+        {
+            SetSettingsActiveTab((SettingsActiveTab + 3) % 4);
+            return;
+        }
+        if (bJournalOpen && HudWidget.IsValid())
+        {
+            HudWidget->StepJournalTab(-1);
+            return;
+        }
+        HandleToggleEarpiece();
+        return;
+    }
+    if (Key == EKeys::Gamepad_RightShoulder) // RB
+    {
+        if (bSettingsMenuOpen)
+        {
+            SetSettingsActiveTab((SettingsActiveTab + 1) % 4);
+            return;
+        }
+        if (bJournalOpen && HudWidget.IsValid())
+        {
+            HudWidget->StepJournalTab(+1);
+            return;
+        }
+        HandleToggleRecLamp();
+        return;
+    }
+    if (Key == EKeys::Gamepad_LeftTrigger) // LT
+    {
+        bGamepadLTDown = true;
+        if (Story && Story->IsVoiceprintOpen())
+        {
+            Story->VoiceprintShiftOffset(-12.f, true);
+            NotifyVoiceprintWheelScrub();
+            return;
+        }
+        InspectOn();
+        return;
+    }
+    if (Key == EKeys::Gamepad_RightTrigger) // RT
+    {
+        bGamepadRTDown = true;
+        if (Story && Story->IsVoiceprintOpen())
+        {
+            Story->VoiceprintShiftOffset(+12.f, true);
+            NotifyVoiceprintWheelScrub();
+            return;
+        }
+        if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
+        {
+            ApplyCopperRubDelta(0.10f);
+            return;
+        }
+        HandleInspectAction();
+        return;
+    }
+    if (Key == EKeys::Gamepad_DPad_Up)
+    {
+        if (CanSubmitDialogueInput() && Story && Story->GetActiveDialogue().Choices.Num() > 0)
+        {
+            StepSelectedDialogueChoice(-1);
+            return;
+        }
+        if (bRadioTunerOpen)
+        {
+            TuneRadio(+0.2f);
+            return;
+        }
+        if (IsPointerUiOpenForGamepad())
+        {
+            SetVirtualCursorNormPos(FVector2D(VirtualCursorNormPos.X, VirtualCursorNormPos.Y - 0.07f), true);
+            return;
+        }
+    }
+    if (Key == EKeys::Gamepad_DPad_Down)
+    {
+        if (CanSubmitDialogueInput() && Story && Story->GetActiveDialogue().Choices.Num() > 0)
+        {
+            StepSelectedDialogueChoice(+1);
+            return;
+        }
+        if (bRadioTunerOpen)
+        {
+            TuneRadio(-0.2f);
+            return;
+        }
+        if (IsPointerUiOpenForGamepad())
+        {
+            SetVirtualCursorNormPos(FVector2D(VirtualCursorNormPos.X, VirtualCursorNormPos.Y + 0.07f), true);
+            return;
+        }
+    }
+    if (Key == EKeys::Gamepad_DPad_Left)
+    {
+        if (Story && Story->IsVoiceprintOpen())
+        {
+            Story->VoiceprintShiftOffset(-45.f, true);
+            NotifyVoiceprintWheelScrub();
+            return;
+        }
+        if (IsInspectingProp())
+        {
+            InspectTargetRot.Yaw -= 28.f;
+            return;
+        }
+        if (bRadioTunerOpen)
+        {
+            TuneRadio(-0.2f);
+            return;
+        }
+        if (bSettingsMenuOpen)
+        {
+            if (SettingsActiveTab == 0) SetGraphicsQualityPreset(FMath::Max(0, GetGraphicsQualityPreset() - 1), false);
+            else if (SettingsActiveTab == 1) SetAudioVolumeChannel(0, UserPrefs.MasterVolume - 0.05f, true);
+            else if (SettingsActiveTab == 2) SetGamepadSensitivity(UserPrefs.GamepadSensitivity - 0.10f, true);
+            if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+            return;
+        }
+        if (IsPointerUiOpenForGamepad())
+        {
+            SetVirtualCursorNormPos(FVector2D(VirtualCursorNormPos.X - 0.07f, VirtualCursorNormPos.Y), true);
+            return;
+        }
+    }
+    if (Key == EKeys::Gamepad_DPad_Right)
+    {
+        if (Story && Story->IsVoiceprintOpen())
+        {
+            Story->VoiceprintShiftOffset(+45.f, true);
+            NotifyVoiceprintWheelScrub();
+            return;
+        }
+        if (IsInspectingProp())
+        {
+            InspectTargetRot.Yaw += 28.f;
+            return;
+        }
+        if (bRadioTunerOpen)
+        {
+            TuneRadio(+0.2f);
+            return;
+        }
+        if (bSettingsMenuOpen)
+        {
+            if (SettingsActiveTab == 0) SetGraphicsQualityPreset(FMath::Min(3, GetGraphicsQualityPreset() + 1), false);
+            else if (SettingsActiveTab == 1) SetAudioVolumeChannel(0, UserPrefs.MasterVolume + 0.05f, true);
+            else if (SettingsActiveTab == 2) SetGamepadSensitivity(UserPrefs.GamepadSensitivity + 0.10f, true);
+            if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+            return;
+        }
+        if (IsPointerUiOpenForGamepad())
+        {
+            SetVirtualCursorNormPos(FVector2D(VirtualCursorNormPos.X + 0.07f, VirtualCursorNormPos.Y), true);
+            return;
+        }
+    }
+    if (Key == EKeys::Gamepad_Special_Left) // View / Back
+    {
+        HandleToggleJournal();
+        return;
+    }
+    if (Key == EKeys::Gamepad_Special_Right) // Menu / Start
+    {
+        HandleEscapePressed();
+        return;
+    }
+    if (Key == EKeys::Gamepad_LeftThumbstick) // L3
+    {
+        HandleTogglePassInspect();
+        return;
+    }
+    if (Key == EKeys::Gamepad_RightThumbstick) // R3
+    {
+        HandleToggleMinimalHud();
+        return;
+    }
+}
+
+void AAftertoneClinicCharacter::HandleGamepadButtonReleased(const FKey& Key)
+{
+    if (Key == EKeys::Gamepad_FaceButton_Bottom) // A
+    {
+        if (bVirtualCursorLeftDown)
+        {
+            DispatchVirtualCursorClick(false);
+        }
+        if (Story && Story->IsDirect3DInteractiveConsoleOpen())
+        {
+            HandleSpaceReleased();
+        }
+        HandlePrimaryInteractReleased();
+        return;
+    }
+    if (Key == EKeys::Gamepad_FaceButton_Right) // B
+    {
+        Rise();
+        return;
+    }
+    if (Key == EKeys::Gamepad_LeftTrigger) // LT
+    {
+        bGamepadLTDown = false;
+        InspectOff();
+        return;
+    }
+    if (Key == EKeys::Gamepad_RightTrigger) // RT
+    {
+        bGamepadRTDown = false;
+        HandleLeftMouseReleased();
+        return;
+    }
+}
+
+void AAftertoneClinicCharacter::UpdateGamepadSystems(float DeltaSeconds)
+{
+    if (bV23PreviewMode || (Story && Story->IsWalkthroughActive()) || IsTravelLocked()) return;
+    APlayerController* PC = Cast<APlayerController>(GetController());
+    if (!PC && !bQAOverrideGamepadSticks) return;
+
+    const float RawLX = bQAOverrideGamepadSticks ? QAGamepadLeftStick.X : PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX);
+    const float RawLY = bQAOverrideGamepadSticks ? QAGamepadLeftStick.Y : PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY);
+    const float RawRX = bQAOverrideGamepadSticks ? QAGamepadRightStick.X : PC->GetInputAnalogKeyState(EKeys::Gamepad_RightX);
+    const float RawRY = bQAOverrideGamepadSticks ? QAGamepadRightStick.Y : PC->GetInputAnalogKeyState(EKeys::Gamepad_RightY);
+    const float RawLT = PC ? PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) : 0.f;
+    const float RawRT = PC ? PC->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) : 0.f;
+
+    auto ApplyRadialDeadzone = [](float X, float Y, float Deadzone) -> FVector2D
+    {
+        const FVector2D Vec(X, Y);
+        const float Mag = Vec.Size();
+        if (Mag <= Deadzone) return FVector2D::ZeroVector;
+        const float Rescaled = FMath::Clamp((Mag - Deadzone) / FMath::Max(0.01f, 1.0f - Deadzone), 0.f, 1.f);
+        return (Vec / Mag) * Rescaled;
+    };
+
+    const FVector2D LeftStick = ApplyRadialDeadzone(RawLX, RawLY, 0.15f);
+    const FVector2D RightStick = ApplyRadialDeadzone(RawRX, RawRY, 0.16f);
+
+    if (!LeftStick.IsNearlyZero() || !RightStick.IsNearlyZero() || RawLT > 0.25f || RawRT > 0.25f)
+    {
+        SetActiveInputDevice(EAftertoneInputDevice::Gamepad);
+    }
+
+    const float Dt = FMath::Clamp(DeltaSeconds, 0.f, 0.05f);
+    const float Sens = FMath::Clamp(UserPrefs.GamepadSensitivity, 0.30f, 2.50f);
+
+    if (IsPointerUiOpenForGamepad())
+    {
+        if (!LeftStick.IsNearlyZero())
+        {
+            const float CursorSpeedNorm = FMath::Lerp(0.42f, 0.92f, (Sens - 0.30f) / 2.20f);
+            FVector2D NextNorm = VirtualCursorNormPos;
+            NextNorm.X += LeftStick.X * CursorSpeedNorm * Dt;
+            NextNorm.Y -= LeftStick.Y * CursorSpeedNorm * Dt;
+            SetVirtualCursorNormPos(NextNorm, true);
+        }
+        if (Story && Story->IsVoiceprintOpen())
+        {
+            if (FMath::Abs(RightStick.X) > 0.05f)
+            {
+                Story->VoiceprintShiftOffset(RightStick.X * 190.f * Dt, true);
+                NotifyVoiceprintWheelScrub();
+            }
+            else if (bGamepadLTDown || RawLT > 0.35f)
+            {
+                Story->VoiceprintShiftOffset(-75.f * Dt, true);
+                NotifyVoiceprintWheelScrub();
+            }
+            else if (bGamepadRTDown || RawRT > 0.35f)
+            {
+                Story->VoiceprintShiftOffset(+75.f * Dt, true);
+                NotifyVoiceprintWheelScrub();
+            }
+        }
+        return;
+    }
+
+    if (IsInspectingProp())
+    {
+        const FVector2D RotStick = !RightStick.IsNearlyZero() ? RightStick : LeftStick;
+        if (!RotStick.IsNearlyZero())
+        {
+            InspectTargetRot.Yaw += RotStick.X * 135.f * Dt;
+            InspectTargetRot.Pitch = FMath::Clamp(InspectTargetRot.Pitch + RotStick.Y * 95.f * Dt, -68.f, 68.f);
+        }
+        if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
+        {
+            if (bGamepadRTDown || RawRT > 0.35f)
+            {
+                ApplyCopperRubDelta(Dt * 0.52f);
+            }
+            else if (RightStick.Size() > 0.10f)
+            {
+                ApplyCopperRubDelta(RightStick.Size() * Dt * 0.45f);
+            }
+        }
+        return;
+    }
+
+    if (bRadioTunerOpen)
+    {
+        if (FMath::Abs(LeftStick.X) > 0.05f)
+        {
+            TuneRadio(LeftStick.X * 2.4f * Dt);
+        }
+        else if (FMath::Abs(RightStick.X) > 0.05f)
+        {
+            TuneRadio(RightStick.X * 1.4f * Dt);
+        }
+        return;
+    }
+
+    if (!LeftStick.IsNearlyZero())
+    {
+        Forward(LeftStick.Y);
+        Strafe(LeftStick.X);
+    }
+    if (!RightStick.IsNearlyZero())
+    {
+        bSoftCameraAimActive = false;
+        const float Mag = RightStick.Size();
+        const float CurvedMag = FMath::Pow(Mag, 1.35f);
+        const FVector2D Curved = (RightStick / Mag) * CurvedMag;
+        const float InvSign = UserPrefs.bInvertY ? -1.f : 1.f;
+        AddControllerYawInput(Curved.X * 62.f * Sens * Dt);
+        AddControllerPitchInput(-Curved.Y * 44.f * Sens * InvSign * Dt);
+        FPSwayOffset.X = FMath::Clamp(FPSwayOffset.X - Curved.X * 1.1f * Dt * 60.f, -3.2f, 3.2f);
+        FPSwayOffset.Y = FMath::Clamp(FPSwayOffset.Y - Curved.Y * 0.8f * Dt * 60.f, -2.4f, 2.4f);
+    }
 }
 
 bool AAftertoneClinicCharacter::CanSubmitDialogueInput() const
@@ -2023,6 +2635,10 @@ void AAftertoneClinicCharacter::TurnInput(float Value)
 {
     if (!bQAInjectingInput && (bV23PreviewMode || (Story && Story->IsWalkthroughActive()))) return;
     if (IsSystemOverlayActive() || IsTravelLocked()) return;
+    if (!bQAInjectingInput && !bSuppressMouseDeviceSwitch && FMath::Abs(Value) > 0.08f)
+    {
+        SetActiveInputDevice(EAftertoneInputDevice::KeyboardMouse);
+    }
     const float ScaledVal = bQAInjectingInput ? Value : (Value * UserPrefs.MouseSensitivity);
     if (FMath::Abs(ScaledVal) > 0.12f)
     {
@@ -2049,6 +2665,10 @@ void AAftertoneClinicCharacter::LookInput(float Value)
 {
     if (bV23PreviewMode || (Story && Story->IsWalkthroughActive())) return;
     if (IsSystemOverlayActive() || IsTravelLocked()) return;
+    if (!bSuppressMouseDeviceSwitch && FMath::Abs(Value) > 0.08f)
+    {
+        SetActiveInputDevice(EAftertoneInputDevice::KeyboardMouse);
+    }
     const float InvSign = UserPrefs.bInvertY ? -1.f : 1.f;
     const float ScaledVal = Value * UserPrefs.MouseSensitivity * InvSign;
     if (FMath::Abs(ScaledVal) > 0.12f)
@@ -4569,6 +5189,7 @@ void AAftertoneClinicCharacter::TriggerContactMicWallPing()
 void AAftertoneClinicCharacter::OnAcousticEchoTriggered(const FString& Title, const FString& Quote, const FString& SfxPath)
 {
     if (Story && Story->IsWalkthroughActive()) return;
+    if (Story) Story->UnlockPlatformAchievement(TEXT("ACH_FIRST_SONAR_ECHO"));
     EchoMemoryTitle = Title;
     EchoMemoryQuote = Quote;
     EchoMemoryTimer = 5.8f;
@@ -7387,6 +8008,19 @@ void AAftertoneClinicCharacter::OnStoryStateChanged()
             bLastCircuitOpen = bCurCir;
         }
     }
+    if (Story)
+    {
+        const int32 CurChoices = Story->HasActiveDialogue() ? Story->GetActiveDialogue().Choices.Num() : 0;
+        if (CurChoices != LastDialogueChoiceCount)
+        {
+            SelectedDialogueChoiceIdx = 0;
+            LastDialogueChoiceCount = CurChoices;
+        }
+        else if (CurChoices > 0)
+        {
+            SelectedDialogueChoiceIdx = FMath::Clamp(SelectedDialogueChoiceIdx, 0, CurChoices - 1);
+        }
+    }
     RefreshM3CastVisibility();
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
     RefreshAllInteractables(!bV23PreviewMode, bV23PreviewMode);
@@ -7594,6 +8228,9 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
 void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+
+    // v4.0 C4: Gamepad + Steam Deck 3C, Virtual Cursor & Trigger Poll
+    UpdateGamepadSystems(DeltaSeconds);
 
     // Smooth Arrow-Key camera/prop look fallback (great convenience for MacBook trackpad users alongside full mouse/trackpad look)
     if (!(Story && Story->IsWalkthroughActive()) && !IsSystemOverlayActive())

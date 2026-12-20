@@ -639,7 +639,7 @@ bool FAftertoneLoc::EnsureCinemaSubtitlesLoaded(bool bForceReload)
             if (!TryGetStrictNumber(CueObj, TEXT("start_sec"), CueStart)
                 || !TryGetStrictNumber(CueObj, TEXT("end_sec"), CueEnd)
                 || CueStart < 0.0 || CueEnd <= CueStart || CueEnd > DurationVal + 0.25
-                || (PrevCueEnd >= 0.0 && CueStart < PrevCueEnd - 0.01))
+                || (PrevCueEnd >= 0.0 && CueStart < PrevCueEnd))
             {
                 return FailCinemaJson(FString::Printf(TEXT("film '%s' cue[%d] has invalid or overlapping start_sec/end_sec"), *Pair.Key, CueIdx));
             }

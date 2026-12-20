@@ -90,6 +90,7 @@ void FAftertoneUserPrefs::ResetDefaults()
 {
     GraphicsPreset = 2;
     MouseSensitivity = 1.0f;
+    GamepadSensitivity = 1.0f;
     bInvertY = false;
     WorldFovDeg = 82.0f;
     MasterVolume = 1.0f;
@@ -117,6 +118,7 @@ void FAftertoneUserPrefs::ClampAll()
 {
     GraphicsPreset = FMath::Clamp(GraphicsPreset, 0, 3);
     MouseSensitivity = FMath::Clamp(MouseSensitivity, 0.30f, 2.50f);
+    GamepadSensitivity = FMath::Clamp(GamepadSensitivity, 0.30f, 2.50f);
     WorldFovDeg = FMath::Clamp(WorldFovDeg, 75.0f, 100.0f);
     MasterVolume = FMath::Clamp(MasterVolume, 0.0f, 1.0f);
     BgmVolume = FMath::Clamp(BgmVolume, 0.0f, 1.0f);
@@ -307,6 +309,7 @@ bool FAftertoneUserSettingsStore::Load(FAftertoneUserPrefs& OutPrefs)
     bool BoolVal = false;
     if (Root->TryGetNumberField(TEXT("graphicsPreset"), IntVal)) OutPrefs.GraphicsPreset = IntVal;
     if (Root->TryGetNumberField(TEXT("mouseSensitivity"), NumVal)) OutPrefs.MouseSensitivity = static_cast<float>(NumVal);
+    if (Root->TryGetNumberField(TEXT("gamepadSensitivity"), NumVal)) OutPrefs.GamepadSensitivity = static_cast<float>(NumVal);
     if (Root->TryGetBoolField(TEXT("invertY"), BoolVal)) OutPrefs.bInvertY = BoolVal;
     if (Root->TryGetNumberField(TEXT("worldFovDeg"), NumVal)) OutPrefs.WorldFovDeg = static_cast<float>(NumVal);
     if (Root->TryGetNumberField(TEXT("masterVolume"), NumVal)) OutPrefs.MasterVolume = static_cast<float>(NumVal);
@@ -356,6 +359,7 @@ bool FAftertoneUserSettingsStore::Save(const FAftertoneUserPrefs& Prefs)
     Root->SetNumberField(TEXT("schemaVersion"), 1);
     Root->SetNumberField(TEXT("graphicsPreset"), Clean.GraphicsPreset);
     Root->SetNumberField(TEXT("mouseSensitivity"), Clean.MouseSensitivity);
+    Root->SetNumberField(TEXT("gamepadSensitivity"), Clean.GamepadSensitivity);
     Root->SetBoolField(TEXT("invertY"), Clean.bInvertY);
     Root->SetNumberField(TEXT("worldFovDeg"), Clean.WorldFovDeg);
     Root->SetNumberField(TEXT("masterVolume"), Clean.MasterVolume);

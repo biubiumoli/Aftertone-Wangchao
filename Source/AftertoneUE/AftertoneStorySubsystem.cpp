@@ -1,5 +1,7 @@
 #include "AftertoneStorySubsystem.h"
 #include "AftertoneLoc.h"
+#include "AftertonePlatformSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "HAL/FileManager.h"
@@ -16,6 +18,7 @@
 void UAftertoneStorySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
+    Collection.InitializeDependency<UAftertonePlatformSubsystem>();
 
     // Parse -Walkthrough BEFORE loading persistent user archives so automated walkthrough runs are 100% isolated & deterministic!
     FString WtName;
@@ -44,6 +47,30 @@ void UAftertoneStorySubsystem::Initialize(FSubsystemCollectionBase& Collection)
     LoadUnlockedEndings();
     LoadUnlockedAcoustics();
     ResetNewVoyage();
+    SyncPlatformAchievements();
+}
+
+bool UAftertoneStorySubsystem::UnlockPlatformAchievement(FName AchievementId)
+{
+    if (UGameInstance* GI = GetGameInstance())
+    {
+        if (UAftertonePlatformSubsystem* Plat = GI->GetSubsystem<UAftertonePlatformSubsystem>())
+        {
+            return Plat->UnlockAchievement(AchievementId);
+        }
+    }
+    return false;
+}
+
+void UAftertoneStorySubsystem::SyncPlatformAchievements()
+{
+    if (UGameInstance* GI = GetGameInstance())
+    {
+        if (UAftertonePlatformSubsystem* Plat = GI->GetSubsystem<UAftertonePlatformSubsystem>())
+        {
+            Plat->SyncFromStoryProgress(this);
+        }
+    }
 }
 
 void UAftertoneStorySubsystem::ResetNewVoyage()
@@ -724,6 +751,7 @@ void UAftertoneStorySubsystem::MarkCenYaoAwakened()
 {
     const bool bFirstTime = !HasFlag(TEXT("awakened"));
     SetFlag(TEXT("awakened"));
+    UnlockPlatformAchievement(TEXT("ACH_WAKE_CENYAO"));
     if (bFirstTime && !HasFlag(TEXT("cen")))
     {
         TriggerInteract(TEXT("cen"));
@@ -869,6 +897,7 @@ void UAftertoneStorySubsystem::DuplexVerifyLine(int32 LineIndex)
 void UAftertoneStorySubsystem::DuplexHint()
 {
     if (!Duplex.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     Duplex.bWarn = false;
     if (!Duplex.bMuted)
     {
@@ -1232,6 +1261,7 @@ void UAftertoneStorySubsystem::VoiceprintCommitMatch()
     Voiceprint.bWarn = false;
     SetFlag(TEXT("voiceprint_matched"));
     SetFlag(TEXT("tape"));
+    UnlockPlatformAchievement(TEXT("ACH_VOICEPRINT_SYNC"));
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_tape_reel"));
     RecordJournal(
@@ -1471,6 +1501,7 @@ void UAftertoneStorySubsystem::CheckPressureSolved()
         Pressure.bSolved = true;
         Pressure.bOpen = false;
         SetFlag(TEXT("pressure"));
+        UnlockPlatformAchievement(TEXT("ACH_HYD04_BALANCED"));
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_hyd_unlock"));
         RecordJournal(
             TEXT("pressure"),
@@ -1504,6 +1535,7 @@ void UAftertoneStorySubsystem::PressureReset()
 void UAftertoneStorySubsystem::PressureHint()
 {
     if (!Pressure.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     Pressure.bWarn = false;
     Pressure.StatusText = TEXT("物理原理参考：HYD/04 为氮气背压驱动液压联锁的气液蓄能均压台，目标 P_final = 4.00 MPa，气腔总容积 V_A + V_B = 80 L，因此总气量 P·V 须达 320 MPa·L（160 + 40 + 120）。");
     OnStateChanged.Broadcast();
@@ -1733,6 +1765,7 @@ void UAftertoneStorySubsystem::ResonanceClearKnock()
 void UAftertoneStorySubsystem::ResonanceHint()
 {
     if (!Resonance.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     Resonance.bWarn = false;
     if (Resonance.bManualKnockStage)
     {
@@ -1882,6 +1915,7 @@ void UAftertoneStorySubsystem::LampTransmit()
 void UAftertoneStorySubsystem::LampHint()
 {
     if (!Lamp.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     Lamp.bWarn = false;
     Lamp.StatusText = TEXT("提示：依次点击「短闪 ·」→「长闪 ━」→「短闪 ·」，再点「合闸向潮汛号发送」。");
     OnStateChanged.Broadcast();
@@ -2061,6 +2095,7 @@ void UAftertoneStorySubsystem::CircuitEnergize()
     Circuit.bOpen = false;
     Circuit.bBreakerArmed = false;
     SetFlag(TEXT("circuit"));
+    UnlockPlatformAchievement(TEXT("ACH_PWR06_ISOLATED"));
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_breaker_main"));
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_lift_ascend"));
     RecordJournal(
@@ -2081,6 +2116,7 @@ void UAftertoneStorySubsystem::CircuitEnergize()
 void UAftertoneStorySubsystem::CircuitHint()
 {
     if (!Circuit.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     Circuit.bWarn = false;
     Circuit.StatusText = TEXT("电气规范参考：阶段 1 用 500 V 兆欧表查出 < 5.0 MΩ 碳化爬电击穿支路并隔离；阶段 2 按 48 V 直流母线 I = P / 48 V 减载至 ≤ 30 A（1440 W）。");
     OnStateChanged.Broadcast();
@@ -2270,6 +2306,7 @@ void UAftertoneStorySubsystem::SignalVerifyUplink()
 void UAftertoneStorySubsystem::SignalHint()
 {
     if (!Signal.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     Signal.bWarn = false;
     const int32 TargetAng = FMath::RoundToInt(GetContactBearing(Signal.ActiveStation, 1));
     Signal.StatusText = FAftertoneLoc::Fmt(TEXT("提示：K03 和 K11 都是单站镜像，只有 K07 两站都能听见！把当前阵列 %s 转到约 %+d° 采样，再切另一座阵列对准 K07。"),
@@ -2523,6 +2560,7 @@ void UAftertoneStorySubsystem::PipeClearKnock()
 void UAftertoneStorySubsystem::PipeHint()
 {
     if (!Pipe.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     Pipe.bWarn = false;
     Pipe.StatusText = Pipe.bGasSafeLocked
         ? TEXT("暗号参考：轻点三下（每次短于 0.32 秒），最后按住超过 0.32 秒松开。")
@@ -2810,6 +2848,7 @@ void UAftertoneStorySubsystem::TapeEditCommit()
     else
     {
         SetFlag(TEXT("tapeFull"));
+        UnlockPlatformAchievement(TEXT("ACH_MAG09_UNREDACTED"));
         RecordJournal(
             TEXT("signed"),
             TEXT("完整事故母盘与 00:17 签章闭合"),
@@ -2826,6 +2865,7 @@ void UAftertoneStorySubsystem::TapeEditCommit()
 void UAftertoneStorySubsystem::TapeEditHint()
 {
     if (!TapeEdit.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     TapeEdit.bWarn = false;
     TapeEdit.StatusText = TEXT("操作说明：点击「启动走带」看游标从 0s 滚向 16s；0–8.0s 核心铁证切勿抹音，8.0–16.0s 按住 1 kHz 偏磁抹音覆录键（连按 5 秒触发偏磁线圈热保护）保护孩子真名。");
     OnStateChanged.Broadcast();
@@ -3017,6 +3057,7 @@ void UAftertoneStorySubsystem::OrbitDockConfirmLock()
 void UAftertoneStorySubsystem::OrbitDockHint()
 {
     if (!OrbitDock.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     OrbitDock.bWarn = false;
     OrbitDock.StatusText = TEXT("LVLH 近距交会参考：低轨跑得快、高轨跑得慢。先点逆轨将径向偏移 Δr 降至负值（如 -600 m）加速追近沿轨距离 Δx，进入 ±430 m 走廊后点顺轨回升并执行 RCS 圆化锁入 ±25 m / < 0.2 m/s 靠泊门。");
     OnStateChanged.Broadcast();
@@ -3214,6 +3255,7 @@ void UAftertoneStorySubsystem::DeductionSubmitVerify()
 void UAftertoneStorySubsystem::DeductionHint()
 {
     if (!Deduction.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     Deduction.bWarn = false;
     Deduction.StatusText = TEXT("核查方法：观察房间里 6 个孩子的衣帽颜色与身高，再对照北墙限重卡；须将内圈三人（豆子、虾米、阿照）全部放入气囊 A / B，每组 ≤ 45 kg 且阿照需有同伴陪同。");
     OnStateChanged.Broadcast();
@@ -3272,6 +3314,11 @@ bool UAftertoneStorySubsystem::DiscoverUvClue(FName ClueId)
         return TEXT("荧光痕迹");
     }();
     RecordJournal(ClueId, FString::Printf(TEXT("UV 取证 // %s"), *CanonicalTitle), Text);
+    if (HasFlag(TEXT("uv_board")) && HasFlag(TEXT("uv_whale")) && HasFlag(TEXT("uv_clinic"))
+        && HasFlag(TEXT("uv_pumps")) && HasFlag(TEXT("uv_nursery")) && HasFlag(TEXT("uv_archive")))
+    {
+        UnlockPlatformAchievement(TEXT("ACH_UV_FORENSICS_ALL"));
+    }
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
     NotifyToast(FAftertoneLoc::Fmt(TEXT("✦ 365nm 荧光取证：%s（已记入调查板）"), *ALOC(CanonicalTitle)));
     OnStateChanged.Broadcast();
@@ -3352,6 +3399,10 @@ FName UAftertoneStorySubsystem::TryDeducePair(FName CardA, FName CardB)
     }
     SetFlag(DeduceId);
     RecordJournal(DeduceId, Title, Text);
+    if (GetSolvedDeduceCount() >= 4)
+    {
+        UnlockPlatformAchievement(TEXT("ACH_CONTRADICTION_MASTER"));
+    }
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
     NotifyToast(FAftertoneLoc::Fmt(TEXT("✦ 矛盾连线成立：%s（对话中已解锁对应质询）"), *ALOC(Title)));
     OnStateChanged.Broadcast();
@@ -3362,6 +3413,7 @@ void UAftertoneStorySubsystem::CommitCopperSealRubbing()
 {
     if (HasFlag(TEXT("seal"))) return;
     SetFlag(TEXT("seal"));
+    UnlockPlatformAchievement(TEXT("ACH_COPPER_0017"));
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/M4/SFX/sfx_copper_rub"));
     OnPlaySfx.Broadcast(TEXT("/Game/Audio/SFX/sfx_duplex_lock"));
     RecordJournal(
@@ -3402,6 +3454,11 @@ void UAftertoneStorySubsystem::TriggerWorldToyNote(FName NoteId)
         if (bJournal)
         {
             RecordJournal(ToyFlag, FString::Printf(TEXT("%s // %s"), *Speaker, *Title), Body);
+        }
+        if (HasFlag(TEXT("toy_radio_914")) && HasFlag(TEXT("toy_radio_968"))
+            && HasFlag(TEXT("toy_radio_1012")) && HasFlag(TEXT("toy_radio_1066")))
+        {
+            UnlockPlatformAchievement(TEXT("ACH_RADIO_ARCHIVIST"));
         }
     }
     ShowFloatingNote(Speaker, Title, Body, 7.5f);
@@ -3522,6 +3579,7 @@ void UAftertoneStorySubsystem::MorseLampClear()
 void UAftertoneStorySubsystem::MorseLampHint()
 {
     if (!MorseLamp.bOpen) return;
+    SetFlag(TEXT("used_console_hint"));
     MorseLamp.bWarn = false;
     MorseLamp.StatusText = TEXT("摩斯码参考：西侧壁板「R（收到 / 应答）」为「短 ·  长 —  短 ·」（轻点、长按 ≥0.35s、轻点）。");
     OnStateChanged.Broadcast();
@@ -3935,6 +3993,7 @@ bool UAftertoneStorySubsystem::DiscoverAcousticSignature(FName SignatureId)
         Flags.Add(VoyageFlag);
         RecordJournal(VoyageFlag, TEXT("声纹收录 · ") + FoundDef->Title, FoundDef->Description);
     }
+    UnlockPlatformAchievement(TEXT("ACH_FIRST_SONAR_ECHO"));
 
     bool bArchiveSaved = true;
     if (bNewInArchive)
@@ -6035,6 +6094,7 @@ void UAftertoneStorySubsystem::ExecuteChoiceLogic(FName ChoiceId)
     if (ChoiceId == TEXT("medical") || ChoiceId == TEXT("relay"))
     {
         Route = ChoiceId;
+        UnlockPlatformAchievement(TEXT("ACH_SINGLE_CELL_CHOICE"));
         const bool bMed = (ChoiceId == TEXT("medical"));
         RecordJournal(
             TEXT("power"),
@@ -6283,6 +6343,24 @@ void UAftertoneStorySubsystem::ExecuteChoiceLogic(FName ChoiceId)
         }
         OnPlaySfx.Broadcast(TEXT("/Game/Audio/M3/SFX/sfx_pod_launch"));
         RecordJournal(TEXT("ending"), Ending.CanonicalTitle, Ending.CanonicalPeopleSummary);
+        UnlockPlatformAchievement(TEXT("ACH_FIRST_ARRIVAL"));
+        if (Ending.EndingId == TEXT("allhands"))
+        {
+            UnlockPlatformAchievement(TEXT("ACH_TRUE_ALLHANDS"));
+        }
+        else if (Ending.EndingId == TEXT("ferrynursery"))
+        {
+            UnlockPlatformAchievement(TEXT("ACH_FERRY_NURSERY"));
+        }
+        if (UnlockedEndings.Num() >= 7)
+        {
+            UnlockPlatformAchievement(TEXT("ACH_SEVEN_ECHOES_ALL"));
+        }
+        if (!HasFlag(TEXT("used_console_hint"))
+            && (Journal.Num() >= 8 || GetSolvedDeduceCount() >= 2 || GetVoyageAcousticCount() >= 3 || Ending.EndingId == TEXT("allhands")))
+        {
+            UnlockPlatformAchievement(TEXT("ACH_NO_HINT_DETECTIVE"));
+        }
         if (bEndingsSaveFailed)
         {
             NotifyToast(TEXT("提示：结局永久档案写入磁盘失败"));
@@ -6965,6 +7043,7 @@ void UAftertoneStorySubsystem::CommitParsedSaveSnapshot(const FParsedAftertoneSa
     }
     Deduction.bSolved = HasFlag(TEXT("boarded"));
     MorseLamp.bSolved = HasFlag(TEXT("morse_ok"));
+    SyncPlatformAchievements();
 
     if (bBroadcastAfterLoad)
     {
