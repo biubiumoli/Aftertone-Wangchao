@@ -41,7 +41,7 @@ STORE_SHOTS = [
      "第七苗圃 · 六名避难儿童叙事群像",
      "Seventh Nursery · Six Children Story Ensemble",
      "L_Medical_Lower",
-     "Six bespoke grounded animations (stool sit, cross-legged rug sit, drawing by sketchbook, contrapposto hero stance)."),
+     "Six bespoke grounded animations (low wooden stool sit, kneeling-on-rug sketchbook drawing, contrapposto hero stance)."),
     ("03_cinema_bilingual_intro",
      "开场序章电影 · 纯净画面与实时双语字幕",
      "Opening Prologue Cinema · Clean Picture & Live Subtitles",

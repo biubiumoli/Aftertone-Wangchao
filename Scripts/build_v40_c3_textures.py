@@ -337,22 +337,38 @@ def upgrade_kid_head_texture(kid_id: str, layout: str):
     print(f"[TEX] {dst.name} OK")
 
 
-def upgrade_kid_body_texture(kid_id: str):
-    """Calibrate child garment & sneaker albedos to Wangchao's muted filmic industrial palette:
-    - Eliminates blown-out pure-white sleeves & white shoes across Nursery AND Pod Bay (matte oatmeal / worn canvas grey)
+def upgrade_kid_body_texture(kid_id: str, layout: str):
+    """Calibrate child garment & sneaker albedos to Wangchao's muted filmic industrial palette while
+    STRICTLY protecting hand/wrist/finger skin UV islands from greying, desaturation, or red-channel clamping:
+    - Eliminates blown-out pure-white sleeves & white shoes across Nursery AND Pod Bay (matte oatmeal / worn canvas)
     - Tames XiaoSui's overly bright neon yellow T-shirt into warm desaturated antique ochre/mustard
-    - Preserves cloth fold contrast with soft highlight roll-off (max albedo <= 0.60)."""
+    - Preserves warm natural East Asian child hand/wrist skin matching T_V40_{kid_id}_Head.png (zero grey smudges!)"""
     src = M3_BODIES / f"T_{kid_id}_Body.png"
     if not src.is_file():
         raise FileNotFoundError(f"Missing {src}")
     arr = np.asarray(Image.open(src).convert("RGB"), dtype=np.float32) / 255.0
+    H, W, _ = arr.shape
     r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
     cmax = np.maximum(np.maximum(r, g), b)
     cmin = np.minimum(np.minimum(r, g), b)
-    sat = (cmax - cmin) / np.maximum(cmax, 1e-4)
     luma = 0.299 * r + 0.587 * g + 0.114 * b
 
-    out = arr.copy()
+    # Build strict anatomical hand/wrist skin mask in UV space (never overlaps white sleeves or sneakers!):
+    # - Girl layout (Kid01/03/05): hands sit in top-left & top-right corners (v < 0.272, u < 0.212 or u > 0.788)
+    # - Boy layout  (Kid02/04/06): hands sit in bottom-left & bottom-right corners (v > 0.832, u < 0.258 or u > 0.742)
+    yy = np.arange(H, dtype=np.float32)[:, None] / float(H)
+    xx = np.arange(W, dtype=np.float32)[None, :] / float(W)
+    if layout == "girl":
+        hand_roi = (yy < 0.272) & ((xx < 0.212) | (xx > 0.788))
+    else:
+        hand_roi = (yy > 0.832) & ((xx < 0.258) | (xx > 0.742))
+    # Inside hand_roi, isolate actual skin pixels (exclude adjacent white/teal/grey sneaker soles & black void)
+    warm_chroma = np.clip((r - b - 0.035) / 0.055, 0.0, 1.0) * np.clip((r - g - 0.015) / 0.045, 0.0, 1.0)
+    non_black = np.clip((cmax - 0.14) / 0.08, 0.0, 1.0)
+    hand_mask = hand_roi.astype(np.float32) * warm_chroma * non_black
+
+    # Compute cloth/garment branch (only applied outside hand_mask!)
+    cloth = arr.copy()
 
     # 1. XiaoSui bright yellow T-shirt -> restrained warm antique ochre/mustard (desaturated & deeper!)
     if kid_id == "Kid01_XiaoSui":
@@ -361,28 +377,71 @@ def upgrade_kid_body_texture(kid_id: str):
         ochre_g = np.clip(luma * 0.56 + g * 0.10, 0.04, 0.50)
         ochre_b = np.clip(luma * 0.30 + b * 0.14, 0.03, 0.28)
         ochre = np.stack([ochre_r, ochre_g, ochre_b], axis=-1)
-        out = out * (1.0 - w_yellow[:, :, None]) + ochre * w_yellow[:, :, None]
+        cloth = cloth * (1.0 - w_yellow[:, :, None]) + ochre * w_yellow[:, :, None]
 
-    # 2. Pure white inner sleeves, stripes & white sneakers -> matte worn oatmeal / muted canvas off-white (zero blowout!)
-    r2, g2, b2 = out[:, :, 0], out[:, :, 1], out[:, :, 2]
+    # 2. Pure white inner sleeves, stripes & white sneakers -> matte worn warm-oatmeal cotton (zero blowout!)
+    r2, g2, b2 = cloth[:, :, 0], cloth[:, :, 1], cloth[:, :, 2]
     l2 = 0.299 * r2 + 0.587 * g2 + 0.114 * b2
     cmax2 = np.maximum(np.maximum(r2, g2), b2)
     cmin2 = np.minimum(np.minimum(r2, g2), b2)
     sat2 = (cmax2 - cmin2) / np.maximum(cmax2, 1e-4)
     w_white = np.clip((l2 - 0.56) / 0.18, 0.0, 1.0) * np.clip((0.26 - sat2) / 0.14, 0.0, 1.0)
-    # Map bright whites smoothly into matte oatmeal cotton (sRGB ~ 138..154, retaining all fold shadows!)
-    oat_luma = 0.44 + (np.clip(l2, 0.56, 1.0) - 0.56) * 0.32
-    oatmeal = np.stack([oat_luma * 0.99, oat_luma * 0.96, oat_luma * 0.91], axis=-1)
-    out = out * (1.0 - w_white[:, :, None]) + oatmeal * w_white[:, :, None]
+    # Keep sleeves natural warm off-white cotton (NOT dark dirty grey!) while eliminating white clipping
+    oat_luma = 0.48 + (np.clip(l2, 0.56, 1.0) - 0.56) * 0.32
+    oatmeal = np.stack([oat_luma * 1.00, oat_luma * 0.97, oat_luma * 0.92], axis=-1)
+    cloth = cloth * (1.0 - w_white[:, :, None]) + oatmeal * w_white[:, :, None]
 
-    # 3. Gentle global filmic saturation & highlight roll-off (prevents neon cloth or clipped highlights)
-    l3 = (0.299 * out[:, :, 0] + 0.587 * out[:, :, 1] + 0.114 * out[:, :, 2])[:, :, None]
-    out = l3 + (out - l3) * 0.86
-    out = np.clip(out * 0.88, 0.015, 0.62)
+    # 3. Gentle filmic saturation & highlight roll-off for CLOTH ONLY (never touches hand skin!)
+    l3 = (0.299 * cloth[:, :, 0] + 0.587 * cloth[:, :, 1] + 0.114 * cloth[:, :, 2])[:, :, None]
+    cloth = l3 + (cloth - l3) * 0.88
+    cloth = np.clip(cloth * 0.90, 0.015, 0.64)
+
+    # 4. Dedicated warm natural East Asian hand/wrist skin calibration (harmonized with T_V40_{kid_id}_Head.png!)
+    # Note: M_V40_KidCloth_Master multiplies BodyTex by 0.82 (nearly matching M_V40_KidSkin_Master's HeadTex * 0.84),
+    # so target hand median ~ (0.76, 0.56, 0.45) with full warm R-B contrast and ZERO red clamping!
+    hand = arr.copy()
+    if layout == "girl":
+        # Female_Child_01 UV layout places sneaker dilation bleed right next to the wrist edge
+        # (u in [0.135..0.175] or [0.825..0.865], v in [0.12..0.225]), painting teal/red sneaker tint onto wrist!
+        # Replace any sneaker-colored bleed pixels strictly inside that wrist margin with clean warm wrist skin.
+        wrist_bleed_zone = (
+            (yy > 0.115) & (yy < 0.225)
+            & (((xx > 0.130) & (xx < 0.175)) | ((xx > 0.825) & (xx < 0.870)))
+            & (cmax > 0.14)
+        )
+        # Non-skin shoe bleed = cyan/teal (b >= r - 0.04 or g > r) OR saturated red shoe bleed (r - g > 0.34)
+        is_shoe_bleed = wrist_bleed_zone & ((b > r - 0.05) | (g > r - 0.02) | ((r - g) > 0.34))
+        if np.any(is_shoe_bleed):
+            clean_wrist = np.array([0.83, 0.64, 0.54], dtype=np.float32)[None, None, :]
+            hand = np.where(is_shoe_bleed[:, :, None], clean_wrist, hand)
+            hand_mask = np.maximum(hand_mask, is_shoe_bleed.astype(np.float32))
+    if layout == "boy":
+        # Boy body textures (Male_Child_01) have a dark muddy wrist-shadow band at v in [0.832..0.870] right
+        # where Bip01 L/R Hand begins. Smoothly lift that dark band into clean warm wrist skin!
+        wrist_band = (
+            (yy > 0.832) & (yy < 0.874)
+            & ((xx < 0.252) | (xx > 0.748))
+            & (r > b + 0.025) & (luma < 0.60)
+        )
+        if np.any(wrist_band):
+            w_lift = wrist_band.astype(np.float32) * np.clip((0.60 - luma) / 0.25, 0.0, 1.0)
+            target_wrist = np.array([0.78, 0.58, 0.48], dtype=np.float32)[None, None, :]
+            hand = hand * (1.0 - 0.82 * w_lift[:, :, None]) + target_wrist * (0.82 * w_lift[:, :, None])
+            # Also include lifted wrist band inside hand_mask so cloth branch never re-darkens it
+            hand_mask = np.maximum(hand_mask, wrist_band.astype(np.float32))
+    # Preserve natural knuckle/finger crease shading while normalizing bright pale skin softly into warm East Asian skin
+    hand = np.stack([
+        np.clip(hand[:, :, 0] * 0.92, 0.18, 0.84),
+        np.clip(hand[:, :, 1] * 0.88, 0.13, 0.65),
+        np.clip(hand[:, :, 2] * 0.83, 0.10, 0.54),
+    ], axis=-1)
+
+    out = cloth * (1.0 - hand_mask[:, :, None]) + hand * hand_mask[:, :, None]
 
     dst = OUT / f"T_V40_{kid_id}_Body.png"
     save_rgb(out, dst)
-    print(f"[TEX] {dst.name} OK (max_luma={float(out.max()):.3f})")
+    h_med = np.median(out[hand_mask > 0.5], axis=0) if np.any(hand_mask > 0.5) else np.zeros(3)
+    print(f"[TEX] {dst.name} OK (hand_med_rgb=({h_med[0]:.3f},{h_med[1]:.3f},{h_med[2]:.3f}) max_luma={float(out.max()):.3f})")
 
 
 def main():
@@ -391,7 +450,7 @@ def main():
     build_knit_and_hair_normals()
     for kid_id, layout in KIDS:
         upgrade_kid_head_texture(kid_id, layout)
-        upgrade_kid_body_texture(kid_id)
+        upgrade_kid_body_texture(kid_id, layout)
     print("V40_C3_TEXTURES_ALL_OK")
 
 

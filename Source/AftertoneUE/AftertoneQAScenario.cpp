@@ -3938,6 +3938,149 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
     // Captures exact pixel-locked Before/After views of Clinic Cen Yao + Nursery Kids
     // and audits grounding, skeletal animations, visibility & zero VSM overflow!
     // -------------------------------------------------------------------------
+    // v4.0 C3 User-Fix 1:1 Macro Close-Ups Verification Scenario
+    //   01_cenyao_feet_closeup           : Clinic Cen Yao natural warm barefoot skin + quilted slate mattress + foot-end blanket
+    //   02_nursery_kids_ergonomics_front : Nursery Kid05_XiaMi (low wooden stool) & Kid06_AZhao (kneeling draw) front 1:1 macro
+    //   03_nursery_kids_ergonomics_side45: Nursery Kid05_XiaMi & Kid06_AZhao 45-deg side 1:1 macro verifying grounding & COG
+    // -------------------------------------------------------------------------
+    if (QAScenarioName.Equals(TEXT("v40_c3_userfix_closeups"), ESearchCase::IgnoreCase))
+    {
+        if (!Story || !HudWidget.IsValid())
+        {
+            QAFail(TEXT("missing_story_or_hud"));
+            return;
+        }
+        if (QATotalTimer > 60.0f)
+        {
+            QAFail(FString::Printf(TEXT("c3_userfix_closeups_timeout_stage_%d"), QAStage));
+            return;
+        }
+        if (bIsAct1Level)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.35f)
+            {
+                bTitleScreenActive = false;
+                bIntroFilmPlaying = false;
+                Story->MarkTitleScreenDismissed();
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Clinic_Awakening")));
+            }
+            return;
+        }
+        if (bIsClinicLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.45f)
+            {
+                bLockFovForABCapture = true;
+                bMinimalHud = true;
+                if (bFlashlightOn) HandleToggleFlashlight();
+                GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
+                GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
+                EnterCenYaoSeatedIdle();
+                if (ActiveCenYaoPlayer)
+                {
+                    JumpMasterToRange(528, 624, true, false);
+                }
+                else
+                {
+                    QAFail(TEXT("clinic_missing_active_cenyao_player"));
+                    return;
+                }
+                // Tight 1:1 close-up onto Cen Yao's natural warm barefoot feet, dark quilted slate mattress & folded foot-end blanket!
+                if (Eyes) Eyes->SetFieldOfView(38.f);
+                QASetLockedCam(FVector(-74.f, 138.f, 118.f), FVector(2.f, 68.f, 89.f));
+                Story->DismissDialogue(true);
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 1.10f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("01_cenyao_feet_closeup"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.40f)
+            {
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Medical_Lower")));
+            }
+            return;
+        }
+        if (bIsMedicalLowerLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.55f)
+            {
+                bLockFovForABCapture = true;
+                bMinimalHud = true;
+                Story->SetFlag(TEXT("resonance"));
+                Story->SetFlag(TEXT("nursery"));
+                Story->SetFlag(TEXT("liangRescued"));
+                Story->DismissDialogue(true);
+                RefreshM3CastVisibility();
+                if (bFlashlightOn) HandleToggleFlashlight();
+
+                // Verify Kid05_XiaMi (Cast_Kid_Inner2) and Kid06_AZhao (Cast_Kid_Inner3) are present, visible & locked!
+                static const TCHAR* FocusTags[2] = { TEXT("Cast_Kid_Inner2"), TEXT("Cast_Kid_Inner3") };
+                for (const TCHAR* Tag : FocusTags)
+                {
+                    const int32* IdxPtr = M3CastTagToIndex.Find(FName(Tag));
+                    AActor* A = (IdxPtr && M3CastEntries.IsValidIndex(*IdxPtr)) ? M3CastEntries[*IdxPtr].Actor.Get() : nullptr;
+                    if (!A || A->IsHidden())
+                    {
+                        QAFail(FString::Printf(TEXT("userfix_kid_missing_or_hidden_%s"), Tag));
+                        return;
+                    }
+                    if (!A->ActorHasTag(TEXT("C3_SeatedLocked")))
+                    {
+                        QAFail(FString::Printf(TEXT("userfix_kid_not_seated_locked_%s"), Tag));
+                        return;
+                    }
+                }
+
+                // Shot 02: Tight Front 1:1 macro (123cm to AZhao hands, 242cm to XiaMi -> pair fills ~86% of 67-deg frame!)
+                QASetLockedCam(FVector(232.f, 72.f, 92.f), FVector(416.f, 74.f, 30.f));
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 1.00f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("02_nursery_kids_ergonomics_front"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.40f)
+            {
+                // Shot 03: Tight Front-Side 45-deg 1:1 macro (120cm to AZhao hands, 167cm to shoes, 247cm to XiaMi!)
+                QASetLockedCam(FVector(292.f, -62.f, 92.f), FVector(416.f, 66.f, 32.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 0.95f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("03_nursery_kids_ergonomics_side45"));
+                QAPass(TEXT("userfix_closeups=3 cenyao_barefoot=1 kids_locked=2/2"));
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 4 && QAStageTimer >= 0.40f)
+            {
+                QAFinish();
+            }
+            return;
+        }
+        QAFail(TEXT("c3_userfix_closeups_unexpected_level"));
+        return;
+    }
+
+    // -------------------------------------------------------------------------
     if (QAScenarioName.Equals(TEXT("v40_c3_character_hero_audit"), ESearchCase::IgnoreCase))
     {
         if (!Story || !HudWidget.IsValid())

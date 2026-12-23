@@ -826,7 +826,6 @@ def main():
         tex["T_V40_ThermalBlanket_BC"], tex["T_V40_ThermalBlanket_N"], tex["T_V40_ThermalBlanket_R"],
         uv_tile=1.0, spec=0.10, two_sided=True, skeletal=False,
     )
-    mi_cenyao_socks = build_cenyao_socks_material(tex["T_V40_CenYao_SockMask"], tex["T_V40_KnitBeanie_N"])
     m_contact_ao = build_contact_ao_decal_mat(tex["T_V40_ContactAO"])
 
     sm_blanket = import_static_mesh(RAW_MESH / "SM_V40_CryoThermalBlanket.fbx", f"{V40_DIR}/Meshes")
@@ -836,6 +835,12 @@ def main():
     sm_pillow = import_static_mesh(RAW_MESH / "SM_V40_CryoPillowLinen.fbx", f"{V40_DIR}/Meshes")
     sm_pillow.set_material(0, m_blanket)
     save(sm_pillow)
+
+    m_stool_wood = LIB.load_asset("/Game/M3/Materials/M_NurseryWood") or LIB.load_asset("/Game/M3/Materials/M_GardenFloor")
+    sm_low_stool = import_static_mesh(RAW_MESH / "SM_V40_NurseryLowStool.fbx", f"{V40_DIR}/Meshes")
+    if m_stool_wood:
+        sm_low_stool.set_material(0, m_stool_wood)
+    save(sm_low_stool)
 
     # =========================================================================
     # TASK 1: L_Clinic_Awakening (Mattress, Draped Blanket, Pose, 3-Point Lighting)
@@ -855,12 +860,23 @@ def main():
                 if "mattress" in str(sn).lower():
                     smc.set_material(idx, m_mattress)
 
-    # Apply Clinic-only dark medical thermal recovery socks onto CenYao's Body component (zero clipping, FP hands untouched!)
+    # User-Approved Plan A: Restore CenYao's original warm natural MetaHuman barefoot skin (MI_Body_Baked)!
+    # Explicitly clear any prior MI_V40_CenYao_BodySocks override on Clinic CenYao's Body component.
+    cenyao_body_mat_path = ""
+    orig_body_mi = LIB.load_asset("/Game/MetaHumans/CenYao/Body/Materials/MI_Body_Baked")
     if "CenYao" in cmap:
         for skc in cmap["CenYao"].get_components_by_class(ue.SkeletalMeshComponent):
             if skc.get_name().lower() == "body":
-                skc.set_material(0, mi_cenyao_socks)
-                ue.log("[V40_C3] Applied MI_V40_CenYao_BodySocks onto Clinic CenYao Body component")
+                safe_set(skc, "override_materials", [])
+                if orig_body_mi is not None and skc.get_material(0) != orig_body_mi:
+                    skc.set_material(0, orig_body_mi)
+                cur_m = skc.get_material(0)
+                cenyao_body_mat_path = cur_m.get_path_name() if cur_m else ""
+                ue.log(f"[V40_C3] Restored Clinic CenYao natural barefoot Body material: {cenyao_body_mat_path}")
+    # Remove unused legacy sock MI assets if present so no grey sock override can accidentally linger
+    for legacy_sock in (f"{V40_DIR}/Materials/MI_V40_CenYao_BodySocks", f"{V40_DIR}/Materials/MI_V40_CenYao_BodySocksBase"):
+        if LIB.does_asset_exist(legacy_sock):
+            LIB.delete_asset(legacy_sock)
 
     # Spawn neatly folded foot-end medical thermal recovery blanket + headrest linen at CryoPod origin (0,0,0), cast_shadow=False (0 VSM!)
     for lbl, sm in (("V40_Clinic_ThermalBlanket", sm_blanket), ("V40_Clinic_PillowLinen", sm_pillow)):
@@ -906,6 +922,7 @@ def main():
     require(LEVELS.save_current_level(), "Save L_Clinic_Awakening failed")
     report["clinic"] = {
         "master_sequence": seq_path,
+        "cenyao_body_material": cenyao_body_mat_path,
         "shadow_casters": shadow_casters_clinic,
         "soft_goods": ["V40_Clinic_ThermalBlanket", "V40_Clinic_PillowLinen"],
     }
@@ -1004,11 +1021,21 @@ def main():
     nursery_stage = {
         "Cast_XiaoSui_Garden": ("Kid01_XiaoSui", (358.0, 166.0, 1.6),   156.0, None,              0.15),  # Hero foreground-right 3/4 stance
         "Cast_Kid_Outer1":     ("Kid02_XiaoNan", (502.0, -125.0, 0.0),   48.0, "C3_SeatedLocked", 0.50),  # Seated cleanly on wooden StoolA_2 facing rug!
-        "Cast_Kid_Outer2":     ("Kid03_YanYan",  (525.0, -32.0, 0.0),   142.0, None,              1.10),  # Relaxed 3/4 standing clear of XiaoNan (502,-125), AZhao (396,38) & XiaMi (470,104)!
+        "Cast_Kid_Outer2":     ("Kid03_YanYan",  (525.0, -32.0, 0.0),   142.0, None,              1.10),  # Relaxed 3/4 standing clear of XiaoNan, AZhao & XiaMi!
         "Cast_Kid_Inner1":     ("Kid04_DouZi",   (462.0, 198.0, 1.6),   152.0, None,              1.75),  # Relaxed boy stance w/ cuffed terracotta beanie
-        "Cast_Kid_Inner2":     ("Kid05_XiaMi",   (470.0, 104.0, 1.6),   146.0, "C3_FloorGentle",  2.20),  # Cross-legged on rug looking warmly up!
-        "Cast_Kid_Inner3":     ("Kid06_AZhao",   (396.0, 38.0, 1.6),    118.0, "C3_SeatedLocked", 2.85),  # Cross-legged leaning forward drawing by sketchbook (345,42)!
+        "Cast_Kid_Inner2":     ("Kid05_XiaMi",   (472.0, 108.0, 1.6),   146.0, "C3_SeatedLocked", 2.20),  # Seated gracefully on child-sized wooden stool V40_Nursery_XiaMiStool!
+        "Cast_Kid_Inner3":     ("Kid06_AZhao",   (392.0, 50.0, 1.6),    104.0, "C3_SeatedLocked", 2.85),  # Kneeling naturally on rug leaning forward drawing over sketchbook (345,42)!
     }
+
+    # Spawn child-sized handcrafted wooden Nursery low stool directly beneath Kid05_XiaMi (28.3cm top = 0.0mm kiss contact!)
+    stool_actor = ACTORS.spawn_actor_from_class(ue.StaticMeshActor, V(470.9, 106.3, 1.6), R(0.0, 0.0, 146.0))
+    stool_actor.set_actor_label("V40_Nursery_XiaMiStool")
+    stool_actor.tags = [ue.Name("V40_Nursery_XiaMiStool"), ue.Name("V40_C3_Nursery")]
+    stool_actor.static_mesh_component.set_static_mesh(sm_low_stool)
+    if m_stool_wood:
+        stool_actor.static_mesh_component.set_material(0, m_stool_wood)
+    stool_actor.static_mesh_component.set_cast_shadow(True)
+    stool_actor.static_mesh_component.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
     pod_kids = {
         "Cast_Pod_Kid1": "Kid01_XiaoSui",
         "Cast_Pod_Kid2": "Kid02_XiaoNan",
@@ -1140,8 +1167,8 @@ def main():
         ("V40_Nursery_ContactAO_XiaoNan", (502.0, -112.0, 2.0), (14.0, 36.0, 36.0)),
         ("V40_Nursery_ContactAO_YanYan",  (525.0, -32.0, 2.0), (14.0, 30.0, 30.0)),
         ("V40_Nursery_ContactAO_DouZi",   (462.0, 198.0, 2.0), (14.0, 30.0, 30.0)),
-        ("V40_Nursery_ContactAO_XiaMi",   (470.0, 104.0, 2.0), (14.0, 44.0, 44.0)),
-        ("V40_Nursery_ContactAO_AZhao",   (396.0, 38.0, 2.0),  (14.0, 46.0, 46.0)),
+        ("V40_Nursery_ContactAO_XiaMi",   (471.0, 106.0, 2.0), (14.0, 42.0, 42.0)),
+        ("V40_Nursery_ContactAO_AZhao",   (392.0, 50.0, 2.0),  (14.0, 48.0, 48.0)),
     ]
     for lbl, loc, sz in ao_specs:
         d = ACTORS.spawn_actor_from_class(ue.DecalActor, V(*loc), R(0.0, -90.0, 0.0))

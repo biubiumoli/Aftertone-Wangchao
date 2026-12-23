@@ -14,8 +14,8 @@
      - Anim_C3_Kid_StoolSit        (Kid02_XiaoNan seated cleanly on 36cm wooden stool, feet on floor)
      - Anim_C3_Kid_RelaxedStandB   (Kid03_YanYan gentle 3/4 stance, hands loosely folded across front)
      - Anim_C3_Kid_RelaxedStandA   (Kid04_DouZi relaxed asymmetric boy stance, left hand near pocket)
-     - Anim_C3_Kid_FloorSitLook    (Kid05_XiaMi cross-legged on rug, palm grounded, looking up)
-     - Anim_C3_Kid_FloorDraw       (Kid06_AZhao cross-legged leaning forward drawing by sketchbook)
+     - Anim_C3_Kid_FloorSitLook    (Kid05_XiaMi seated naturally on child-sized wooden Nursery stool, feet flat, hands relaxed on lap)
+     - Anim_C3_Kid_FloorDraw       (Kid06_AZhao kneeling naturally on rug leaning forward to draw, left palm planted on rug)
 
 Run via:
   /Applications/Blender.app/Contents/MacOS/Blender --background \
@@ -348,7 +348,95 @@ def build_cryo_soft_goods():
     export_static_ue_fbx(pobj, pillow_fbx)
     out_info["pillow"] = {"fbx": str(pillow_fbx), "verts": len(pmesh.vertices), "polys": len(pmesh.polygons)}
     print("[BLENDER] CryoPod soft-goods OK:", out_info)
+    # --- C. Child-Sized Handcrafted Wooden Nursery Low Stool (for Kid05_XiaMi, scale 0.768) ---
+    # Seat top height = 0.283 m (matches Kid05_XiaMi's exact measured seat_underside_min_z = 0.2822m -> 0.0mm kiss contact!)
+    out_info["nursery_low_stool"] = build_nursery_low_stool(seat_top_z_m=0.283)
     return out_info
+
+
+def build_nursery_low_stool(seat_top_z_m: float = 0.278):
+    """Build a handcrafted warm wooden child-sized Nursery low stool (SM_V40_NurseryLowStool.fbx):
+      - 2 joined beveled wood top planks (0.34m W x 0.31m D x 0.030m thick)
+      - 4 subtly splayed tapered legs (0.030m -> 0.025m) resting cleanly at Z=0.000
+      - 4 upper mortise apron rails + 2 lower side cross-stretchers for crisp silhouette at 1:1 macro!
+    """
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+
+    def add_beveled_box(cx, cy, cz, sx, sy, sz, bevel_w=0.004, tilt_x=0.0, tilt_y=0.0):
+        ret = bmesh.ops.create_cube(bm, size=1.0)
+        verts = ret["verts"]
+        m = Matrix.Diagonal((sx, sy, sz, 1.0))
+        if abs(tilt_x) > 1e-5 or abs(tilt_y) > 1e-5:
+            m = Matrix.Rotation(tilt_y, 4, "Y") @ Matrix.Rotation(tilt_x, 4, "X") @ m
+        m = Matrix.Translation((cx, cy, cz)) @ m
+        bmesh.ops.transform(bm, matrix=m, verts=verts)
+        edges = list({e for v in verts for e in v.link_edges})
+        bmesh.ops.bevel(bm, geom=edges, offset=bevel_w, segments=2, affect="EDGES", clamp_overlap=True)
+
+    plank_h = 0.028
+    plank_z = seat_top_z_m - plank_h * 0.5
+    # 2 side-by-side beveled seat planks with a subtle 2mm handcrafted join seam along X
+    add_beveled_box(0.0, -0.078, plank_z, 0.345, 0.152, plank_h, bevel_w=0.005)
+    add_beveled_box(0.0, +0.078, plank_z, 0.345, 0.152, plank_h, bevel_w=0.005)
+
+    # 4 subtly splayed wooden legs (Z from 0.000 to underside of seat plank!)
+    leg_h = seat_top_z_m - plank_h + 0.004
+    leg_cz = leg_h * 0.5
+    for sx in (-1.0, 1.0):
+        for sy in (-1.0, 1.0):
+            add_beveled_box(
+                sx * 0.128, sy * 0.112, leg_cz,
+                0.030, 0.030, leg_h,
+                bevel_w=0.003,
+                tilt_x=-sy * math.radians(3.0),
+                tilt_y=sx * math.radians(3.0),
+            )
+
+    # 4 upper apron rails right beneath seat planks
+    apron_z = seat_top_z_m - plank_h - 0.024
+    add_beveled_box(0.0, -0.112, apron_z, 0.240, 0.020, 0.042, bevel_w=0.0025)
+    add_beveled_box(0.0, +0.112, apron_z, 0.240, 0.020, 0.042, bevel_w=0.0025)
+    add_beveled_box(-0.128, 0.0, apron_z, 0.020, 0.208, 0.042, bevel_w=0.0025)
+    add_beveled_box(+0.128, 0.0, apron_z, 0.020, 0.208, 0.042, bevel_w=0.0025)
+
+    # 2 lower cross-stretchers (Z = 0.085 m) for structural realism
+    add_beveled_box(-0.130, 0.0, 0.085, 0.018, 0.214, 0.024, bevel_w=0.002)
+    add_beveled_box(+0.130, 0.0, 0.085, 0.018, 0.214, 0.024, bevel_w=0.002)
+
+    # Clamp bottom vertices cleanly to Z >= 0.000 so legs sit 100% flush on rug/floor
+    min_z = min(v.co.z for v in bm.verts)
+    for v in bm.verts:
+        v.co.z -= min_z
+
+    # Clean triplanar box UVs (world-scaled wood grain direction along X on planks, along Z on legs!)
+    bm.normal_update()
+    for f in bm.faces:
+        f.smooth = False
+        n = f.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for lp in f.loops:
+            co = lp.vert.co
+            if az >= ax and az >= ay:
+                lp[uv_layer].uv = (co.x * 2.2 + 0.5, co.y * 2.2 + 0.5)
+            elif ax >= ay:
+                lp[uv_layer].uv = (co.y * 2.2 + 0.5, co.z * 2.2 + 0.5)
+            else:
+                lp[uv_layer].uv = (co.x * 2.2 + 0.5, co.z * 2.2 + 0.5)
+
+    me = bpy.data.meshes.new("SM_V40_NurseryLowStool")
+    bm.to_mesh(me)
+    bm.free()
+    mat = bpy.data.materials.new("M_V40_NurseryStoolWood")
+    me.materials.append(mat)
+    obj = bpy.data.objects.new("SM_V40_NurseryLowStool", me)
+    bpy.context.collection.objects.link(obj)
+    out_stool = OUT_MESH / "SM_V40_NurseryLowStool.fbx"
+    export_static_ue_fbx(obj, out_stool)
+    z_top = max(v.co.z for v in me.vertices)
+    print(f"[BLENDER] Exported {out_stool.name}: verts={len(me.vertices)} seat_top_z={z_top:.4f}m")
+    return {"fbx": str(out_stool), "verts": len(me.vertices), "seat_top_z_m": round(z_top, 4)}
 
 
 # =============================================================================
@@ -834,57 +922,68 @@ def apply_pose_preset(arm, preset: str, u: float):
         aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((-0.04, -0.42, -0.906 + 0.015 * br)))
 
     elif preset == "Kid_FloorSitLook":
-        # Kid05_XiaMi: Cross-legged sitting comfortably on the Nursery rug, left palm propped beside hip,
-        # right forearm resting casually on right knee, looking warmly up toward player!
-        rot_axis("Bip01 Pelvis", AX_FWD_PITCH, -6.0)
-        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 5.0 + 0.8 * br)
-        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 4.0 + 0.7 * br)
-        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 6.0)
-        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -10.0 - 0.6 * br)
-        rot_axis("Bip01 Head",   AX_FWD_PITCH, -10.0)
-        rot_axis("Bip01 Head",   AX_ROLL_R, -4.5 + 1.0 * br2)
-        rot_axis("Bip01 Head",   AX_YAW_LEFT, 8.0 + 1.5 * br2)
+        # Kid05_XiaMi: Graceful natural seated posture on child-sized wooden Nursery low stool!
+        # Knees comfortably close together, shins straight down, BOTH shoes 100% FLAT on rug/floor
+        # (matching natural rest sole angle -38 deg!), elbows softly bent ~70 deg beside ribs with
+        # warm-skinned hands resting gently on mid-thighs/lap, warm attentive gaze!
+        rot_axis("Bip01 Pelvis", AX_FWD_PITCH, -2.0)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 4.5 + 0.7 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 3.0 + 0.6 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 5.0)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -4.5 - 0.5 * br)
+        rot_axis("Bip01 Head",   AX_FWD_PITCH, -3.5)
+        rot_axis("Bip01 Head",   AX_ROLL_R, -3.5 + 0.9 * br2)
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, 8.5 + 1.4 * br2)
 
-        # Cross-legged floor legs: thighs spread outward +/- 38 deg & flat forward; calves folded neatly inward!
-        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.64, -0.76, 0.08)))
-        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((-0.86, -0.46, -0.18)))
-        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.62, -0.77, 0.14)))
-        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((0.88, -0.44, -0.15)))
+        # Natural feminine seated legs: thighs horizontal forward with knees comfortably together (+/- 0.08 X),
+        # shins vertical/slightly tucked back, feet planted 100% FLAT on rug/floor (Foot->Toe0 at rest -38 deg pitch!)
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.08, -0.990, -0.11)))
+        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.02,  0.08,  -0.996)))
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.07, -0.991, -0.11)))
+        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.02, 0.07,  -0.997)))
+        aim_bone_to_dir(arm, "Bip01 L Foot",  "Bip01 L Toe0", Vector((0.05, -0.78,  -0.62)))
+        aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((-0.04, -0.78, -0.62)))
 
-        # Left arm propped casually to the side on the rug; right arm resting comfortably across right knee
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.42, 0.12, -0.900)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((0.26, -0.06, -0.964)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.26, -0.46, -0.849)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.46, -0.78, -0.42 + 0.02 * br)))
+        # Relaxed ~65-deg bent elbows resting close beside ribs, warm palms resting DIRECTLY palm-down on thighs!
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.12, -0.14, -0.983)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.20, -0.82, -0.535 + 0.010 * br)), twist_deg=50.0)
+        aim_bone_to_dir(arm, "Bip01 L Hand",     "Bip01 L Finger2", Vector((-0.14, -0.92, -0.36)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.12, -0.12, -0.985)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.20, -0.81, -0.548 + 0.010 * br)), twist_deg=-50.0)
+        aim_bone_to_dir(arm, "Bip01 R Hand",     "Bip01 R Finger2", Vector((0.14, -0.92, -0.36)))
 
     elif preset == "Kid_FloorDraw":
-        # Kid06_AZhao (striped + navy cuffed beanie): Clean wide cross-legged rug sit leaning gently forward to draw!
-        # Legs rest FLAT on rug (ZERO tangled vertical shoes poking into chest/sketchbook!).
-        rot_axis("Bip01 Pelvis", AX_FWD_PITCH, 5.0)
-        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 8.0 + 0.7 * br)
-        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 7.0 + 0.6 * br)
-        rot_axis("Bip01 Spine2", AX_YAW_LEFT, -5.0)
-        rot_axis("Bip01 Neck",   AX_FWD_PITCH, 8.0)
-        rot_axis("Bip01 Head",   AX_FWD_PITCH, 10.0 + 1.2 * br2)
-        rot_axis("Bip01 Head",   AX_ROLL_R, 4.0)
+        # Kid06_AZhao (striped + navy cuffed beanie): Biomechanically natural SEIZA KNEELING-ON-RUG drawing posture!
+        # Hips sit low over heels (thighs forward-down), knees + shins + shoe insteps ALL share the rug plane Z=0
+        # (ZERO elevated knees, ZERO vertical toes/soles, ZERO stacked shoes!), torso leans naturally forward
+        # while head lifts gently to gaze at the sketchbook, left palm planted squarely ON rug (z~0.06m), right
+        # elbow softly bent drawing right onto the sketchbook!
+        rot_axis("Bip01 Pelvis", AX_FWD_PITCH, 26.5)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 14.0 + 0.5 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 11.5 + 0.5 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, -6.0)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, 1.0)
+        rot_axis("Bip01 Head",   AX_FWD_PITCH, 5.0 + 0.9 * br2)
+        rot_axis("Bip01 Head",   AX_ROLL_R, 3.0)
 
-        # Clean flat wide cross-legged floor legs: thighs spread wide outward & flat down (-Z = -0.14),
-        # calves folded horizontally across the rug underneath with feet tucked flat on the rug!
-        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.76, -0.63, -0.14)))
-        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((-0.82, -0.54, -0.18)))
-        aim_bone_to_dir(arm, "Bip01 L Foot",  "Bip01 L Toe0", Vector((-0.78, -0.58, -0.22)))
-        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.74, -0.65, -0.16)))
-        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((0.80, -0.56, -0.20)))
-        aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((0.76, -0.60, -0.24)))
+        # True Seiza kneeling in sagittal plane (pure X-axis knee hinge -> ZERO twist or stacked feet!):
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.09, -0.82, -0.565)))
+        aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.04,  0.996,  0.03)))
+        aim_bone_to_dir(arm, "Bip01 L Foot",  "Bip01 L Toe0", Vector((0.04,  0.988,  0.14)))
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.09, -0.82, -0.565)))
+        aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.04, 0.996,  0.03)))
+        aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((-0.04, 0.988,  0.14)))
 
-        # Right arm reaching forward-down cleanly toward sketchbook/crayons with gentle drawing micro-motion;
-        # left palm steadying casually on left knee/rug!
-        draw_x = 0.06 * math.sin(2.0 * math.pi * u * 2.0)
-        draw_y = 0.04 * math.cos(2.0 * math.pi * u * 2.0)
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.64, -0.75)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.12 + draw_x, -0.76 + draw_y, -0.64)))
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.36, -0.32, -0.876)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((0.06, -0.58, -0.812)))
+        # Left arm weight-bearing palm planted SOLIDLY ON the rug beside left knee (soft natural 16 deg elbow bend);
+        # Right arm bent cleanly downward reaching right onto the open sketchbook (zero hover, zero stiff stick!)
+        draw_x = 0.05 * math.sin(2.0 * math.pi * u * 2.0)
+        draw_y = 0.035 * math.cos(2.0 * math.pi * u * 2.0)
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.22, -0.26, -0.940)))
+        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.08, -0.14, -0.987)))
+        aim_bone_to_dir(arm, "Bip01 L Hand",     "Bip01 L Finger2", Vector((0.06, -0.98, -0.14)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.20, -0.34, -0.919)))
+        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.22 + draw_x, -0.58 + draw_y, -0.784)))
+        aim_bone_to_dir(arm, "Bip01 R Hand",     "Bip01 R Finger2", Vector((0.12, -0.86, -0.49)))
 
     # Soft natural resting finger curl on ALL 6 kids so NO hand ever looks like a flat splayed paddle!
     for side in ("L", "R"):
@@ -932,20 +1031,36 @@ def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m:
     bpy.context.view_layer.update()
     min_z_grounded, max_z_grounded = eval_mesh_bounds_world(msh_obj)
 
-    # Measure & assert real evaluated world joint coordinates (ZERO backward arms or sideways knees!)
+    # Measure & assert real evaluated world joint coordinates (ZERO backward arms, stacked shoes, or sideways knees!)
     l_th = arm.matrix_world @ arm.pose.bones["Bip01 L Thigh"].head
+    r_th = arm.matrix_world @ arm.pose.bones["Bip01 R Thigh"].head
     l_ca = arm.matrix_world @ arm.pose.bones["Bip01 L Calf"].head
+    r_ca = arm.matrix_world @ arm.pose.bones["Bip01 R Calf"].head
     l_ft = arm.matrix_world @ arm.pose.bones["Bip01 L Foot"].head
+    r_ft = arm.matrix_world @ arm.pose.bones["Bip01 R Foot"].head
     l_ha = arm.matrix_world @ arm.pose.bones["Bip01 L Hand"].head
     r_ha = arm.matrix_world @ arm.pose.bones["Bip01 R Hand"].head
     assert l_ha.y < 0.14 and r_ha.y < 0.14, f"{anim_name}: hand behind back! L={tuple(l_ha)} R={tuple(r_ha)}"
     if preset == "XiaoSui_HeroStand":
         hand_gap = (l_ha - r_ha).length
         assert hand_gap >= 0.14, f"{anim_name}: hands too close/overlapping ({hand_gap:.3f}m)!"
+    if preset == "Kid_FloorSitLook":
+        # Stool-seated XiaMi: knees forward & near parallel, ankles cleanly separated, feet grounded flat!
+        foot_sep_x = abs(l_ft.x - r_ft.x)
+        assert foot_sep_x >= 0.13, f"{anim_name}: seated shoes too close/colliding ({foot_sep_x:.3f}m)!"
+        assert l_ft.z <= 0.11 and r_ft.z <= 0.11, f"{anim_name}: seated feet floating ({l_ft.z:.3f}, {r_ft.z:.3f})!"
+        assert l_ca.y < -0.22 and r_ca.y < -0.22, f"{anim_name}: seated knees not forward! L={tuple(l_ca)} R={tuple(r_ca)}"
+        print(f"  [ERGONOMICS] {anim_name} (StoolSitGentle): thigh_z={l_th.z:.3f}m knee_z={l_ca.z:.3f}m foot_z=({l_ft.z:.3f},{r_ft.z:.3f})m foot_sep_x={foot_sep_x:.3f}m hands_z=({l_ha.z:.3f},{r_ha.z:.3f})m")
     if preset == "Kid_FloorDraw":
-        r_ft = arm.matrix_world @ arm.pose.bones["Bip01 R Foot"].head
-        assert l_ft.z <= 0.13 and r_ft.z <= 0.13, f"{anim_name}: feet raised too high ({l_ft.z:.3f}, {r_ft.z:.3f})!"
-    if preset in ("Kid_StoolSit", "Kid_FloorSitLook", "Kid_FloorDraw"):
+        # Kneeling AZhao: knees parallel on rug, feet tucked BACK behind knees (+Y > knee.y), separated & grounded,
+        # left palm grounded near rug & right drawing hand low over sketchbook!
+        foot_sep_x = abs(l_ft.x - r_ft.x)
+        assert foot_sep_x >= 0.13, f"{anim_name}: kneeling shoes overlapping ({foot_sep_x:.3f}m)!"
+        assert l_ft.y > l_ca.y + 0.18 and r_ft.y > r_ca.y + 0.18, f"{anim_name}: kneeling shins not folded backward! L_ca={tuple(l_ca)} L_ft={tuple(l_ft)}"
+        assert l_ft.z <= 0.13 and r_ft.z <= 0.13, f"{anim_name}: kneeling feet raised too high ({l_ft.z:.3f}, {r_ft.z:.3f})!"
+        assert abs(l_ca.z - r_ca.z) <= 0.03, f"{anim_name}: asymmetric knees ({l_ca.z:.3f} vs {r_ca.z:.3f})!"
+        print(f"  [ERGONOMICS] {anim_name} (KneelDraw): knee_z=({l_ca.z:.3f},{r_ca.z:.3f})m knee_y=({l_ca.y:.3f},{r_ca.y:.3f})m foot_y=({l_ft.y:.3f},{r_ft.y:.3f})m foot_z=({l_ft.z:.3f},{r_ft.z:.3f})m l_hand=({l_ha.x:.3f},{l_ha.y:.3f},{l_ha.z:.3f}) r_hand=({r_ha.x:.3f},{r_ha.y:.3f},{r_ha.z:.3f})")
+    if preset == "Kid_StoolSit":
         assert l_ca.y < -0.14, f"{anim_name}: seated knee not forward (-Y)! L_Calf={tuple(l_ca)}"
 
     # Bake 25 evenly spaced keyframes across 0..120 (exact periodic loop u=0 == u=1!) -> FBX bakes smooth 30fps
