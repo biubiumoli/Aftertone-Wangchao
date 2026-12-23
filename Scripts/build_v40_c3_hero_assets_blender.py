@@ -809,7 +809,174 @@ def reset_pose(arm):
     bpy.context.view_layer.update()
 
 
-def apply_pose_preset(arm, preset: str, u: float):
+def get_world_palm_normal(arm, side: str) -> Vector:
+    """Compute the exact live world-space anatomical palm-inward normal from real posed hand bones!
+    Verified in true bind pose on BOTH Female_Child_01 & Male_Child_01:
+      - L hand: fdir (Wrist->MidKnuckle) x p2i (Pinky->Index) points INWARD toward palm!
+      - R hand: p2i (Pinky->Index) x fdir (Wrist->MidKnuckle) points INWARD toward palm!
+    """
+    mw = arm.matrix_world
+    p_wr = mw @ arm.pose.bones[f"Bip01 {side} Hand"].head
+    p_f1 = mw @ arm.pose.bones[f"Bip01 {side} Finger1"].head
+    p_f2 = mw @ arm.pose.bones[f"Bip01 {side} Finger2"].head
+    p_f4 = mw @ arm.pose.bones[f"Bip01 {side} Finger4"].head
+    fdir = (p_f2 - p_wr).normalized()
+    p2i = (p_f1 - p_f4).normalized()
+    return (fdir.cross(p2i) if side == "L" else p2i.cross(fdir)).normalized()
+
+
+def orient_forearm_and_wrist(arm, side: str, forearm_dir: Vector, hand_dir: Vector, palm_target_dir: Vector):
+    """Aim forearm and wrist smoothly, then mathematically rotate forearm (72%) + wrist (28%) around the
+    forearm axis so the real anatomical palm normal aligns accurately with `palm_target_dir`!
+    Eliminates outward-flipped palms, sprained wrists, and candy-wrapper skin pinching on ALL 12 hands."""
+    fa_name = f"Bip01 {side} Forearm"
+    ha_name = f"Bip01 {side} Hand"
+    f2_name = f"Bip01 {side} Finger2"
+
+    # 1. Aim forearm and smoothly continue hand along hand_dir
+    aim_bone_to_dir(arm, fa_name, ha_name, forearm_dir)
+    aim_bone_to_dir(arm, ha_name, f2_name, hand_dir)
+
+    # 2. Compute exact signed pronation/supination twist angle around forearm axis in world space
+    mw = arm.matrix_world
+    u_fa = ((mw @ arm.pose.bones[ha_name].head) - (mw @ arm.pose.bones[fa_name].head)).normalized()
+    cur_p = get_world_palm_normal(arm, side)
+    des_p = palm_target_dir.normalized()
+    cur_perp = cur_p - u_fa * cur_p.dot(u_fa)
+    des_perp = des_p - u_fa * des_p.dot(u_fa)
+    if cur_perp.length > 1e-4 and des_perp.length > 1e-4:
+        cur_perp.normalize()
+        des_perp.normalize()
+        cos_a = max(-1.0, min(1.0, cur_perp.dot(des_perp)))
+        sin_a = u_fa.dot(cur_perp.cross(des_perp))
+        tw_rad = math.atan2(sin_a, cos_a)
+        # Distribute human radius/ulna pronation organically: 72% on Forearm, 28% on Hand (zero wrist pinch!)
+        u_fa_arm = world_vec_to_arm(arm, u_fa)
+        set_bone_world_delta(arm.pose.bones[fa_name], Quaternion(u_fa_arm, tw_rad * 0.72))
+        u_ha = ((mw @ arm.pose.bones[f2_name].head) - (mw @ arm.pose.bones[ha_name].head)).normalized()
+        u_ha_arm = world_vec_to_arm(arm, u_ha)
+        set_bone_world_delta(arm.pose.bones[ha_name], Quaternion(u_ha_arm, tw_rad * 0.28))
+        # Re-align wrist direction gently so hand continues cleanly along hand_dir without losing palm alignment
+        aim_bone_to_dir(arm, ha_name, f2_name, hand_dir)
+
+
+# 12 Bespoke, Role-Driven Hand Profiles (6 Children x Asymmetric Left/Right — ZERO Clone Hands!)
+# Empirically verified on BOTH Female_Child_01 & Male_Child_01 true bind poses:
+#   - Fingers 1..4 curl STRICTLY INWARD toward palm on POSITIVE local +Z (+deg on BOTH L and R!)
+#   - Thumb (Finger0/01/02) curls toward palm/index on POSITIVE local +Z (+deg on BOTH L and R!),
+#     and opposes into the palm plane on local X (-deg on L, +deg on R)!
+HAND_PROFILES = {
+    # 1. Kid01_XiaoSui (Protagonist Stand): serene soft side-drape left hand + gentle hem-touch right hand
+    "xiaosui_left_drape": {
+        "fingers": [(10.0, 14.0, 10.0), (14.0, 18.0, 12.0), (18.0, 24.0, 16.0), (24.0, 28.0, 18.0)],
+        "splay":   [2.5, 0.5, -1.0, -2.5],
+        "thumb":   (16.0, 14.0, 12.0, 8.0),  # (f0_z_curl, f0_x_oppose_mag, f01_z, f02_z)
+    },
+    "xiaosui_right_hem": {
+        "fingers": [(22.0, 30.0, 18.0), (30.0, 38.0, 24.0), (38.0, 46.0, 28.0), (44.0, 52.0, 32.0)],
+        "splay":   [1.5, 0.0, -1.0, -2.0],
+        "thumb":   (24.0, 20.0, 20.0, 14.0),
+    },
+    # 2. Kid02_XiaoNan (Stool Sit): relaxed open left hand draped over knee + looser half-curled right thigh rest
+    "xiaonan_left_knee": {
+        "fingers": [(12.0, 16.0, 12.0), (16.0, 22.0, 14.0), (20.0, 26.0, 16.0), (24.0, 30.0, 18.0)],
+        "splay":   [3.0, 0.8, -0.8, -2.8],
+        "thumb":   (14.0, 12.0, 12.0, 8.0),
+    },
+    "xiaonan_right_thigh": {
+        "fingers": [(26.0, 36.0, 24.0), (34.0, 44.0, 28.0), (40.0, 50.0, 32.0), (46.0, 56.0, 36.0)],
+        "splay":   [1.5, 0.0, -1.0, -2.0],
+        "thumb":   (24.0, 20.0, 20.0, 14.0),
+    },
+    # 3. Kid03_YanYan (Shy Stand): softly nested inner left hand + gentle cupping right hand
+    "yanyan_left_nested": {
+        "fingers": [(24.0, 32.0, 20.0), (30.0, 40.0, 24.0), (36.0, 46.0, 28.0), (42.0, 52.0, 32.0)],
+        "splay":   [1.0, 0.0, -0.8, -1.8],
+        "thumb":   (22.0, 18.0, 18.0, 12.0),
+    },
+    "yanyan_right_cup": {
+        "fingers": [(16.0, 24.0, 16.0), (22.0, 30.0, 20.0), (28.0, 36.0, 24.0), (34.0, 42.0, 28.0)],
+        "splay":   [2.0, 0.4, -0.8, -2.2],
+        "thumb":   (18.0, 16.0, 14.0, 10.0),
+    },
+    # 4. Kid04_DouZi (Boy Stand): casual left pocket half-fist + relaxed open right side drape
+    "douzi_left_halffist": {
+        "fingers": [(38.0, 50.0, 34.0), (46.0, 58.0, 40.0), (52.0, 64.0, 44.0), (58.0, 70.0, 48.0)],
+        "splay":   [0.8, 0.0, -0.5, -1.0],
+        "thumb":   (30.0, 26.0, 26.0, 18.0),
+    },
+    "douzi_right_open": {
+        "fingers": [(14.0, 18.0, 12.0), (18.0, 24.0, 16.0), (24.0, 30.0, 20.0), (30.0, 36.0, 24.0)],
+        "splay":   [3.0, 0.8, -1.0, -2.8],
+        "thumb":   (14.0, 12.0, 12.0, 8.0),
+    },
+    # 5. Kid05_XiaMi (Low Wooden Stool Sit): soft inner-thigh left curl + delicate flat-resting right knee drape
+    "xiami_left_lap": {
+        "fingers": [(20.0, 28.0, 18.0), (26.0, 34.0, 22.0), (32.0, 40.0, 26.0), (38.0, 46.0, 30.0)],
+        "splay":   [2.0, 0.5, -0.8, -2.2],
+        "thumb":   (18.0, 14.0, 14.0, 10.0),
+    },
+    "xiami_right_knee": {
+        "fingers": [(10.0, 14.0, 10.0), (14.0, 18.0, 12.0), (18.0, 24.0, 16.0), (24.0, 30.0, 20.0)],
+        "splay":   [2.8, 0.6, -0.8, -2.5],
+        "thumb":   (14.0, 12.0, 10.0, 8.0),
+    },
+    # 6. Kid06_AZhao (Kneeling Draw): weight-bearing flat rug support left palm + real tripod crayon grip right hand!
+    "azhao_left_rug_support": {
+        "fingers": [(6.0, 10.0, 8.0), (6.0, 10.0, 8.0), (8.0, 12.0, 10.0), (10.0, 14.0, 12.0)],
+        "splay":   [5.5, 1.5, -1.5, -5.0],
+        "thumb":   (10.0, 8.0, 8.0, 6.0),
+    },
+    "azhao_right_crayon_grip": {
+        "fingers": [(34.0, 44.0, 28.0), (42.0, 52.0, 32.0), (62.0, 74.0, 52.0), (68.0, 80.0, 56.0)],
+        "splay":   [1.0, 0.0, -1.0, -2.0],
+        "thumb":   (36.0, 32.0, 28.0, 18.0),
+    },
+}
+
+
+def apply_bespoke_hand_pose(arm, side: str, profile_name: str):
+    """Apply a character-specific anatomical finger + thumb pose on `side` ('L' or 'R').
+    CRITICAL MATHEMATICAL FACT (verified empirically on both Girl & Boy Biped rigs):
+      - Local +Z (+deg) curls Fingers 1..4 STRICTLY INTO THE PALM on BOTH Left and Right hands!
+      - Local +Z (+deg) curls Thumb (Finger0/01/02) toward the palm/index on BOTH Left and Right hands!
+      - Local X (-deg on L, +deg on R) opposes the Thumb metacarpal into the palm plane!
+    """
+    prof = HAND_PROFILES[profile_name]
+    f_curls = prof["fingers"]
+    f_splay = prof["splay"]
+    t0_z, t0_x_mag, t01_z, t02_z = prof["thumb"]
+
+    # 1. Fingers 1..4 (Index -> Middle -> Ring -> Pinky progressive curl + organic micro-splay)
+    for idx_0, (d0, d1, d2) in enumerate(f_curls):
+        f_idx = idx_0 + 1
+        sp = f_splay[idx_0] * (1.0 if side == "L" else -1.0)
+        q_base = Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(d0)) @ Quaternion(Vector((0.0, 1.0, 0.0)), math.radians(sp))
+        for seg_suffix, q_rot in (
+            ("",  q_base),
+            ("1", Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(d1))),
+            ("2", Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(d2))),
+        ):
+            fpb = arm.pose.bones.get(f"Bip01 {side} Finger{f_idx}{seg_suffix}")
+            if fpb is not None:
+                fpb.rotation_mode = "QUATERNION"
+                fpb.rotation_quaternion = q_rot
+
+    # 2. Thumb (Finger0 metacarpal opposition + Finger01/02 natural flexion — eliminates stiff V-claw thumb!)
+    t0_x = (-t0_x_mag if side == "L" else t0_x_mag)
+    q_t0 = Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(t0_z)) @ Quaternion(Vector((1.0, 0.0, 0.0)), math.radians(t0_x))
+    for seg_suffix, q_rot in (
+        ("",  q_t0),
+        ("1", Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(t01_z))),
+        ("2", Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(t02_z))),
+    ):
+        tpb = arm.pose.bones.get(f"Bip01 {side} Finger0{seg_suffix}")
+        if tpb is not None:
+            tpb.rotation_mode = "QUATERNION"
+            tpb.rotation_quaternion = q_rot
+
+
+def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
     """Apply one of 6 bespoke story-rich poses at seamless loop phase u in [0..1].
     Armature/world axes (verified on SK_Kid01_XiaoSui):
       +X = character LEFT, -X = character RIGHT
@@ -825,17 +992,16 @@ def apply_pose_preset(arm, preset: str, u: float):
         arm_axis = world_vec_to_arm(arm, world_axis_vec)
         set_bone_world_delta(arm.pose.bones[bname], Quaternion(arm_axis, math.radians(deg)))
 
-    # Axis helpers in armature space (character faces -Y, +X is Left, +Z is Up):
-    # Pitch forward (bow chest/head forward toward -Y): rotation around -X! (right-hand rule: thumb along -X curls +Z toward -Y!)
-    # Wait: check right-hand rule: X x Y = Z -> (+X) rotates +Y toward +Z, and +Z toward -Y!
-    # Verify: q(+X, +theta) * (0,0,1) = (0, -sin(theta), cos(theta)) -> tilts UP toward FORWARD (-Y)!!
     AX_FWD_PITCH = Vector((1.0, 0.0, 0.0))   # +deg bows/tilts top forward toward -Y!
     AX_YAW_LEFT  = Vector((0.0, 0.0, 1.0))   # +deg turns face toward +X (left)
     AX_ROLL_R    = Vector((0.0, -1.0, 0.0))  # +deg tilts top toward -X (right)
 
+    # Track per-side palm targets & hand profiles for mathematical verification!
+    hand_specs = {}
+
     if preset == "XiaoSui_HeroStand":
-        # Natural contrapposto hero stance: subtle hip shift, shoulders softly relaxed,
-        # BOTH elbows bent ~78 deg with hands gently clasped/resting together near front waist/hem!
+        # Natural contrapposto hero stance: left arm relaxed softly down beside outer thigh (palm inward),
+        # right hand lifted gently to rest lightly near waist/hem — warm, open, zero crotch-crossing awkwardness!
         rot_axis("Bip01 Pelvis", AX_YAW_LEFT, -6.0)
         rot_axis("Bip01 Pelvis", AX_ROLL_R, -2.5)
         rot_axis("Bip01 Spine",  AX_FWD_PITCH, 3.0 + 0.7 * br)
@@ -845,21 +1011,26 @@ def apply_pose_preset(arm, preset: str, u: float):
         rot_axis("Bip01 Head",   AX_ROLL_R, 3.5 + 0.8 * br2)
         rot_axis("Bip01 Head",   AX_YAW_LEFT, 4.0 + 1.2 * br2)
 
-        # Legs: gentle contrapposto (weight on right leg, left foot half-step forward-out & knee softly unlocked)
         aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.04, 0.03, -1.0)))
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((0.02, 0.05, -1.0)))
         aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.10, -0.14, -0.985)))
         aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.06, -0.02, -0.998)))
 
-        # Relaxed asymmetric natural stance (clear separation between hands, ZERO wrist crossover or stiff arms!):
-        # Right arm hangs softly down beside right hip with gentle elbow bend; left hand rests casually near front hem/belly!
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.20, -0.12 - 0.012 * br, -0.972)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.46, -0.58, -0.672 + 0.02 * br)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.18, 0.04 - 0.010 * br, -0.983)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((-0.06, -0.26, -0.964 + 0.015 * br)))
+        # Left arm relaxed softly beside left thigh (palm inward!); Right arm gently bent resting near right waist/hem
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.12, 0.02 - 0.010 * br, -0.992)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.02, -0.22, -0.975 + 0.014 * br)),
+                                 Vector((-0.05, -0.24, -0.969)), Vector((-0.95, -0.28, -0.14)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.20, -0.10 - 0.010 * br, -0.974)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.36, -0.66, -0.658 + 0.016 * br)),
+                                 Vector((0.28, -0.72, -0.635)), Vector((0.68, 0.58, -0.44)))
+        hand_specs = {
+            "L": ("xiaosui_left_drape", Vector((-0.94, -0.30, -0.14))),
+            "R": ("xiaosui_right_hem",  Vector((0.68, 0.58, -0.44))),
+        }
 
     elif preset == "Kid_StoolSit":
-        # Seated squarely on 36 cm wooden stool (Kid02_XiaoNan, scale 0.865 -> target thigh underside = 0.416 m!)
+        # Kid02_XiaoNan: Seated squarely on 36 cm wooden StoolA_2, flat feet, left palm draped open on left knee,
+        # right hand casually half-curled on right thigh!
         rot_axis("Bip01 Spine",  AX_FWD_PITCH, 5.5 + 0.8 * br)
         rot_axis("Bip01 Spine1", AX_FWD_PITCH, 4.0 + 0.7 * br)
         rot_axis("Bip01 Spine2", AX_YAW_LEFT, 4.0)
@@ -867,23 +1038,27 @@ def apply_pose_preset(arm, preset: str, u: float):
         rot_axis("Bip01 Head",   AX_YAW_LEFT, 6.0 + 1.4 * br2)
         rot_axis("Bip01 Head",   AX_ROLL_R, -2.5)
 
-        # Thighs forward horizontal (slight natural outward knee spread +/- 0.14 X, -0.08 Z slope)
         aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.14, -0.985, -0.09)))
         aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.04, 0.08, -0.996)))
         aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.12, -0.988, -0.09)))
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.03, 0.06, -0.997)))
-        # Keep feet level flat on wood floor!
-        aim_bone_to_dir(arm, "Bip01 L Foot", "Bip01 L Toe0", Vector((0.10, -0.992, -0.06)))
-        aim_bone_to_dir(arm, "Bip01 R Foot", "Bip01 R Toe0", Vector((-0.08, -0.994, -0.06)))
+        # Keep sneaker soles 100% flat on wood floor!
+        aim_bone_to_dir(arm, "Bip01 L Foot", "Bip01 L Toe0", Vector((0.08, -0.78, -0.62)))
+        aim_bone_to_dir(arm, "Bip01 R Foot", "Bip01 R Toe0", Vector((-0.06, -0.78, -0.62)))
 
-        # Hands resting naturally on thighs/knees
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.18, -0.34, -0.923)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.18, -0.90, -0.39 + 0.015 * br)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.36, -0.919)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.20, -0.89, -0.40 + 0.015 * br)))
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.14, -0.22, -0.965)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.14, -0.84, -0.524 + 0.014 * br)),
+                                 Vector((-0.08, -0.88, -0.468)), Vector((-0.18, -0.22, -0.96)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.14, -0.20, -0.970)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.16, -0.80, -0.578 + 0.014 * br)),
+                                 Vector((0.12, -0.86, -0.496)), Vector((0.36, -0.18, -0.91)))
+        hand_specs = {
+            "L": ("xiaonan_left_knee",   Vector((-0.18, -0.22, -0.96))),
+            "R": ("xiaonan_right_thigh", Vector((0.36, -0.18, -0.91))),
+        }
 
     elif preset == "Kid_RelaxedStandB":
-        # Kid03_YanYan: shy gentle 3/4 stance, right hand lightly holding left forearm across waist
+        # Kid03_YanYan: shy gentle 3/4 stance, hands softly nested in front of waist (palms inward — ZERO outward flip!)
         rot_axis("Bip01 Pelvis", AX_YAW_LEFT, 8.0)
         rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.5 + 0.6 * br)
         rot_axis("Bip01 Spine2", AX_YAW_LEFT, -6.0)
@@ -895,14 +1070,21 @@ def apply_pose_preset(arm, preset: str, u: float):
         aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.12, -0.10, -0.987)))
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.07, 0.02, -0.997)))
 
-        # Left arm softly across midriff, right arm crossing gently to hold left wrist
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.15, -0.18, -0.972)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.78, -0.58, -0.22 + 0.02 * br)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.26, -0.952)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.82, -0.54, -0.18 + 0.02 * br)))
+        # Both palms turned softly INWARD toward waist/each other (clean separation, ZERO wrist intersection or outward flip!)
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.16, -0.20, -0.966)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.66, -0.66, -0.358 + 0.015 * br)),
+                                 Vector((-0.62, -0.66, -0.424)), Vector((-0.16, 0.88, -0.44)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.22, -0.962)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.60, -0.60, -0.529 + 0.015 * br)),
+                                 Vector((0.56, -0.62, -0.549)), Vector((0.18, 0.88, 0.44)))
+        hand_specs = {
+            "L": ("yanyan_left_nested", Vector((-0.16, 0.88, -0.44))),
+            "R": ("yanyan_right_cup",   Vector((0.18, 0.88, 0.44))),
+        }
 
     elif preset == "Kid_RelaxedStandA":
-        # Kid04_DouZi (green + terracotta cuffed beanie): asymmetric relaxed boy stance, left hand near pocket/hip
+        # Kid04_DouZi (green + terracotta cuffed beanie): relaxed boy stance — left hand resting naturally near left
+        # trouser pocket in a loose boy half-fist (palm inward, ZERO stiff belly claw!), right hand relaxed & open!
         rot_axis("Bip01 Pelvis", AX_YAW_LEFT, -9.0)
         rot_axis("Bip01 Pelvis", AX_ROLL_R, 3.0)
         rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.0 + 0.7 * br)
@@ -915,17 +1097,20 @@ def apply_pose_preset(arm, preset: str, u: float):
         aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.15, -0.15, -0.977)))
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.09, 0.02, -0.996)))
 
-        # Left elbow bent casually with hand resting near waist/pocket; right arm relaxed & gently curved
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.36, 0.14, -0.922)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.58, -0.68, -0.45 + 0.02 * br)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.14, -0.10, -0.985)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((-0.04, -0.42, -0.906 + 0.015 * br)))
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.20, 0.06, -0.978)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.12, -0.36, -0.925 + 0.014 * br)),
+                                 Vector((-0.10, -0.38, -0.919)), Vector((-0.94, 0.28, -0.18)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.15, -0.06, -0.987)))
+        orient_forearm_and_wrist(arm, "R", Vector((-0.02, -0.28, -0.960 + 0.012 * br)),
+                                 Vector((0.02, -0.30, -0.954)), Vector((0.96, 0.22, -0.16)))
+        hand_specs = {
+            "L": ("douzi_left_halffist", Vector((-0.94, 0.28, -0.18))),
+            "R": ("douzi_right_open",    Vector((0.96, 0.22, -0.16))),
+        }
 
     elif preset == "Kid_FloorSitLook":
-        # Kid05_XiaMi: Graceful natural seated posture on child-sized wooden Nursery low stool!
-        # Knees comfortably close together, shins straight down, BOTH shoes 100% FLAT on rug/floor
-        # (matching natural rest sole angle -38 deg!), elbows softly bent ~70 deg beside ribs with
-        # warm-skinned hands resting gently on mid-thighs/lap, warm attentive gaze!
+        # Kid05_XiaMi: Graceful seated posture on child-sized wooden Nursery low stool (28.3 cm top = 0.0mm contact)!
+        # Knees comfortably together, flat teal sneakers, warm hands resting palm-down on thighs with subtle asymmetry!
         rot_axis("Bip01 Pelvis", AX_FWD_PITCH, -2.0)
         rot_axis("Bip01 Spine",  AX_FWD_PITCH, 4.5 + 0.7 * br)
         rot_axis("Bip01 Spine1", AX_FWD_PITCH, 3.0 + 0.6 * br)
@@ -935,8 +1120,6 @@ def apply_pose_preset(arm, preset: str, u: float):
         rot_axis("Bip01 Head",   AX_ROLL_R, -3.5 + 0.9 * br2)
         rot_axis("Bip01 Head",   AX_YAW_LEFT, 8.5 + 1.4 * br2)
 
-        # Natural feminine seated legs: thighs horizontal forward with knees comfortably together (+/- 0.08 X),
-        # shins vertical/slightly tucked back, feet planted 100% FLAT on rug/floor (Foot->Toe0 at rest -38 deg pitch!)
         aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.08, -0.990, -0.11)))
         aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.02,  0.08,  -0.996)))
         aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.07, -0.991, -0.11)))
@@ -944,20 +1127,22 @@ def apply_pose_preset(arm, preset: str, u: float):
         aim_bone_to_dir(arm, "Bip01 L Foot",  "Bip01 L Toe0", Vector((0.05, -0.78,  -0.62)))
         aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((-0.04, -0.78, -0.62)))
 
-        # Relaxed ~65-deg bent elbows resting close beside ribs, warm palms resting DIRECTLY palm-down on thighs!
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.12, -0.14, -0.983)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.20, -0.82, -0.535 + 0.010 * br)), twist_deg=50.0)
-        aim_bone_to_dir(arm, "Bip01 L Hand",     "Bip01 L Finger2", Vector((-0.14, -0.92, -0.36)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.12, -0.12, -0.985)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.20, -0.81, -0.548 + 0.010 * br)), twist_deg=-50.0)
-        aim_bone_to_dir(arm, "Bip01 R Hand",     "Bip01 R Finger2", Vector((0.14, -0.92, -0.36)))
+        # Keep BOTH hands cleanly resting ON TOP of thighs (zero thigh mesh clipping!)
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.13, -0.18, -0.975)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.16, -0.88, -0.447 + 0.010 * br)),
+                                 Vector((-0.12, -0.92, -0.373)), Vector((-0.20, -0.18, -0.96)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.12, -0.16, -0.980)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.16, -0.86, -0.484 + 0.010 * br)),
+                                 Vector((0.10, -0.91, -0.402)), Vector((0.14, -0.20, -0.97)))
+        hand_specs = {
+            "L": ("xiami_left_lap",   Vector((-0.20, -0.18, -0.96))),
+            "R": ("xiami_right_knee", Vector((0.14, -0.20, -0.97))),
+        }
 
     elif preset == "Kid_FloorDraw":
         # Kid06_AZhao (striped + navy cuffed beanie): Biomechanically natural SEIZA KNEELING-ON-RUG drawing posture!
-        # Hips sit low over heels (thighs forward-down), knees + shins + shoe insteps ALL share the rug plane Z=0
-        # (ZERO elevated knees, ZERO vertical toes/soles, ZERO stacked shoes!), torso leans naturally forward
-        # while head lifts gently to gaze at the sketchbook, left palm planted squarely ON rug (z~0.06m), right
-        # elbow softly bent drawing right onto the sketchbook!
+        # Left palm planted FLAT on rug supporting torso weight (splayed natural support hand);
+        # Right hand in authentic tripod crayon grip reaching down over crayons & sketchbook!
         rot_axis("Bip01 Pelvis", AX_FWD_PITCH, 26.5)
         rot_axis("Bip01 Spine",  AX_FWD_PITCH, 14.0 + 0.5 * br)
         rot_axis("Bip01 Spine1", AX_FWD_PITCH, 11.5 + 0.5 * br)
@@ -966,7 +1151,6 @@ def apply_pose_preset(arm, preset: str, u: float):
         rot_axis("Bip01 Head",   AX_FWD_PITCH, 5.0 + 0.9 * br2)
         rot_axis("Bip01 Head",   AX_ROLL_R, 3.0)
 
-        # True Seiza kneeling in sagittal plane (pure X-axis knee hinge -> ZERO twist or stacked feet!):
         aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.09, -0.82, -0.565)))
         aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.04,  0.996,  0.03)))
         aim_bone_to_dir(arm, "Bip01 L Foot",  "Bip01 L Toe0", Vector((0.04,  0.988,  0.14)))
@@ -974,26 +1158,78 @@ def apply_pose_preset(arm, preset: str, u: float):
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.04, 0.996,  0.03)))
         aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((-0.04, 0.988,  0.14)))
 
-        # Left arm weight-bearing palm planted SOLIDLY ON the rug beside left knee (soft natural 16 deg elbow bend);
-        # Right arm bent cleanly downward reaching right onto the open sketchbook (zero hover, zero stiff stick!)
         draw_x = 0.05 * math.sin(2.0 * math.pi * u * 2.0)
         draw_y = 0.035 * math.cos(2.0 * math.pi * u * 2.0)
         aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.22, -0.26, -0.940)))
-        aim_bone_to_dir(arm, "Bip01 L Forearm",  "Bip01 L Hand",    Vector((-0.08, -0.14, -0.987)))
-        aim_bone_to_dir(arm, "Bip01 L Hand",     "Bip01 L Finger2", Vector((0.06, -0.98, -0.14)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.08, -0.14, -0.987)),
+                                 Vector((0.06, -0.98, -0.14)), Vector((0.0, 0.14, -0.99)))
         aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.20, -0.34, -0.919)))
-        aim_bone_to_dir(arm, "Bip01 R Forearm",  "Bip01 R Hand",    Vector((0.22 + draw_x, -0.58 + draw_y, -0.784)))
-        aim_bone_to_dir(arm, "Bip01 R Hand",     "Bip01 R Finger2", Vector((0.12, -0.86, -0.49)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.22 + draw_x, -0.58 + draw_y, -0.784)),
+                                 Vector((0.16, -0.84, -0.52)), Vector((0.68, 0.18, -0.71)))
+        hand_specs = {
+            "L": ("azhao_left_rug_support",  Vector((0.0, 0.14, -0.99))),
+            "R": ("azhao_right_crayon_grip", Vector((0.68, 0.18, -0.71))),
+        }
 
-    # Soft natural resting finger curl on ALL 6 kids so NO hand ever looks like a flat splayed paddle!
-    for side in ("L", "R"):
-        for f_idx in range(1, 5):
-            for seg_suffix, deg in (("", 20.0), ("1", 26.0), ("2", 18.0)):
-                fn = f"Bip01 {side} Finger{f_idx}{seg_suffix}"
-                fpb = arm.pose.bones.get(fn)
-                if fpb is not None:
-                    fpb.rotation_quaternion = Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-deg if side == "L" else deg))
     bpy.context.view_layer.update()
+
+    # Record straight-finger baseline palm distances BEFORE curling so we mathematically assert 100% inward curl!
+    baseline_proj = {}
+    palm_normals = {}
+    if verify_hands:
+        mw = arm.matrix_world
+        for side, (prof_name, palm_tgt) in hand_specs.items():
+            pn = get_world_palm_normal(arm, side)
+            palm_normals[side] = pn
+            palm_align = pn.dot(palm_tgt.normalized())
+            assert palm_align >= 0.72, (
+                f"{preset} [{side}] palm misaligned! dot={palm_align:.3f} cur={pn.to_tuple(2)} tgt={palm_tgt.normalized().to_tuple(2)}"
+            )
+            p_wr = mw @ arm.pose.bones[f"Bip01 {side} Hand"].head
+            p_f2 = mw @ arm.pose.bones[f"Bip01 {side} Finger2"].head
+            p_f4 = mw @ arm.pose.bones[f"Bip01 {side} Finger4"].head
+            palm_ctr = (p_wr + p_f2 + p_f4) / 3.0
+            baseline_proj[side] = {
+                "thumb_dist": ((mw @ arm.pose.bones[f"Bip01 {side} Finger02"].tail) - palm_ctr).length,
+                "palm_ctr": palm_ctr,
+                "f_dist": {
+                    fi: ((mw @ arm.pose.bones[f"Bip01 {side} Finger{fi}2"].tail) - palm_ctr).length
+                    for fi in range(1, 5)
+                },
+            }
+
+    # Apply bespoke anatomical finger + thumb poses for both hands!
+    for side, (prof_name, _palm_tgt) in hand_specs.items():
+        apply_bespoke_hand_pose(arm, side, prof_name)
+    bpy.context.view_layer.update()
+
+    # HARD MATHEMATICAL ANATOMY ASSERTIONS: ZERO backward-bent fingers & ZERO stiff splayed thumbs on ALL 12 hands!
+    # Inward flexion strictly: (1) brings every fingertip CLOSER to palm_ctr than rest pose, AND
+    # (2) keeps every fingertip strictly on the PALM side (dot > +0.008 m) of its knuckle plane!
+    if verify_hands:
+        mw = arm.matrix_world
+        for side, (prof_name, _palm_tgt) in hand_specs.items():
+            pn = palm_normals[side]
+            base = baseline_proj[side]
+            deltas = []
+            for fi in range(1, 5):
+                p_kn = mw @ arm.pose.bones[f"Bip01 {side} Finger{fi}"].head
+                p_tip = mw @ arm.pose.bones[f"Bip01 {side} Finger{fi}2"].tail
+                palm_side = (p_tip - p_kn).dot(pn)
+                closer_mm = (base["f_dist"][fi] - (p_tip - base["palm_ctr"]).length) * 1000.0
+                assert palm_side > 0.008, (
+                    f"{preset} [{side}] Finger{fi} bent onto DORSAL side (palm_side={palm_side:+.4f}m)! Backward curl blocked!"
+                )
+                assert closer_mm > 2.0, (
+                    f"{preset} [{side}] Finger{fi} did not curl inward toward palm (closer={closer_mm:+.1f}mm)!"
+                )
+                deltas.append(round(closer_mm, 1))
+            t_dist_after = ((mw @ arm.pose.bones[f"Bip01 {side} Finger02"].tail) - base["palm_ctr"]).length
+            t_closer_mm = (base["thumb_dist"] - t_dist_after) * 1000.0
+            assert t_closer_mm > 2.0, (
+                f"{preset} [{side}] Thumb did not tuck naturally toward palm (closer={t_closer_mm:+.1f}mm)!"
+            )
+            print(f"  [HAND_ASSERT_OK] {preset:17s} [{side}] {prof_name:24s} palm_dot={pn.dot(hand_specs[side][1].normalized()):.2f} finger_closer_mm={deltas} thumb_tuck_mm={t_closer_mm:+.1f}")
 
 
 def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m: float = 0.0):
@@ -1016,8 +1252,8 @@ def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m:
     act = bpy.data.actions.new(name=anim_name)
     arm.animation_data.action = act
 
-    # Calibrate pelvis Z shift once at u=0.0 using real evaluated skinned mesh bounds so EVERY pose is 100% grounded!
-    apply_pose_preset(arm, preset, 0.0)
+    # Calibrate pelvis Z shift once at u=0.0 using real evaluated skinned mesh bounds AND run hard 12-hand anatomy asserts!
+    apply_pose_preset(arm, preset, 0.0, verify_hands=True)
     min_z_raw, max_z_raw = eval_mesh_bounds_world(msh_obj)
     dz_world = target_min_z_m - min_z_raw
     # Convert world Z shift to armature-space delta (arm.scale = 0.01 -> 100 units per meter)
@@ -1073,7 +1309,7 @@ def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m:
         "Bip01 R Thigh", "Bip01 R Calf", "Bip01 R Foot",
     ] + [
         f"Bip01 {s} Finger{i}{sfx}"
-        for s in ("L", "R") for i in range(1, 5) for sfx in ("", "1", "2")
+        for s in ("L", "R") for i in range(0, 5) for sfx in ("", "1", "2")
         if f"Bip01 {s} Finger{i}{sfx}" in arm.pose.bones
     ]
     for fr in key_frames:

@@ -256,6 +256,56 @@ def normalize_and_build_store_pack(raw_zh_dir: Path, raw_en_dir: Path, zh_prefix
     print(f"[STORE] Wrote {manifest_path}")
 
 
+def build_hands_macro_grid(raw_dir: Path, prefix: str, out_path: Path, build_label: str = "Shipping ship=1"):
+    """Assemble the mandatory 6-child (12-hand) 1:1 telephoto macro verification grid."""
+    cells = [
+        ("04_hand_01_xiaosui", "01 · 小穗 Kid01_XiaoSui",  "左：身侧舒展垂落 / 右：腰际轻拢衣摆"),
+        ("05_hand_02_xiaonan", "02 · 小南 Kid02_XiaoNan",  "左：膝面自然摊放 / 右：大腿放松微握"),
+        ("06_hand_03_yanyan",  "03 · 烟烟 Kid03_YanYan",   "双手腰前轻柔交叠（双掌内扣零外翻）"),
+        ("07_hand_04_douzi",   "04 · 豆子 Kid04_DouZi",    "左：裤袋旁自然半握拳 / 右：身侧松弛垂落"),
+        ("08_hand_05_xiami",   "05 · 虾米 Kid05_XiaMi",    "左：腿面轻柔微屈 / 右：右膝掌心向下舒展"),
+        ("09_hand_06_azhao",   "06 · 阿昭 Kid06_AZhao",    "左：平撑地毯承重 / 右：三指捏笔握蜡笔"),
+    ]
+    cw, ch = 880, 500
+    gap = 16
+    cap_h = 56
+    hdr_h = 74
+    cols, rows = 3, 2
+    canvas = Image.new("RGB", (cols * cw + (cols + 1) * gap, hdr_h + rows * (ch + cap_h + gap) + gap), (11, 15, 20))
+    draw = ImageDraw.Draw(canvas)
+    f_hdr = load_font(28)
+    f_sub = load_font(19)
+    f_t = load_font(21)
+    f_d = load_font(17)
+
+    draw.text((gap + 4, 12), f"第七育婴室 6 名儿童 12 只手 1:1 微距特写总验图（{build_label}）", fill=(242, 247, 250), font=f_hdr)
+    draw.text((gap + 4, 46), "每格 31° 长焦实机特写：全员双手指节梯度内扣 + 自然大拇指对掌 + 前臂旋前手腕顺直（零左手反曲、零克隆手型）", fill=(158, 186, 200), font=f_sub)
+
+    for idx, (stem, title, desc) in enumerate(cells):
+        src = raw_dir / f"{prefix}{stem}.png"
+        if not src.is_file():
+            raise FileNotFoundError(f"Missing hand macro shot: {src}")
+        im = Image.open(src).convert("RGB")
+        # Crop center 84% at 16:9 so both hands, thumbs & wrists fill the 880x500 cell with comfortable margin!
+        iw, ih = im.size
+        crop_w, crop_h = int(iw * 0.84), int(ih * 0.84)
+        cx0, cy0 = (iw - crop_w) // 2, (ih - crop_h) // 2
+        im_crop = im.crop((cx0, cy0, cx0 + crop_w, cy0 + crop_h)).resize((cw, ch), Image.Resampling.LANCZOS)
+
+        col = idx % cols
+        row = idx // cols
+        x0 = gap + col * (cw + gap)
+        y0 = hdr_h + row * (ch + cap_h + gap)
+        canvas.paste(im_crop, (x0, y0))
+        draw.rectangle([x0, y0 + ch, x0 + cw, y0 + ch + cap_h], fill=(18, 24, 31))
+        draw.text((x0 + 10, y0 + ch + 5), title, fill=(240, 246, 250), font=f_t)
+        draw.text((x0 + 10, y0 + ch + 30), desc, fill=(162, 192, 206), font=f_d)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path, optimize=True)
+    print(f"[HANDS_GRID] Wrote {out_path} ({canvas.size[0]}x{canvas.size[1]}, 6/6 kids = 12/12 hands)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--before-dir", default=str(HERO_DIR / "Before"))
@@ -265,11 +315,19 @@ def main():
     ap.add_argument("--raw-en-dir", default="")
     ap.add_argument("--zh-prefix", default="store_zh_")
     ap.add_argument("--en-prefix", default="store_en_")
+    ap.add_argument("--hands-raw-dir", default="")
+    ap.add_argument("--hands-prefix", default="uf_")
+    ap.add_argument("--hands-out", default=str(HERO_DIR / "UserFix_Closeups/04_nursery_all_hands_macro_grid.png"))
+    ap.add_argument("--hands-label", default="Shipping ship=1")
+    ap.add_argument("--hands-only", action="store_true")
     args = ap.parse_args()
 
-    build_before_after_collages(Path(args.before_dir), Path(args.after_dir), HERO_DIR / "Compare", args.after_label)
-    if args.raw_zh_dir and args.raw_en_dir:
-        normalize_and_build_store_pack(Path(args.raw_zh_dir), Path(args.raw_en_dir), args.zh_prefix, args.en_prefix)
+    if args.hands_raw_dir:
+        build_hands_macro_grid(Path(args.hands_raw_dir), args.hands_prefix, Path(args.hands_out), args.hands_label)
+    if not args.hands_only:
+        build_before_after_collages(Path(args.before_dir), Path(args.after_dir), HERO_DIR / "Compare", args.after_label)
+        if args.raw_zh_dir and args.raw_en_dir:
+            normalize_and_build_store_pack(Path(args.raw_zh_dir), Path(args.raw_en_dir), args.zh_prefix, args.en_prefix)
     print("V40_C3_DELIVERABLES_ALL_OK")
 
 

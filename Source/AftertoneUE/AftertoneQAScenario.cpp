@@ -4066,12 +4066,100 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             {
                 HudWidget->ClearTransientBanners();
                 QATakeShot(TEXT("03_nursery_kids_ergonomics_side45"));
-                QAPass(TEXT("userfix_closeups=3 cenyao_barefoot=1 kids_locked=2/2"));
                 QAStage = 4;
                 QAStageTimer = 0.f;
             }
-            else if (QAStage == 4 && QAStageTimer >= 0.40f)
+            else if (QAStage >= 4 && QAStage <= 15)
             {
+                // Shots 04..09: Telephoto 31-deg 1:1 macro close-up of EVERY Nursery child's Left + Right hands & wrists!
+                // Even stages (4,6,8,10,12,14) position locked telephoto camera onto real live L/R Hand socket midpoint;
+                // Odd stages (5,7,9,11,13,15) wait 0.65s for TAA & 31-deg FOV settle, then capture cleanly!
+                struct FHandShotSpec
+                {
+                    const TCHAR* ActorTag;
+                    const TCHAR* ShotName;
+                    FVector CamStandLoc;
+                };
+                static const FHandShotSpec HandShots[6] = {
+                    { TEXT("Cast_XiaoSui_Garden"), TEXT("04_hand_01_xiaosui"), FVector(294.f,   46.f, 92.f) },
+                    { TEXT("Cast_Kid_Outer1"),     TEXT("05_hand_02_xiaonan"), FVector(415.f,  -46.f, 92.f) },
+                    { TEXT("Cast_Kid_Outer2"),     TEXT("06_hand_03_yanyan"),  FVector(420.f,  -95.f, 92.f) },
+                    { TEXT("Cast_Kid_Inner1"),     TEXT("07_hand_04_douzi"),   FVector(396.f,   80.f, 92.f) },
+                    { TEXT("Cast_Kid_Inner2"),     TEXT("08_hand_05_xiami"),   FVector(436.f,  -12.f, 92.f) },
+                    { TEXT("Cast_Kid_Inner3"),     TEXT("09_hand_06_azhao"),   FVector(272.f,   22.f, 92.f) },
+                };
+                const int32 HandIdx = (QAStage - 4) / 2;
+                const bool bIsSetup = ((QAStage - 4) % 2) == 0;
+                if (bIsSetup)
+                {
+                    if (QAStageTimer >= 0.40f)
+                    {
+                        const FHandShotSpec& Spec = HandShots[HandIdx];
+                        const int32* IdxPtr = M3CastTagToIndex.Find(FName(Spec.ActorTag));
+                        AActor* A = (IdxPtr && M3CastEntries.IsValidIndex(*IdxPtr)) ? M3CastEntries[*IdxPtr].Actor.Get() : nullptr;
+                        USkeletalMeshComponent* Sk = A ? A->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+                        if (!A || !Sk)
+                        {
+                            QAFail(FString::Printf(TEXT("hand_macro_missing_actor_%s"), Spec.ActorTag));
+                            return;
+                        }
+                        // Resolve exact L/R Hand bone names cleanly (UE FBX import converts spaces to underscores/hyphens!)
+                        auto FindHandPos = [&](bool bLeft, FVector& OutPos) -> bool
+                        {
+                            const int32 NumBones = Sk->GetNumBones();
+                            for (int32 Bi = 0; Bi < NumBones; ++Bi)
+                            {
+                                const FName BName = Sk->GetBoneName(Bi);
+                                const FString S = BName.ToString();
+                                if (!S.Contains(TEXT("Hand"), ESearchCase::IgnoreCase)) continue;
+                                const bool bMatchesSide = bLeft
+                                    ? (S.Contains(TEXT(" L "), ESearchCase::CaseSensitive) || S.Contains(TEXT("_L_"), ESearchCase::CaseSensitive) || S.Contains(TEXT("-L-"), ESearchCase::CaseSensitive))
+                                    : (S.Contains(TEXT(" R "), ESearchCase::CaseSensitive) || S.Contains(TEXT("_R_"), ESearchCase::CaseSensitive) || S.Contains(TEXT("-R-"), ESearchCase::CaseSensitive));
+                                if (bMatchesSide)
+                                {
+                                    OutPos = Sk->GetBoneLocation(BName, EBoneSpaces::WorldSpace);
+                                    return true;
+                                }
+                            }
+                            return false;
+                        };
+                        FVector LHand = FVector::ZeroVector;
+                        FVector RHand = FVector::ZeroVector;
+                        if (!FindHandPos(true, LHand) || !FindHandPos(false, RHand))
+                        {
+                            QAFail(FString::Printf(TEXT("hand_macro_missing_hand_bones_%s"), Spec.ActorTag));
+                            return;
+                        }
+                        const FVector Mid = 0.5f * (LHand + RHand) + FVector(0.f, 0.f, -3.f);
+                        UE_LOG(LogTemp, Display, TEXT("[QA_HAND_MACRO] %s L=(%.1f,%.1f,%.1f) R=(%.1f,%.1f,%.1f) Mid=(%.1f,%.1f,%.1f)"),
+                            Spec.ShotName, LHand.X, LHand.Y, LHand.Z, RHand.X, RHand.Y, RHand.Z, Mid.X, Mid.Y, Mid.Z);
+                        bZoomInspect = true;
+                        if (Eyes) Eyes->SetFieldOfView(31.f);
+                        QASetLockedCam(Spec.CamStandLoc, Mid);
+                        HudWidget->ClearTransientBanners();
+                        ++QAStage;
+                        QAStageTimer = 0.f;
+                    }
+                }
+                else
+                {
+                    // Wait 1.25s so UpdateM3LivingCast look-at settle + 31-deg FOV + TAA history are 100% razor-sharp!
+                    if (QAStageTimer >= 1.25f)
+                    {
+                        HudWidget->ClearTransientBanners();
+                        QATakeShot(HandShots[HandIdx].ShotName);
+                        if (HandIdx == 5)
+                        {
+                            QAPass(TEXT("userfix_closeups=9 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6"));
+                        }
+                        ++QAStage;
+                        QAStageTimer = 0.f;
+                    }
+                }
+            }
+            else if (QAStage == 16 && QAStageTimer >= 0.40f)
+            {
+                bZoomInspect = false;
                 QAFinish();
             }
             return;

@@ -8243,7 +8243,7 @@ void AAftertoneClinicCharacter::UpdateCinematicCamera(float DeltaSeconds, float 
     const float TargetInspectDof = IsInspectingProp() ? 1.0f : 0.0f;
     InspectDofAlpha = FMath::FInterpTo(InspectDofAlpha, TargetInspectDof, DeltaSeconds, 8.0f);
 
-    const float TargetZoomDof = (bZoomInspect && !IsInspectingProp() && bFreeWalk) ? 1.0f : 0.0f;
+    const float TargetZoomDof = (bZoomInspect && !IsInspectingProp() && bFreeWalk && !bLockFovForABCapture) ? 1.0f : 0.0f;
     ZoomDofAlpha = FMath::FInterpTo(ZoomDofAlpha, TargetZoomDof, DeltaSeconds, 8.0f);
     if (bZoomInspect && !IsInspectingProp() && bFreeWalk && GetWorld())
     {
