@@ -513,14 +513,104 @@ def upgrade_one_kid_mesh(kid_id: str, layout: str, has_beanie: bool):
     hair_slot = next(i for i, m in enumerate(mesh.materials) if "hair" in m.name.lower())
     beanie_slot = next((i for i, m in enumerate(mesh.materials) if "beanie" in m.name.lower()), -1)
 
+    # Layer 1: Create dedicated HandSkin material slot so bare hands/wrists/fingers use pure SSS child skin
+    # (100% separated from cloth weave normal/roughness and adult body normal maps!)
+    hand_skin_mat = bpy.data.materials.new(name=f"M_{kid_id}_HandSkin")
+    mesh.materials.append(hand_skin_mat)
+    hand_skin_slot = len(mesh.materials) - 1
+
     head_vg = next(vg for vg in msh_obj.vertex_groups if "head" in vg.name.lower())
     head_vg_idx = head_vg.index
+    vg_names = {vg.index: vg.name for vg in msh_obj.vertex_groups}
+    hand_wrist_vgs = {i for i, n in vg_names.items() if any(k in n for k in ("Hand", "Finger", "Forearm"))}
+    finger_prox_vgs = {i for i, n in vg_names.items() if "Finger" in n and not n.endswith(("1", "2", "Nub"))}
+    finger_mid_dist_vgs = {i for i, n in vg_names.items() if "Finger" in n and n.endswith(("1", "2"))}
+    finger_all_vgs = finger_prox_vgs | finger_mid_dist_vgs
 
     # Open in bmesh preserving all shape keys cleanly!
     bm = bmesh.new()
     bm.from_mesh(mesh)
     deform_layer = bm.verts.layers.deform.verify()
     uv_layer = bm.loops.layers.uv.verify()
+    shape_layers = list(bm.verts.layers.shape.values())
+
+    # 0a. Layer 1 — Split ALL bare hand/wrist/finger skin polygons onto M_{kid_id}_HandSkin (zero sleeve/shoe bleed!)
+    reassigned_hand_skin = 0
+    for f in bm.faces:
+        u_avg = sum(lp[uv_layer].uv.x for lp in f.loops) / float(len(f.loops))
+        v_img_avg = 1.0 - (sum(lp[uv_layer].uv.y for lp in f.loops) / float(len(f.loops)))
+        if layout == "girl":
+            in_hand_uv = (v_img_avg < 0.272 and (u_avg < 0.212 or u_avg > 0.788))
+        else:
+            in_hand_uv = (v_img_avg > 0.832 and (u_avg < 0.258 or u_avg > 0.742))
+        if in_hand_uv:
+            w_hf = sum(sum(v[deform_layer].get(i, 0.0) for i in hand_wrist_vgs) for v in f.verts) / float(len(f.verts))
+            if w_hf > 0.50:
+                f.material_index = hand_skin_slot
+                reassigned_hand_skin += 1
+    assert reassigned_hand_skin >= 4200, f"{kid_id}: HandSkin split unexpectedly small ({reassigned_hand_skin})!"
+
+    # 0b. Layer 3 — Gentle child finger plumping & Laplacian fairing (eliminates bony spindly twigs!)
+    # Operates in mesh-local cm (1.0 = 10 mm) while synchronizing ALL shape-key layers 1:1 so morphs never drift!
+    def _smoothstep(edge0: float, edge1: float, x: float) -> float:
+        t = max(0.0, min(1.0, (x - edge0) / max(edge1 - edge0, 1e-6)))
+        return t * t * (3.0 - 2.0 * t)
+
+    bm.verts.ensure_lookup_table()
+    bm.normal_update()
+    plump_peak_cm = 0.068 if layout == "girl" else 0.078  # +0.68mm girl / +0.78mm boy on slender mid/distal phalanges!
+
+    # Compute per-vertex finger skin weights once
+    finger_vert_weights = {}
+    for v in bm.verts:
+        w_p = sum(v[deform_layer].get(i, 0.0) for i in finger_prox_vgs)
+        w_d = sum(v[deform_layer].get(i, 0.0) for i in finger_mid_dist_vgs)
+        w_tot = min(1.0, w_p + w_d)
+        if w_tot > 0.18:
+            finger_vert_weights[v] = (w_tot, min(1.0, w_d))
+
+    # First: 2 gentle Laplacian fairing passes to smooth bony knuckle facets without shrinking finger volume
+    for _pass in range(2):
+        deltas = {}
+        for v, (w_tot, _w_d) in finger_vert_weights.items():
+            s_sm = _smoothstep(0.32, 0.80, w_tot)
+            if s_sm <= 1e-4 or not v.link_edges:
+                continue
+            nbrs = [e.other_vert(v).co for e in v.link_edges]
+            avg = sum(nbrs, Vector((0.0, 0.0, 0.0))) / float(len(nbrs))
+            # Blend 26% toward neighbor mean, projecting out inward normal shrinkage so fingers stay plump!
+            diff = avg - v.co
+            inward = min(0.0, diff.dot(v.normal))
+            diff_vol_safe = diff - v.normal * (inward * 0.72)
+            deltas[v] = diff_vol_safe * (0.28 * s_sm)
+        for v, d in deltas.items():
+            v.co += d
+            for sl in shape_layers:
+                v[sl] = v[sl] + d
+        bm.normal_update()
+
+    # Second: smooth outward child-finger plumping (gentle near knuckle web to prevent fusion, fuller on mid/tip!)
+    plumped_verts = 0
+    for v, (w_tot, w_d) in finger_vert_weights.items():
+        s_base = _smoothstep(0.20, 0.82, w_tot)
+        t_plump = s_base * (0.36 + 0.64 * _smoothstep(0.05, 0.68, w_d))
+        if t_plump <= 1e-4:
+            continue
+        d = v.normal * (plump_peak_cm * t_plump)
+        v.co += d
+        for sl in shape_layers:
+            v[sl] = v[sl] + d
+        plumped_verts += 1
+
+    # Verify post-plump bind-pose distal finger surface clearance stays cleanly non-intersecting (>= 4.5 mm!)
+    dist_sets = {}
+    for fi in range(1, 5):
+        vgs_d = {i for i, n in vg_names.items() if n == f"Bip01 L Finger{fi}2"}
+        dist_sets[fi] = [v.co.copy() for v in bm.verts if sum(v[deform_layer].get(i, 0.0) for i in vgs_d) > 0.65]
+    for a, b in ((1, 2), (2, 3), (3, 4)):
+        if dist_sets[a] and dist_sets[b]:
+            min_gap_mm = min((p - q).length for p in dist_sets[a] for q in dist_sets[b]) * 10.0
+            assert min_gap_mm >= 4.5, f"{kid_id}: post-plump bind gap Finger{a}-{b} too tight ({min_gap_mm:.2f}mm)!"
 
     # 1. Strictly rescue ALL collarbone/neck polygons tagged Hair -> Skin (measured in local cm: Z in 104..123.5, Y < 5.5)
     # Preserves back-of-head pigtails (Y > 6.5 cm) while 100% eliminating the black collarbone triangle on all 6 kids!
@@ -743,10 +833,12 @@ def upgrade_one_kid_mesh(kid_id: str, layout: str, has_beanie: bool):
         "polys": len(mesh.polygons),
         "shape_keys": len(final_sk_names),
         "reassigned_neck_faces": reassigned_neck,
+        "reassigned_hand_skin_faces": reassigned_hand_skin,
+        "plumped_finger_verts": plumped_verts,
         "removed_old_beanie_faces": removed_beanie_faces,
         "slots": [m.name for m in mesh.materials],
     }
-    print(f"[BLENDER_KID] {kid_id}: verts={info['verts']} sk={info['shape_keys']} neck_fix={reassigned_neck} beanie_rebuilt={removed_beanie_faces}")
+    print(f"[BLENDER_KID] {kid_id}: verts={info['verts']} sk={info['shape_keys']} neck_fix={reassigned_neck} hand_skin={reassigned_hand_skin} plump_v={plumped_verts} beanie_rebuilt={removed_beanie_faces}")
     return info
 
 
@@ -860,98 +952,108 @@ def orient_forearm_and_wrist(arm, side: str, forearm_dir: Vector, hand_dir: Vect
         aim_bone_to_dir(arm, ha_name, f2_name, hand_dir)
 
 
-# 12 Bespoke, Role-Driven Hand Profiles (6 Children x Asymmetric Left/Right — ZERO Clone Hands!)
+# 12 Bespoke, Role-Driven Child Hand Profiles (6 Children x Asymmetric Left/Right — ZERO Chicken Claws!)
 # Empirically verified on BOTH Female_Child_01 & Male_Child_01 true bind poses:
-#   - Fingers 1..4 curl STRICTLY INWARD toward palm on POSITIVE local +Z (+deg on BOTH L and R!)
-#   - Thumb (Finger0/01/02) curls toward palm/index on POSITIVE local +Z (+deg on BOTH L and R!),
-#     and opposes into the palm plane on local X (-deg on L, +deg on R)!
+#   - Flexion: Local +Z (+deg) curls Fingers 1..4 STRICTLY INTO THE PALM on BOTH L and R!
+#   - Smooth Human Arc: STRICTLY d0 >= d1 >= d2 on EVERY finger (bind pose already has ~22 deg curl;
+#     never let d1 > d0, which creates a hooked bird-claw middle knuckle!).
+#   - Active Adduction (closing starfish V-gaps side-by-side toward Finger2 Middle):
+#     * On LEFT (L):  Finger1 adducts on Y -deg; Finger3 & Finger4 adduct on Y +deg!
+#     * On RIGHT (R): exact mirror (* -1.0)!
+#   - Thumb (Finger0/01/02): curls toward palm/index on +Z (+deg on BOTH L & R),
+#     opposes into palm plane on X (-deg on L, +deg on R), and tucks gently toward index on Y!
 HAND_PROFILES = {
-    # 1. Kid01_XiaoSui (Protagonist Stand): serene soft side-drape left hand + gentle hem-touch right hand
+    # 1. Kid01_XiaoSui (Girl, Protagonist Stand): serene closed soft side-drape left hand + gentle hem-touch right hand
     "xiaosui_left_drape": {
-        "fingers": [(10.0, 14.0, 10.0), (14.0, 18.0, 12.0), (18.0, 24.0, 16.0), (24.0, 28.0, 18.0)],
-        "splay":   [2.5, 0.5, -1.0, -2.5],
-        "thumb":   (16.0, 14.0, 12.0, 8.0),  # (f0_z_curl, f0_x_oppose_mag, f01_z, f02_z)
+        "fingers": [(12.0, 9.0, 6.0), (15.0, 11.0, 7.0), (19.0, 14.0, 9.0), (23.0, 17.0, 11.0)],
+        "adduct":  [-3.2, 0.0, 6.5, 13.5],
+        "thumb":   (18.0, 16.0, 13.0, 9.0),   # (f0_z_curl, f0_x_oppose_mag, f01_z, f02_z)
     },
     "xiaosui_right_hem": {
-        "fingers": [(22.0, 30.0, 18.0), (30.0, 38.0, 24.0), (38.0, 46.0, 28.0), (44.0, 52.0, 32.0)],
-        "splay":   [1.5, 0.0, -1.0, -2.0],
-        "thumb":   (24.0, 20.0, 20.0, 14.0),
+        "fingers": [(20.0, 15.0, 10.0), (25.0, 19.0, 12.0), (30.0, 23.0, 15.0), (35.0, 26.0, 17.0)],
+        "adduct":  [-2.8, 0.0, 7.0, 14.5],
+        "thumb":   (24.0, 22.0, 18.0, 12.0),
     },
-    # 2. Kid02_XiaoNan (Stool Sit): relaxed open left hand draped over knee + looser half-curled right thigh rest
+    # 2. Kid02_XiaoNan (Boy, Stool Sit): relaxed closed left hand resting over knee + soft half-curled right thigh rest
     "xiaonan_left_knee": {
-        "fingers": [(12.0, 16.0, 12.0), (16.0, 22.0, 14.0), (20.0, 26.0, 16.0), (24.0, 30.0, 18.0)],
-        "splay":   [3.0, 0.8, -0.8, -2.8],
-        "thumb":   (14.0, 12.0, 12.0, 8.0),
+        "fingers": [(12.0, 9.0, 6.0), (15.0, 11.0, 7.0), (19.0, 14.0, 9.0), (23.0, 17.0, 11.0)],
+        "adduct":  [-4.2, 0.0, 12.5, 22.0],
+        "thumb":   (17.0, 15.0, 12.0, 8.0),
     },
     "xiaonan_right_thigh": {
-        "fingers": [(26.0, 36.0, 24.0), (34.0, 44.0, 28.0), (40.0, 50.0, 32.0), (46.0, 56.0, 36.0)],
-        "splay":   [1.5, 0.0, -1.0, -2.0],
-        "thumb":   (24.0, 20.0, 20.0, 14.0),
+        "fingers": [(22.0, 17.0, 11.0), (27.0, 21.0, 14.0), (32.0, 24.0, 16.0), (36.0, 27.0, 18.0)],
+        "adduct":  [-4.5, 0.0, 13.5, 23.0],
+        "thumb":   (24.0, 21.0, 18.0, 12.0),
     },
-    # 3. Kid03_YanYan (Shy Stand): softly nested inner left hand + gentle cupping right hand
-    "yanyan_left_nested": {
-        "fingers": [(24.0, 32.0, 20.0), (30.0, 40.0, 24.0), (36.0, 46.0, 28.0), (42.0, 52.0, 32.0)],
-        "splay":   [1.0, 0.0, -0.8, -1.8],
-        "thumb":   (22.0, 18.0, 18.0, 12.0),
+    # 3. Kid03_YanYan (Girl, Shy Forearm-Sleeve Hold): ZERO air-tangled finger clash!
+    # Left hand relaxed softly downward across waist; right hand tenderly wraps/rests over left lower forearm sleeve!
+    "yanyan_left_sleeve_rest": {
+        "fingers": [(15.0, 11.0, 7.0), (19.0, 14.0, 9.0), (23.0, 17.0, 11.0), (27.0, 20.0, 13.0)],
+        "adduct":  [-3.2, 0.0, 7.0, 14.0],
+        "thumb":   (20.0, 18.0, 14.0, 10.0),
     },
-    "yanyan_right_cup": {
-        "fingers": [(16.0, 24.0, 16.0), (22.0, 30.0, 20.0), (28.0, 36.0, 24.0), (34.0, 42.0, 28.0)],
-        "splay":   [2.0, 0.4, -0.8, -2.2],
-        "thumb":   (18.0, 16.0, 14.0, 10.0),
+    "yanyan_right_sleeve_hold": {
+        "fingers": [(25.0, 19.0, 12.0), (29.0, 22.0, 14.0), (33.0, 25.0, 16.0), (37.0, 28.0, 18.0)],
+        "adduct":  [-2.0, 0.0, 7.5, 14.5],
+        "thumb":   (24.0, 22.0, 18.0, 12.0),
     },
-    # 4. Kid04_DouZi (Boy Stand): casual left pocket half-fist + relaxed open right side drape
+    # 4. Kid04_DouZi (Boy, Stand): compact casual left pocket half-fist + naturally closed relaxed right side drape
     "douzi_left_halffist": {
-        "fingers": [(38.0, 50.0, 34.0), (46.0, 58.0, 40.0), (52.0, 64.0, 44.0), (58.0, 70.0, 48.0)],
-        "splay":   [0.8, 0.0, -0.5, -1.0],
-        "thumb":   (30.0, 26.0, 26.0, 18.0),
+        "fingers": [(38.0, 30.0, 19.0), (43.0, 34.0, 22.0), (48.0, 38.0, 25.0), (52.0, 41.0, 27.0)],
+        "adduct":  [-3.2, 0.0, 14.0, 24.0],
+        "thumb":   (30.0, 28.0, 24.0, 16.0),
     },
     "douzi_right_open": {
-        "fingers": [(14.0, 18.0, 12.0), (18.0, 24.0, 16.0), (24.0, 30.0, 20.0), (30.0, 36.0, 24.0)],
-        "splay":   [3.0, 0.8, -1.0, -2.8],
-        "thumb":   (14.0, 12.0, 12.0, 8.0),
+        "fingers": [(16.0, 12.0, 8.0), (20.0, 15.0, 10.0), (24.0, 18.0, 12.0), (28.0, 21.0, 14.0)],
+        "adduct":  [-4.5, 0.0, 14.5, 23.5],
+        "thumb":   (22.0, 20.0, 16.0, 11.0),
     },
-    # 5. Kid05_XiaMi (Low Wooden Stool Sit): soft inner-thigh left curl + delicate flat-resting right knee drape
+    # 5. Kid05_XiaMi (Girl, Low Wooden Stool Sit): graceful closed left thigh rest + delicate soft right knee drape
     "xiami_left_lap": {
-        "fingers": [(20.0, 28.0, 18.0), (26.0, 34.0, 22.0), (32.0, 40.0, 26.0), (38.0, 46.0, 30.0)],
-        "splay":   [2.0, 0.5, -0.8, -2.2],
-        "thumb":   (18.0, 14.0, 14.0, 10.0),
+        "fingers": [(15.0, 11.0, 7.0), (19.0, 14.0, 9.0), (23.0, 17.0, 11.0), (27.0, 20.0, 13.0)],
+        "adduct":  [-3.0, 0.0, 6.8, 14.0],
+        "thumb":   (19.0, 16.0, 14.0, 9.0),
     },
     "xiami_right_knee": {
-        "fingers": [(10.0, 14.0, 10.0), (14.0, 18.0, 12.0), (18.0, 24.0, 16.0), (24.0, 30.0, 20.0)],
-        "splay":   [2.8, 0.6, -0.8, -2.5],
-        "thumb":   (14.0, 12.0, 10.0, 8.0),
+        "fingers": [(11.0, 8.0, 5.0), (14.0, 10.0, 7.0), (18.0, 13.0, 9.0), (22.0, 16.0, 11.0)],
+        "adduct":  [-3.0, 0.0, 6.5, 13.5],
+        "thumb":   (16.0, 14.0, 12.0, 8.0),
     },
-    # 6. Kid06_AZhao (Kneeling Draw): weight-bearing flat rug support left palm + real tripod crayon grip right hand!
+    # 6. Kid06_AZhao (Boy, Kneeling Draw): softly semi-adducted rug support left palm + authentic right tripod crayon grip!
     "azhao_left_rug_support": {
-        "fingers": [(6.0, 10.0, 8.0), (6.0, 10.0, 8.0), (8.0, 12.0, 10.0), (10.0, 14.0, 12.0)],
-        "splay":   [5.5, 1.5, -1.5, -5.0],
-        "thumb":   (10.0, 8.0, 8.0, 6.0),
+        "fingers": [(9.0, 7.0, 5.0), (9.0, 7.0, 5.0), (11.0, 8.0, 6.0), (13.0, 10.0, 7.0)],
+        "adduct":  [-2.5, 0.0, 9.5, 17.5],
+        "thumb":   (13.0, 11.0, 10.0, 7.0),
     },
     "azhao_right_crayon_grip": {
-        "fingers": [(34.0, 44.0, 28.0), (42.0, 52.0, 32.0), (62.0, 74.0, 52.0), (68.0, 80.0, 56.0)],
-        "splay":   [1.0, 0.0, -1.0, -2.0],
-        "thumb":   (36.0, 32.0, 28.0, 18.0),
+        "fingers": [(32.0, 24.0, 16.0), (38.0, 28.0, 18.0), (54.0, 42.0, 28.0), (58.0, 46.0, 30.0)],
+        "adduct":  [-2.8, 0.0, 19.5, 28.0],
+        "thumb":   (26.0, 22.0, 24.0, 16.0),
     },
 }
 
 
 def apply_bespoke_hand_pose(arm, side: str, profile_name: str):
     """Apply a character-specific anatomical finger + thumb pose on `side` ('L' or 'R').
-    CRITICAL MATHEMATICAL FACT (verified empirically on both Girl & Boy Biped rigs):
+    CRITICAL MATHEMATICAL FACTS (empirically verified on both Girl & Boy Biped rigs):
       - Local +Z (+deg) curls Fingers 1..4 STRICTLY INTO THE PALM on BOTH Left and Right hands!
-      - Local +Z (+deg) curls Thumb (Finger0/01/02) toward the palm/index on BOTH Left and Right hands!
-      - Local X (-deg on L, +deg on R) opposes the Thumb metacarpal into the palm plane!
+      - Smooth human arc enforces d0 >= d1 >= d2 on every finger (zero hooked middle-joint claw)!
+      - Active adduction closes starfish bind V-gaps on local Y:
+        L hand uses adduct * +1.0 (Index -Y, Ring/Pinky +Y); R hand uses exact mirror (* -1.0)!
+      - Thumb (Finger0/01/02) curls toward palm/index on +Z (+deg on BOTH L and R),
+        and opposes into the palm plane on local X (-deg on L, +deg on R)!
     """
     prof = HAND_PROFILES[profile_name]
     f_curls = prof["fingers"]
-    f_splay = prof["splay"]
+    f_adduct = prof["adduct"]
     t0_z, t0_x_mag, t01_z, t02_z = prof["thumb"]
 
-    # 1. Fingers 1..4 (Index -> Middle -> Ring -> Pinky progressive curl + organic micro-splay)
+    # 1. Fingers 1..4 (Index -> Middle -> Ring -> Pinky smooth d0>=d1>=d2 arc + active adduction!)
     for idx_0, (d0, d1, d2) in enumerate(f_curls):
+        assert d0 >= d1 >= d2 >= 0.0, f"{profile_name} Finger{idx_0+1} violates smooth arc d0>=d1>=d2: {(d0, d1, d2)}"
         f_idx = idx_0 + 1
-        sp = f_splay[idx_0] * (1.0 if side == "L" else -1.0)
-        q_base = Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(d0)) @ Quaternion(Vector((0.0, 1.0, 0.0)), math.radians(sp))
+        ad = f_adduct[idx_0] * (1.0 if side == "L" else -1.0)
+        q_base = Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(d0)) @ Quaternion(Vector((0.0, 1.0, 0.0)), math.radians(ad))
         for seg_suffix, q_rot in (
             ("",  q_base),
             ("1", Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(d1))),
@@ -1058,7 +1160,8 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
         }
 
     elif preset == "Kid_RelaxedStandB":
-        # Kid03_YanYan: shy gentle 3/4 stance, hands softly nested in front of waist (palms inward — ZERO outward flip!)
+        # Kid03_YanYan: authentic shy 7-year-old girl posture — left arm softly across lower front waist (clean downward
+        # rest near right hip hem), right hand tenderly resting over her LEFT LOWER FOREARM SLEEVE (zero air-tangled finger clash!)
         rot_axis("Bip01 Pelvis", AX_YAW_LEFT, 8.0)
         rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.5 + 0.6 * br)
         rot_axis("Bip01 Spine2", AX_YAW_LEFT, -6.0)
@@ -1070,16 +1173,16 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
         aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.12, -0.10, -0.987)))
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.07, 0.02, -0.997)))
 
-        # Both palms turned softly INWARD toward waist/each other (clean separation, ZERO wrist intersection or outward flip!)
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.16, -0.20, -0.966)))
-        orient_forearm_and_wrist(arm, "L", Vector((-0.66, -0.66, -0.358 + 0.015 * br)),
-                                 Vector((-0.62, -0.66, -0.424)), Vector((-0.16, 0.88, -0.44)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.16, -0.22, -0.962)))
-        orient_forearm_and_wrist(arm, "R", Vector((0.60, -0.60, -0.529 + 0.015 * br)),
-                                 Vector((0.56, -0.62, -0.549)), Vector((0.18, 0.88, 0.44)))
+        # Left arm gently descends forward-inward across waist; right arm reaches across to hold left lower sleeve (~10 cm clear of left hand!)
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.10, -0.14, -0.985)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.56, -0.46, -0.689 + 0.014 * br)),
+                                 Vector((-0.44, -0.34, -0.831)), Vector((-0.12, 0.92, -0.37)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.10, -0.24, -0.966)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.76, -0.52, -0.390 + 0.014 * br)),
+                                 Vector((0.82, -0.34, -0.460)), Vector((0.12, 0.92, -0.37)))
         hand_specs = {
-            "L": ("yanyan_left_nested", Vector((-0.16, 0.88, -0.44))),
-            "R": ("yanyan_right_cup",   Vector((0.18, 0.88, 0.44))),
+            "L": ("yanyan_left_sleeve_rest",  Vector((-0.12, 0.92, -0.37))),
+            "R": ("yanyan_right_sleeve_hold", Vector((0.12, 0.92, -0.37))),
         }
 
     elif preset == "Kid_RelaxedStandA":
@@ -1196,6 +1299,10 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
                     fi: ((mw @ arm.pose.bones[f"Bip01 {side} Finger{fi}2"].tail) - palm_ctr).length
                     for fi in range(1, 5)
                 },
+                "tip_gaps_mm": [
+                    ((mw @ arm.pose.bones[f"Bip01 {side} Finger{a}2"].tail) - (mw @ arm.pose.bones[f"Bip01 {side} Finger{b}2"].tail)).length * 1000.0
+                    for a, b in ((1, 2), (2, 3), (3, 4))
+                ],
             }
 
     # Apply bespoke anatomical finger + thumb poses for both hands!
@@ -1203,9 +1310,7 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
         apply_bespoke_hand_pose(arm, side, prof_name)
     bpy.context.view_layer.update()
 
-    # HARD MATHEMATICAL ANATOMY ASSERTIONS: ZERO backward-bent fingers & ZERO stiff splayed thumbs on ALL 12 hands!
-    # Inward flexion strictly: (1) brings every fingertip CLOSER to palm_ctr than rest pose, AND
-    # (2) keeps every fingertip strictly on the PALM side (dot > +0.008 m) of its knuckle plane!
+    # HARD MATHEMATICAL ANATOMY ASSERTIONS: ZERO backward-bent fingers, ZERO starfish claws & ZERO finger overlap!
     if verify_hands:
         mw = arm.matrix_world
         for side, (prof_name, _palm_tgt) in hand_specs.items():
@@ -1229,7 +1334,45 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
             assert t_closer_mm > 2.0, (
                 f"{preset} [{side}] Thumb did not tuck naturally toward palm (closer={t_closer_mm:+.1f}mm)!"
             )
-            print(f"  [HAND_ASSERT_OK] {preset:17s} [{side}] {prof_name:24s} palm_dot={pn.dot(hand_specs[side][1].normalized()):.2f} finger_closer_mm={deltas} thumb_tuck_mm={t_closer_mm:+.1f}")
+            # Active adduction check: tip gaps MUST close significantly below starfish bind pose AND avoid clipping (>= 7.5 mm center-to-center)!
+            after_gaps = [
+                round(((mw @ arm.pose.bones[f"Bip01 {side} Finger{a}2"].tail) - (mw @ arm.pose.bones[f"Bip01 {side} Finger{b}2"].tail)).length * 1000.0, 1)
+                for a, b in ((1, 2), (2, 3), (3, 4))
+            ]
+            # Project onto lateral hand axis (Index->Pinky) so staggered flexion lengths don't disguise wide lateral V-gaps!
+            p_f1k = mw @ arm.pose.bones[f"Bip01 {side} Finger1"].head
+            p_f4k = mw @ arm.pose.bones[f"Bip01 {side} Finger4"].head
+            lat_ax = (p_f4k - p_f1k).normalized()
+            lat_gaps = [
+                round(abs(((mw @ arm.pose.bones[f"Bip01 {side} Finger{b}2"].tail) - (mw @ arm.pose.bones[f"Bip01 {side} Finger{a}2"].tail)).dot(lat_ax)) * 1000.0, 1)
+                for a, b in ((1, 2), (2, 3), (3, 4))
+            ]
+            assert all(g >= 7.5 for g in after_gaps), (
+                f"{preset} [{side}] {prof_name}: finger tips overlapping! gaps_mm={after_gaps}"
+            )
+            assert all(g >= 6.4 for g in lat_gaps), (
+                f"{preset} [{side}] {prof_name}: lateral finger overlap! lat_gaps_mm={lat_gaps}"
+            )
+            # Every adducted profile must keep all lateral finger gaps compact (<= 14.5 mm on rug brace, <= 13.0 mm otherwise)!
+            max_lat = 14.5 if "rug_support" in prof_name else 13.0
+            assert max(lat_gaps) <= max_lat, (
+                f"{preset} [{side}] {prof_name}: starfish finger splay remains! lat_gaps_mm={lat_gaps} (limit {max_lat})"
+            )
+            print(f"  [HAND_ASSERT_OK] {preset:17s} [{side}] {prof_name:24s} palm={pn.dot(hand_specs[side][1].normalized()):.2f} curl_mm={deltas} lat_gap_mm={lat_gaps} tip3d_mm={after_gaps} thumb_mm={t_closer_mm:+.1f}")
+        if preset == "Kid_RelaxedStandB":
+            # Verify Kid03_YanYan hands NEVER tangle/collide in air!
+            l_tips = [mw @ arm.pose.bones[f"Bip01 L Finger{fi}2"].tail for fi in range(0, 5)]
+            r_tips = [mw @ arm.pose.bones[f"Bip01 R Finger{fi}2"].tail for fi in range(0, 5)]
+            l_ha = mw @ arm.pose.bones["Bip01 L Hand"].head
+            r_ha = mw @ arm.pose.bones["Bip01 R Hand"].head
+            l_fa_mid = ((mw @ arm.pose.bones["Bip01 L Forearm"].head) + l_ha) * 0.5
+            hand_sep_mm = (l_ha - r_ha).length * 1000.0
+            tip_sep_mm = min((p - q).length for p in l_tips for q in r_tips) * 1000.0
+            r_to_lfa_mm = (r_ha - l_fa_mid).length * 1000.0
+            print(f"  [YANYAN_SLEEVE_CHECK] hand_sep={hand_sep_mm:.1f}mm min_tip_sep={tip_sep_mm:.1f}mm r_hand_to_l_forearm_mid={r_to_lfa_mm:.1f}mm")
+            assert hand_sep_mm >= 80.0 and tip_sep_mm >= 45.0, (
+                f"Kid03_YanYan hands colliding/tangling! hand_sep={hand_sep_mm:.1f}mm tip_sep={tip_sep_mm:.1f}mm"
+            )
 
 
 def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m: float = 0.0):

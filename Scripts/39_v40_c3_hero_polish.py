@@ -454,7 +454,45 @@ def build_kid_masters(tex):
     MAT_ED.recompile_material(m_cloth)
     save(m_cloth)
 
-    return {"skin": m_skin, "hair": m_hair, "eyes": m_eyes, "beanie": m_beanie, "cloth": m_cloth}
+    # 6. M_V40_KidHandSkin_Master (dedicated 7-year-old child SSS hand/wrist/finger skin shader!)
+    # 100% decoupled from M_V40_KidCloth_Master: ZERO cloth-weave normal, ZERO cloth-weave roughness,
+    # ZERO adult wrinkled T_Kid*_Normal! Harmonizes 1:1 with M_V40_KidSkin_Master face SSS!
+    m_hand = make_or_clear_mat("M_V40_KidHandSkin_Master", folder)
+    safe_set(m_hand, "used_with_skeletal_mesh", True)
+    safe_set(m_hand, "used_with_morph_targets", True)
+    if ssp:
+        safe_set(m_hand, "shading_model", ue.MaterialShadingModel.MSM_SUBSURFACE_PROFILE)
+        safe_set(m_hand, "subsurface_profile", ssp)
+
+    tp_hb = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionTextureSampleParameter2D, -560, -220)
+    tp_hb.set_editor_property("parameter_name", ue.Name("BodyTex"))
+    tp_hb.set_editor_property("texture", tex["T_V40_Kid01_XiaoSui_Body"])
+
+    hand_mul = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionMultiply, -280, -200)
+    _conn(tp_hb, "RGB", hand_mul, "A")
+    _conn(_c3(m_hand, (0.84, 0.84, 0.86), -500, -40), "", hand_mul, "B")
+
+    require(MAT_ED.connect_material_property(hand_mul, "", ue.MaterialProperty.MP_BASE_COLOR), "HandSkin BC")
+    require(MAT_ED.connect_material_property(_c1(m_hand, 0.0, -220, -40), "", ue.MaterialProperty.MP_METALLIC), "HandSkin M")
+    require(MAT_ED.connect_material_property(_c1(m_hand, 0.22, -220, 40), "", ue.MaterialProperty.MP_SPECULAR), "HandSkin S")
+    require(MAT_ED.connect_material_property(_c1(m_hand, 0.50, -220, 120), "", ue.MaterialProperty.MP_ROUGHNESS), "HandSkin R")
+    if t_pore:
+        tc_hp = _tex_coord(m_hand, 14.0, -760, 260)
+        sn_hp = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionTextureSample, -520, 260)
+        sn_hp.set_editor_property("texture", t_pore)
+        sn_hp.set_editor_property("sampler_type", ue.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        _conn(tc_hp, "", sn_hp, "UVs")
+        lerp_hn = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionLinearInterpolate, -240, 260)
+        _conn(_c3(m_hand, (0.0, 0.0, 1.0), -480, 400), "", lerp_hn, "A")
+        _conn(sn_hp, "RGB", lerp_hn, "B")
+        lerp_hn.set_editor_property("const_alpha", 0.07)
+        require(MAT_ED.connect_material_property(lerp_hn, "", ue.MaterialProperty.MP_NORMAL), "HandSkin N")
+    if ssp:
+        require(MAT_ED.connect_material_property(_c1(m_hand, 0.62, -220, 200), "", ue.MaterialProperty.MP_OPACITY), "HandSkin SSP Op")
+    MAT_ED.recompile_material(m_hand)
+    save(m_hand)
+
+    return {"skin": m_skin, "handskin": m_hand, "hair": m_hair, "eyes": m_eyes, "beanie": m_beanie, "cloth": m_cloth}
 
 
 def tune_light(amap, label, intensity=None, color_rgb=None, use_temp=None, temp_k=None,
@@ -978,6 +1016,11 @@ def main():
             MAT_ED.set_material_instance_texture_parameter_value(mi_cloth, ue.Name("BodyNorm"), t_bnorm)
         save(mi_cloth)
 
+        mi_handskin = make_or_load_mi(f"MI_V40_{kid_id}_HandSkin", mi_dir, kid_masters["handskin"])
+        if t_body:
+            MAT_ED.set_material_instance_texture_parameter_value(mi_handskin, ue.Name("BodyTex"), t_body)
+        save(mi_handskin)
+
         mi_beanie = None
         if beanie_col is not None:
             mi_beanie = make_or_load_mi(f"MI_V40_{kid_id}_Beanie", mi_dir, kid_masters["beanie"])
@@ -986,26 +1029,31 @@ def main():
             )
             save(mi_beanie)
 
-        # Bind materials cleanly onto SK_V40_{kid_id} slots
+        # Bind materials cleanly onto SK_V40_{kid_id} slots (CRITICAL: check "handskin" BEFORE "skin"!)
         s_mats = list(sk_v40.get_editor_property("materials"))
+        handskin_bound = False
         for sm in s_mats:
             sn = str(sm.get_editor_property("material_slot_name")).lower()
             if "eyes" in sn:
                 sm.set_editor_property("material_interface", mi_eyes)
             elif "hair" in sn:
                 sm.set_editor_property("material_interface", mi_hair)
+            elif "handskin" in sn:
+                sm.set_editor_property("material_interface", mi_handskin)
+                handskin_bound = True
             elif "skin" in sn or "head" in sn:
                 sm.set_editor_property("material_interface", mi_skin)
             elif "beanie" in sn and mi_beanie is not None:
                 sm.set_editor_property("material_interface", mi_beanie)
             else:
                 sm.set_editor_property("material_interface", mi_cloth)
+        require(handskin_bound, f"{kid_id}: Missing dedicated HandSkin material slot on SK_V40_{kid_id}!")
         sk_v40.set_editor_property("materials", s_mats)
         save(sk_v40)
 
         kid_assets[kid_id] = {
             "sk": sk_v40, "anim": anim_v40,
-            "skin": mi_skin, "hair": mi_hair, "eyes": mi_eyes, "cloth": mi_cloth, "beanie": mi_beanie,
+            "skin": mi_skin, "handskin": mi_handskin, "hair": mi_hair, "eyes": mi_eyes, "cloth": mi_cloth, "beanie": mi_beanie,
         }
 
     # Open L_Medical_Lower and upgrade ALL 12 children + Nursery staging + lighting + Contact AO decals!
@@ -1047,18 +1095,23 @@ def main():
 
     def apply_v40_materials(skc, ka):
         safe_set(skc, "override_materials", [])
+        hs_ok = False
         for idx, sname_raw in enumerate(skc.get_material_slot_names()):
             sn = str(sname_raw).lower()
             if "eyes" in sn:
                 skc.set_material(idx, ka["eyes"])
             elif "hair" in sn:
                 skc.set_material(idx, ka["hair"])
+            elif "handskin" in sn:
+                skc.set_material(idx, ka["handskin"])
+                hs_ok = True
             elif "skin" in sn or "head" in sn:
                 skc.set_material(idx, ka["skin"])
             elif "beanie" in sn and ka["beanie"] is not None:
                 skc.set_material(idx, ka["beanie"])
             else:
                 skc.set_material(idx, ka["cloth"])
+        require(hs_ok, f"apply_v40_materials: HandSkin slot missing on {skc.get_owner().get_actor_label()}!")
 
     nursery_updated = []
     for actor_lbl, (kid_id, loc, yaw, extra_tag, phase_s) in nursery_stage.items():

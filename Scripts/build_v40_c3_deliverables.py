@@ -259,12 +259,12 @@ def normalize_and_build_store_pack(raw_zh_dir: Path, raw_en_dir: Path, zh_prefix
 def build_hands_macro_grid(raw_dir: Path, prefix: str, out_path: Path, build_label: str = "Shipping ship=1"):
     """Assemble the mandatory 6-child (12-hand) 1:1 telephoto macro verification grid."""
     cells = [
-        ("04_hand_01_xiaosui", "01 · 小穗 Kid01_XiaoSui",  "左：身侧舒展垂落 / 右：腰际轻拢衣摆"),
-        ("05_hand_02_xiaonan", "02 · 小南 Kid02_XiaoNan",  "左：膝面自然摊放 / 右：大腿放松微握"),
-        ("06_hand_03_yanyan",  "03 · 烟烟 Kid03_YanYan",   "双手腰前轻柔交叠（双掌内扣零外翻）"),
-        ("07_hand_04_douzi",   "04 · 豆子 Kid04_DouZi",    "左：裤袋旁自然半握拳 / 右：身侧松弛垂落"),
-        ("08_hand_05_xiami",   "05 · 虾米 Kid05_XiaMi",    "左：腿面轻柔微屈 / 右：右膝掌心向下舒展"),
-        ("09_hand_06_azhao",   "06 · 阿昭 Kid06_AZhao",    "左：平撑地毯承重 / 右：三指捏笔握蜡笔"),
+        ("04_hand_01_xiaosui", "01 · 小穗 Kid01_XiaoSui",  "左：身侧并拢自然垂落 / 右：腰际轻拢衣摆"),
+        ("05_hand_02_xiaonan", "02 · 小南 Kid02_XiaoNan",  "左：膝面并拢轻搭 / 右：大腿放松微屈"),
+        ("06_hand_03_yanyan",  "03 · 烟烟 Kid03_YanYan",   "右掌轻扶左袖腕 / 左手垂落自然微曲（零手指互撞）"),
+        ("07_hand_04_douzi",   "04 · 豆子 Kid04_DouZi",    "左：裤袋旁紧凑半握拳 / 右：身侧松弛垂落"),
+        ("08_hand_05_xiami",   "05 · 虾米 Kid05_XiaMi",    "左：腿面轻柔微屈 / 右：右膝并拢柔和舒展"),
+        ("09_hand_06_azhao",   "06 · 阿昭 Kid06_AZhao",    "左：柔和半并拢撑毯 / 右：三指捏笔握蜡笔"),
     ]
     cw, ch = 880, 500
     gap = 16
@@ -279,7 +279,7 @@ def build_hands_macro_grid(raw_dir: Path, prefix: str, out_path: Path, build_lab
     f_d = load_font(17)
 
     draw.text((gap + 4, 12), f"第七育婴室 6 名儿童 12 只手 1:1 微距特写总验图（{build_label}）", fill=(242, 247, 250), font=f_hdr)
-    draw.text((gap + 4, 46), "每格 31° 长焦实机特写：全员双手指节梯度内扣 + 自然大拇指对掌 + 前臂旋前手腕顺直（零左手反曲、零克隆手型）", fill=(158, 186, 200), font=f_sub)
+    draw.text((gap + 4, 46), "每格 31° 长焦实机特写：独立 SSS 儿童手部皮肤 + 柔和指腹圆润 + 自然并拢弧度（零布纹/干皱、零鸡爪、零手指互撞）", fill=(158, 186, 200), font=f_sub)
 
     for idx, (stem, title, desc) in enumerate(cells):
         src = raw_dir / f"{prefix}{stem}.png"
