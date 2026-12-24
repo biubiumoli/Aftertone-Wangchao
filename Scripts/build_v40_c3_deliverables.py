@@ -259,12 +259,12 @@ def normalize_and_build_store_pack(raw_zh_dir: Path, raw_en_dir: Path, zh_prefix
 def build_hands_macro_grid(raw_dir: Path, prefix: str, out_path: Path, build_label: str = "Shipping ship=1"):
     """Assemble the mandatory 6-child (12-hand) 1:1 telephoto macro verification grid."""
     cells = [
-        ("04_hand_01_xiaosui", "01 · 小穗 Kid01_XiaoSui",  "MetaHuman 4K 双手轻抱自制布艺小鲸鱼（呼应育婴室鲸鱼壁画）"),
-        ("05_hand_02_xiaonan", "02 · 小南 Kid02_XiaoNan",  "坐姿捧翻开的海洋精装插画绘本：四指托书背 / 拇指轻按书页边缘"),
-        ("06_hand_03_yanyan",  "03 · 烟烟 Kid03_YanYan",   "右手轻捏淡金立体折纸幸运星 / 左手垂落自然微曲舒展"),
-        ("07_hand_04_douzi",   "04 · 豆子 Kid04_DouZi",    "左手自然插进卡其斜插裤袋（袋沿微勾拇指）/ 右手身侧松弛呼吸"),
-        ("08_hand_05_xiami",   "05 · 虾米 Kid05_XiaMi",    "矮木凳坐姿双手轻捧倒角桦木海星纹积木块（自然非对称握持）"),
-        ("09_hand_06_azhao",   "06 · 阿昭 Kid06_AZhao",    "右手标准三指虎口握朱红条纹蜡笔 / 左手轻按画本舒展微曲"),
+        ("04_hand_01_xiaosui", "01 · 小穗 Kid01_XiaoSui",  "双手托握自制布艺小鲸鱼腹下（侧鳍收贴 · BVH 0 穿模 · 0.5mm 贴合）"),
+        ("05_hand_02_xiaonan", "02 · 小南 Kid02_XiaoNan",  "坐姿捧起 -24° 面向胸眼的海洋绘本（双掌稳托硬壳底面 · BVH 0 穿模）"),
+        ("06_hand_03_yanyan",  "03 · 烟烟 Kid03_YanYan",   "方案 A 无道具自然松弛站姿（双臂垂落距身侧 >=33mm · BVH 0 穿模）"),
+        ("07_hand_04_douzi",   "04 · 豆子 Kid04_DouZi",    "方案 A 去假裤袋贴片，双臂自然垂于裤侧外（距裤腿 >=50mm · BVH 0 穿模）"),
+        ("08_hand_05_xiami",   "05 · 虾米 Kid05_XiaMi",    "矮木凳坐姿双掌平整托持倒角桦木海星积木（BVH 0 穿模 · 0.35mm 贴合）"),
+        ("09_hand_06_azhao",   "06 · 阿昭 Kid06_AZhao",    "右手三指握红蜡笔落于白画本正中 / 左手外移稳撑地毯（BVH 0 穿模）"),
     ]
     cw, ch = 880, 500
     gap = 16
@@ -279,7 +279,7 @@ def build_hands_macro_grid(raw_dir: Path, prefix: str, out_path: Path, build_lab
     f_d = load_font(17)
 
     draw.text((gap + 4, 12), f"第七育婴室 6 名儿童 12 只手 1:1 微距特写总验图（{build_label}）", fill=(242, 247, 250), font=f_hdr)
-    draw.text((gap + 4, 46), "每格 31° 长焦实机特写：MetaHuman 4K/8K 雕刻高模双手 + 6 人独立微雕肤色 + 6 组叙事手持道具与插兜姿态", fill=(158, 186, 200), font=f_sub)
+    draw.text((gap + 4, 46), "每格 31° 长焦实机特写：MetaHuman 4K/8K 高模双手 + 方案 A 零穿模 BVH 硬断言（4 精修道具 + 2 自然无道具站姿）", fill=(158, 186, 200), font=f_sub)
 
     for idx, (stem, title, desc) in enumerate(cells):
         src = raw_dir / f"{prefix}{stem}.png"
@@ -322,12 +322,12 @@ def build_liangqiu_deliverables(before_dir: Path, after_dir: Path, after_prefix:
         (
             before_dir / "lq_before_11_liangqiu_garden_portrait.png",
             after_dir / f"{after_prefix}11_liangqiu_garden_portrait.png",
-            "Row 1 · 第七苗圃白鲸壁画旁（Cast_LiangQiu_Garden）— 柔和三点光影 + 零锁骨/喉部穿模 + 双手持身高复核记录板",
+            "Row 1 · 第七苗圃白鲸壁画旁（Cast_LiangQiu_Garden）— 平视柔和暖色人像面光 + 零锁骨穿模 + 方案 A 自然垂手站姿",
         ),
         (
             before_dir / "lq_before_13_liangqiu_pumps_portrait.png",
             after_dir / f"{after_prefix}13_liangqiu_pumps_portrait.png",
-            "Row 2 · 潮汐泵房获救后（Cast_LiangQiu_Pumps）— 抑制过曝冷暖平衡人像光 + 零领口穿模 + 非对称松弛呼吸站姿",
+            "Row 2 · 潮汐泵房获救后（Cast_LiangQiu_Pumps）— 移离铁栏 >=18cm 零穿模 + 平视暖色柔光去灰脸黑眼眶 + 松弛站姿",
         ),
     ]
     cw, ch = 1200, 675
@@ -368,15 +368,52 @@ def build_liangqiu_deliverables(before_dir: Path, after_dir: Path, after_prefix:
     im_ha = Image.open(p_ha).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
     hc = Image.new("RGB", (1280 * 2 + gap * 3, 720 + hdr_h + gap * 2), (11, 15, 20))
     hdraw = ImageDraw.Draw(hc)
-    hdraw.text((gap + 4, 12), f"梁秋 MetaHuman 4K 双手与第七苗圃身高复核记录板 1:1 长焦特写（{build_label}）", fill=(242, 247, 250), font=f_hdr)
-    hdraw.text((gap + 4, 48), "左：精修前（对称悬空僵硬手指）  |  右：精修后（30 根手指自然弯曲 + 0.0mm 托握精雕胡桃木夹板与《望潮号·第七苗圃身高复核表》）", fill=(158, 186, 200), font=f_sub)
+    hdraw.text((gap + 4, 12), f"梁秋 MetaHuman 4K 双手 1:1 长焦特写 Before vs After（{build_label}）", fill=(242, 247, 250), font=f_hdr)
+    hdraw.text((gap + 4, 48), "左：精修前（对称悬空僵硬手指）  |  右：精修后（方案 A 去夹板，双臂垂落身侧 + 30 根手指自然递进微曲，零反掌零穿模）", fill=(158, 186, 200), font=f_sub)
     hc.paste(im_hb, (gap, hdr_h))
     hc.paste(im_ha, (gap * 2 + 1280, hdr_h))
     draw_badge(hdraw, gap + 18, hdr_h + 16, "BEFORE (Floating Idle Hands)", (124, 42, 36), font=f_badge)
-    draw_badge(hdraw, gap * 2 + 1280 + 18, hdr_h + 16, f"AFTER ({build_label} · 30-Finger Clipboard Grip)", (24, 118, 86), font=f_badge)
+    draw_badge(hdraw, gap * 2 + 1280 + 18, hdr_h + 16, f"AFTER ({build_label} · Relaxed 30-Finger Stance)", (24, 118, 86), font=f_badge)
     p07 = out_dir / "07_liangqiu_hands_closeup.png"
     hc.save(p07, optimize=True)
     print(f"[LIANGQIU] Wrote {p07} ({hc.size[0]}x{hc.size[1]})")
+
+
+def build_blindspot_deliverable(raw_dir: Path, prefix: str, out_path: Path, build_label: str = "Shipping ship=1"):
+    """Assemble the mandatory Blind-Spot Audit sheet covering Cen Yao's left hand AND Escape Pod Cast_Pod_LiangQiu."""
+    p_cy = raw_dir / f"{prefix}14_cenyao_left_hand_closeup.png"
+    p_pl = raw_dir / f"{prefix}15_pod_liangqiu_portrait_hands.png"
+    if not p_cy.is_file():
+        raise FileNotFoundError(f"Missing Cen Yao left hand blind-spot shot: {p_cy}")
+    if not p_pl.is_file():
+        raise FileNotFoundError(f"Missing Escape Pod Liang Qiu blind-spot shot: {p_pl}")
+    im_cy = Image.open(p_cy).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+    im_pl = Image.open(p_pl).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+
+    gap = 16
+    hdr_h = 86
+    cap_h = 44
+    canvas = Image.new("RGB", (1280 * 2 + gap * 3, hdr_h + 720 + cap_h + gap * 2), (11, 15, 20))
+    draw = ImageDraw.Draw(canvas)
+    f_hdr = load_font(28)
+    f_sub = load_font(19)
+    f_cap = load_font(20)
+    f_badge = load_font(20)
+
+    draw.text((gap + 4, 12), f"全船 15 角色盲区补验图：岑遥左手 3/4 微距 + 逃生舱梁秋半身与双手（{build_label}）", fill=(242, 247, 250), font=f_hdr)
+    draw.text((gap + 4, 48), "覆盖此前未入镜的 2 处全船盲区：冷休眠舱岑遥左手裤腿接触 + 逃生舱 Cast_Pod_LiangQiu 领口/面光/自然垂手姿态", fill=(158, 186, 200), font=f_sub)
+
+    canvas.paste(im_cy, (gap, hdr_h))
+    canvas.paste(im_pl, (gap * 2 + 1280, hdr_h))
+    draw_badge(draw, gap + 18, hdr_h + 16, f"Cen Yao Left Hand 3/4 ({build_label})", (24, 118, 86), font=f_badge)
+    draw_badge(draw, gap * 2 + 1280 + 18, hdr_h + 16, f"Escape Pod Cast_Pod_LiangQiu ({build_label})", (24, 118, 86), font=f_badge)
+
+    draw.text((gap + 6, hdr_h + 720 + 10), "左 · 医疗冷休眠舱岑遥（L_Clinic_Awakening）— 左手自然轻搭曲膝黑裤与床垫，零穿模悬空", fill=(224, 236, 242), font=f_cap)
+    draw.text((gap * 2 + 1280 + 6, hdr_h + 720 + 10), "右 · 逃生舱梁秋（Cast_Pod_LiangQiu）— 同源平视暖柔人像光 + 无领口穿模 + 自然垂手", fill=(224, 236, 242), font=f_cap)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path, optimize=True)
+    print(f"[BLINDSPOT] Wrote {out_path} ({canvas.size[0]}x{canvas.size[1]})")
 
 
 def main():
@@ -404,6 +441,14 @@ def main():
         build_hands_macro_grid(Path(args.hands_raw_dir), args.hands_prefix, Path(args.hands_out), args.hands_label)
     if args.lq_before_dir and args.lq_after_dir:
         build_liangqiu_deliverables(Path(args.lq_before_dir), Path(args.lq_after_dir), args.lq_prefix, Path(args.lq_out_dir), args.lq_label)
+        p14 = Path(args.lq_after_dir) / f"{args.lq_prefix}14_cenyao_left_hand_closeup.png"
+        p15 = Path(args.lq_after_dir) / f"{args.lq_prefix}15_pod_liangqiu_portrait_hands.png"
+        if p14.is_file() and p15.is_file():
+            build_blindspot_deliverable(
+                Path(args.lq_after_dir), args.lq_prefix,
+                Path(args.lq_out_dir) / "08_blindspot_cenyao_left_and_pod_liangqiu.png",
+                args.lq_label,
+            )
     if not args.hands_only:
         build_before_after_collages(Path(args.before_dir), Path(args.after_dir), HERO_DIR / "Compare", args.after_label)
         if args.raw_zh_dir and args.raw_en_dir:

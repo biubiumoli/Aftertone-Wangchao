@@ -890,11 +890,10 @@ def main():
         sm_low_stool.set_material(0, m_stool_wood)
     save(sm_low_stool)
 
-    # Import 5 sculpted Seventh Nursery handheld narrative props + bespoke PBR materials (0 VSM cost!)
+    # Import 4 sculpted Seventh Nursery handheld narrative props (Option A: clean BVH 0-clip props; NO OrigamiStar!)
     prop_specs_cfg = [
         ("ClothWhale",  "Cast_XiaoSui_Garden", 0.08),
         ("PictureBook", "Cast_Kid_Outer1",     0.14),
-        ("OrigamiStar", "Cast_Kid_Outer2",     0.16),
         ("WoodBlock",   "Cast_Kid_Inner2",     0.18),
         ("Crayon",      "Cast_Kid_Inner3",     0.22),
     ]
@@ -1110,6 +1109,15 @@ def main():
         if a.get_actor_label().startswith("V40_Nursery_"):
             ACTORS.destroy_actor(a)
     mmap = {a.get_actor_label(): a for a in ACTORS.get_all_level_actors()}
+
+    # Relocate V240_Nursery_Toys so white open sketchbook (V240_PaperCream) sits dead-center under AZhao's red crayon tip
+    # (355.8, 32.7), black crayon tin moves cleanly aside, and AZhao's left hand rests >= 12 cm clear on the rug!
+    nursery_toys = mmap.get("V240_Nursery_Toys")
+    require(nursery_toys is not None, "Missing V240_Nursery_Toys in L_Medical_Lower!")
+    nursery_toys.modify()
+    nursery_toys.set_actor_location(V(331.0, 20.0, 1.2), False, False)
+    nursery_toys.set_actor_rotation(R(0.0, 0.0, 14.0), False)
+    ue.log("[V40_C3] Relocated V240_Nursery_Toys -> (331.0, 20.0, 1.2) Yaw=14.0 (white sketchbook directly under AZhao crayon!)")
 
     # Story-rich Seventh Nursery staging (ALL 6 kids 100% unobstructed in Hero Shot 03, ZERO A-pose!)
     # Note: Kid mesh faces +Y in UE at Yaw=0 -> Yaw=90 faces -X, Yaw=155 faces -X,-Y toward camera (198,152)!
@@ -1338,6 +1346,20 @@ def main():
     require(LEVELS.save_current_level(), "Save L_Medical_Lower failed")
     require(LIB.save_directory(V40_DIR, only_if_is_dirty=False, recursive=True), f"Save directory {V40_DIR} failed")
 
+    # Reload L_Medical_Lower and HARD-ASSERT persistence of ALL 3 Liang Qiu collar jackets, Pumps relocation, and 0 stray clipboard/star!
+    require(LEVELS.load_level("/Game/Maps/L_Medical_Lower"), "Reload L_Medical_Lower verify failed")
+    reloaded_actors = {a.get_actor_label(): a for a in ACTORS.get_all_level_actors()}
+    require("V40_Nursery_Prop_OrigamiStar" not in reloaded_actors, "Stray OrigamiStar still present after reload!")
+    require("V40_Nursery_Prop_LiangQiuClipboard" not in reloaded_actors, "Stray LiangQiuClipboard still present after reload!")
+    for chk_lbl in ("Cast_LiangQiu_Garden", "Cast_LiangQiu_Pumps", "Cast_Pod_LiangQiu"):
+        ca = reloaded_actors[chk_lbl]
+        csk = next(c for c in ca.get_components_by_class(ue.SkeletalMeshComponent) if c.get_name().lower() == "skeletalmesh1")
+        cp = csk.get_skeletal_mesh_asset().get_path_name() if csk.get_skeletal_mesh_asset() else "None"
+        ue.log(f"[V40_C3_LQ] RELOAD_VERIFY {chk_lbl}.SkeletalMesh1 = {cp} loc=({ca.get_actor_location().x:.1f},{ca.get_actor_location().y:.1f})")
+        require("SK_V40_LQ_WorkJacket" in cp, f"{chk_lbl}.SkeletalMesh1 reverted to {cp} after reload!")
+    pumps_reloaded_x = float(reloaded_actors["Cast_LiangQiu_Pumps"].get_actor_location().x)
+    require(pumps_reloaded_x > -305.0, f"Cast_LiangQiu_Pumps X={pumps_reloaded_x:.1f} reverted near rail after reload!")
+
     report["nursery"] = {
         "nursery_updated": nursery_updated,
         "pod_updated": pod_updated,
@@ -1527,24 +1549,24 @@ def _author_liangqiu_anim(skel, bp_class, anim_name: str, mode: str, cb_pos=None
         q_pel = _q_from_ue(comp_tr["pelvis"].rotation)
         p_s1, q_s1 = fk_step(p_pel, q_pel, "spine_01")
 
-        if mode == "clipboard":
-            q_s2_comp = _q_mul(_q_axis_angle((0, 0, 1), -3.5), _q_from_ue(comp_tr["spine_02"].rotation))
+        if mode == "garden_relaxed":
+            q_s2_comp = _q_mul(_q_axis_angle((0, 0, 1), -4.0), _q_from_ue(comp_tr["spine_02"].rotation))
             q_s2_loc = to_local(q_s1, q_s2_comp)
             p_s2, q_s2 = fk_step(p_s1, q_s1, "spine_02", q_s2_loc)
-            q_s3_comp = _q_mul(_q_axis_angle((1, 0, 0), 0.55 * br), _q_mul(_q_axis_angle((0, 1, 0), 1.0), _q_from_ue(comp_tr["spine_03"].rotation)))
+            q_s3_comp = _q_mul(_q_axis_angle((1, 0, 0), 0.70 * br), _q_mul(_q_axis_angle((0, 1, 0), 1.1), _q_from_ue(comp_tr["spine_03"].rotation)))
             q_s3_loc = to_local(q_s2, q_s3_comp)
             p_s3, q_s3 = fk_step(p_s2, q_s2, "spine_03", q_s3_loc)
             head_yaw = 5.5 + 1.4 * br
-            head_pitch = -3.0 + 0.5 * math.cos(2.0 * math.pi * u)
+            head_pitch = -2.2 + 0.5 * math.cos(2.0 * math.pi * u)
         else:
-            q_s2_comp = _q_mul(_q_axis_angle((0, 0, 1), -6.5), _q_from_ue(comp_tr["spine_02"].rotation))
+            q_s2_comp = _q_mul(_q_axis_angle((0, 0, 1), -6.0), _q_from_ue(comp_tr["spine_02"].rotation))
             q_s2_loc = to_local(q_s1, q_s2_comp)
             p_s2, q_s2 = fk_step(p_s1, q_s1, "spine_02", q_s2_loc)
-            q_s3_comp = _q_mul(_q_axis_angle((1, 0, 0), 1.15 * br), _q_mul(_q_axis_angle((0, 1, 0), 1.8), _q_from_ue(comp_tr["spine_03"].rotation)))
+            q_s3_comp = _q_mul(_q_axis_angle((1, 0, 0), 1.10 * br), _q_mul(_q_axis_angle((0, 1, 0), 1.6), _q_from_ue(comp_tr["spine_03"].rotation)))
             q_s3_loc = to_local(q_s2, q_s3_comp)
             p_s3, q_s3 = fk_step(p_s2, q_s2, "spine_03", q_s3_loc)
-            head_yaw = 9.0 + 1.8 * br
-            head_pitch = -2.2 + 0.6 * math.cos(2.0 * math.pi * u)
+            head_yaw = 8.0 + 1.6 * br
+            head_pitch = -1.8 + 0.6 * math.cos(2.0 * math.pi * u)
 
         p_s4, q_s4 = fk_step(p_s3, q_s3, "spine_04")
         p_s5, q_s5 = fk_step(p_s4, q_s4, "spine_05")
@@ -1557,65 +1579,62 @@ def _author_liangqiu_anim(skel, bp_class, anim_name: str, mode: str, cb_pos=None
         tracks["spine_03"].append(q_s3_loc)
         tracks["head"].append(q_head_loc)
 
-        # 2. Compute arm & hand targets per mode
-        if mode == "clipboard":
-            def cb_pt(pt_local): return _v_add(cb_pos, _q_rot(cb_q, pt_local))
-            def cb_dir(v_local): return _v_unit(_q_rot(cb_q, v_local))
+        # 2. Compute natural, zero-prop MetaHuman arm & 30-finger targets (ZERO backward hands, ZERO crotch hover!)
+        if mode == "garden_relaxed":
+            # Natural calm standing stance for Nursery & Escape Pod:
+            #   Both arms hanging relaxed outside jacket hips (+/-21.8cm) with subtle asymmetric elbow bend,
+            #   palms facing softly inward toward thighs, and staggered natural curled fingers!
             arm_targets = {
-                # Left hand (+X): biomechanically exact forward-facing clipboard grip:
-                # 4 fingertips wrap cleanly over +11.3cm outer border onto front margin (y=+0.95..+1.45cm -> 0mm contact,
-                # zero black bevel slice, zero paper poke-through!), thumb braces cleanly behind backing board!
                 "l": (
-                    cb_pt((17.6, -4.0, -9.4)),
-                    (28.0, -4.0, 102.0),
-                    cb_dir((-0.44, 0.80, 0.40)),
-                    cb_dir((0.70, 0.68, -0.22)),
+                    (21.8, 8.8, 87.6 + 0.28 * br),
+                    (25.2, -14.0, 109.2),
+                    (-0.12, 0.34, -0.93),
+                    (0.94, 0.32, -0.08),
                 ),
-                # Right hand (-X): matching asymmetric upper-mid grip (-11.3cm outer border, z=+0.5cm)!
                 "r": (
-                    cb_pt((-17.6, -4.0, -0.4)),
-                    (-29.0, -4.0, 106.0),
-                    cb_dir((0.44, 0.80, 0.40)),
-                    cb_dir((-0.70, 0.68, -0.22)),
+                    (-21.8, 6.8, 86.0 + 0.24 * br),
+                    (-24.5, -14.0, 108.4),
+                    (0.12, 0.33, -0.94),
+                    (-0.94, 0.32, -0.08),
                 ),
             }
             finger_cfg = {
                 "l": {
-                    "thumb": (20.0, 8.0, 12.0, 8.0),
-                    "index": (16.0, 20.0, 10.0),
-                    "middle": (17.0, 21.0, 10.0),
-                    "ring": (13.0, 17.0, 9.0),
-                    "pinky": (10.0, 14.0, 6.0),
+                    "thumb": (15.0, 8.0, 9.0, 6.0),
+                    "index": (20.0, 26.0, 18.0),
+                    "middle": (26.0, 34.0, 22.0),
+                    "ring": (32.0, 40.0, 26.0),
+                    "pinky": (38.0, 46.0, 30.0),
                 },
                 "r": {
-                    "thumb": (20.0, 8.0, 12.0, 8.0),
-                    "index": (16.0, 20.0, 10.0),
-                    "middle": (17.0, 21.0, 10.0),
-                    "ring": (13.0, 17.0, 9.0),
-                    "pinky": (10.0, 14.0, 6.0),
+                    "thumb": (15.0, 8.0, 9.0, 6.0),
+                    "index": (18.0, 24.0, 16.0),
+                    "middle": (24.0, 32.0, 22.0),
+                    "ring": (30.0, 38.0, 26.0),
+                    "pinky": (36.0, 44.0, 30.0),
                 },
             }
         else:
-            # Pumps post-rescue asymmetric relaxed stance:
-            #   Left hand (+X): forearm resting softly across waist, PALM INWARD toward lower ribs (natural relaxed rest, above handrail!)
-            #   Right hand (-X): relaxed naturally at side with gentle elbow bend & cascading curled fingers!
+            # Pumps post-rescue asymmetric relaxed stance (both arms compact & completely clear of handrail & jacket!):
+            #   Left hand (+X): gently poised slightly forward-relaxed at left side-hip
+            #   Right hand (-X): relaxed naturally at right side with gentle elbow bend & cascading curled fingers!
             arm_targets = {
                 "l": (
-                    (3.8, 21.8, 105.8 + 0.30 * br),
-                    (28.0, -2.0, 102.0),
-                    (-0.86, 0.28, -0.42),
-                    (0.24, 0.94, 0.24),
+                    (21.6, 10.6, 89.2 + 0.30 * br),
+                    (25.8, -13.0, 110.0),
+                    (-0.14, 0.36, -0.92),
+                    (0.93, 0.35, -0.08),
                 ),
                 "r": (
-                    (-21.8, 7.4, 86.0 + 0.25 * br),
-                    (-24.0, -14.0, 108.0),
+                    (-22.0, 7.2, 85.8 + 0.25 * br),
+                    (-24.2, -14.2, 108.2),
                     (0.12, 0.34, -0.93),
                     (-0.94, 0.32, -0.08),
                 ),
             }
             finger_cfg = {
                 "l": {
-                    "thumb": (18.0, 10.0, 12.0, 8.0),
+                    "thumb": (17.0, 9.0, 11.0, 7.0),
                     "index": (22.0, 28.0, 18.0),
                     "middle": (28.0, 34.0, 22.0),
                     "ring": (34.0, 40.0, 26.0),
@@ -1661,12 +1680,14 @@ def _author_liangqiu_anim(skel, bp_class, anim_name: str, mode: str, cb_pos=None
                 tracks[tw_bn].append(_q_norm(_q_mul(_q_from_ue(local_tr[tw_bn].rotation), tw_half)))
 
             # Write ALL 15 finger bones on this hand (subtle breathing modulation on curl!)
+            # Note: MetaHuman mirrors thumb local Y-axis between hand_l and hand_r (same Z curl, opposite Y opposition!)
             f_spec = finger_cfg[sd]
             op, fl, t2, t3 = f_spec["thumb"]
+            s_y = -1.0 if sd == "l" else 1.0
             for seg, qd in (
-                ("01", _q_mul(_q_axis_angle((0, 1, 0), op), _q_axis_angle((0, 0, 1), -fl))),
-                ("02", _q_axis_angle((0, 1, 0), t2)),
-                ("03", _q_axis_angle((0, 1, 0), t3)),
+                ("01", _q_mul(_q_axis_angle((0, 1, 0), s_y * op), _q_axis_angle((0, 0, 1), -fl))),
+                ("02", _q_axis_angle((0, 1, 0), s_y * t2)),
+                ("03", _q_axis_angle((0, 1, 0), s_y * t3)),
             ):
                 bn = f"thumb_{seg}_{sd}"
                 if bn in tracks:
@@ -1695,17 +1716,19 @@ def _author_liangqiu_anim(skel, bp_class, anim_name: str, mode: str, cb_pos=None
 
 
 def upgrade_liangqiu_hero_polish(tex, mmap):
-    """Upgrade Cast_LiangQiu_Garden & Cast_LiangQiu_Pumps ONLY (Cast_Pod_LiangQiu & AS_V22_Idle_LiangQiu untouched!):
-      1. Import collar-fixed SK_V40_LQ_WorkJacket (zero collarbone holes & zero throat sliver!).
-      2. Import sculpted Seventh Nursery Height-Checkup Clipboard (SM_V40_Prop_LiangQiuClipboard) + PBR material.
-      3. Author AS_V40_LiangQiu_GardenClipboard & AS_V40_LiangQiu_PumpsRelaxed (keying all 30 finger bones).
-      4. Attach V40_Nursery_Prop_LiangQiuClipboard to Cast_LiangQiu_Garden at exact 0.0mm grip transform (cast_shadow=False).
-      5. Calibrate Nursery Whale Mural & Pumps portrait lighting (balanced modeling, eye catchlight, 0 VSM overflow!).
+    """Upgrade ALL 3 Liang Qiu instances (Cast_LiangQiu_Garden, Cast_LiangQiu_Pumps, Cast_Pod_LiangQiu):
+      1. Apply collar-fixed SK_V40_LQ_WorkJacket (zero collarbone holes & zero throat sliver!).
+      2. Option A: ZERO clipboard prop (removes backward-hand/8-finger artifact completely!).
+      3. Author clean zero-prop 30-finger MetaHuman anims: AS_V40_LiangQiu_GardenRelaxed & AS_V40_LiangQiu_PumpsRelaxed.
+      4. Relocate Cast_LiangQiu_Pumps -> (-292.0, -55.0, 0.0) Yaw=98.0 with HARD world-space handrail clearance >= 18 cm!
+      5. Calibrate warm eye-level +11deg softbox RectLight portrait lighting across Nursery, Pumps & Pod (0 VSM!).
     """
     lq_garden = mmap.get("Cast_LiangQiu_Garden")
     lq_pumps = mmap.get("Cast_LiangQiu_Pumps")
+    lq_pod = mmap.get("Cast_Pod_LiangQiu")
     require(lq_garden is not None, "Missing Cast_LiangQiu_Garden in L_Medical_Lower")
     require(lq_pumps is not None, "Missing Cast_LiangQiu_Pumps in L_Medical_Lower")
+    require(lq_pod is not None, "Missing Cast_Pod_LiangQiu in L_Medical_Lower")
 
     # 1. Import collar-fixed jacket into /Game/V40/C3/LiangQiu/SK_V40_LQ_WorkJacket (CenYao SK_CenYao_WorkJacket
     #    is untouched!), bind exact 6 /Game/V22/M_V22_LQ_* materials, and assert updated collar geometry bounds!
@@ -1742,21 +1765,8 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
     sk_lq_jacket.set_editor_property("materials", j_mats)
     save(sk_lq_jacket)
 
-    # 2. Import clipboard PBR material & sculpted mesh
-    m_cb = build_pbr_tex_mat(
-        f"{V40_DIR}/Materials/M_V40_Prop_LiangQiuClipboard",
-        tex["T_V40_Prop_LiangQiuClipboard_BC"],
-        tex["T_V40_Prop_LiangQiuClipboard_N"],
-        tex["T_V40_Prop_LiangQiuClipboard_R"],
-        uv_tile=1.0, spec=0.22, two_sided=False, skeletal=False,
-    )
-    sm_cb = import_static_mesh(RAW_MESH / "SM_V40_Prop_LiangQiuClipboard.fbx", f"{V40_DIR}/Meshes")
-    sm_cb.set_material(0, m_cb)
-    save(sm_cb)
-
-    # 3. Update BP_V22_LiangQiu SCS SkeletalMesh1 -> SK_V40_LQ_WorkJacket so Construction Script preserves the
-    #    collar-fixed jacket at runtime (zero collarbone holes & zero throat sliver; CenYao SK_CenYao_WorkJacket &
-    #    Cast_Pod_LiangQiu's AS_V22_Idle_LiangQiu remain 100% untouched!).
+    # 2. Update BP_V22_LiangQiu SCS SkeletalMesh1 -> SK_V40_LQ_WorkJacket so Construction Script preserves the
+    #    collar-fixed jacket at runtime across Nursery, Pumps & Escape Pod!
     bp_lq = LIB.load_asset("/Game/V22/BP_V22_LiangQiu")
     require(bp_lq is not None, "Missing /Game/V22/BP_V22_LiangQiu")
     subsys = ue.get_engine_subsystem(ue.SubobjectDataSubsystem)
@@ -1778,8 +1788,6 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
     save(bp_lq)
     ue.log(f"[V40_C3_LQ] Updated BP_V22_LiangQiu SCS SkeletalMesh1 -> {sk_lq_jacket.get_path_name()}")
 
-    # Also set on CDO + level actors with explicit modify() + set_editor_property("skeletal_mesh_asset", ...) so
-    # saved L_Medical_Lower instances persist SK_V40_LQ_WorkJacket cleanly across level reload & cooked Shipping!
     cdo_lq = ue.get_default_object(bp_lq.generated_class())
     if cdo_lq is not None:
         for csk in cdo_lq.get_components_by_class(ue.SkeletalMeshComponent):
@@ -1787,34 +1795,37 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
                 csk.modify()
                 csk.set_editor_property("skeletal_mesh_asset", sk_lq_jacket)
 
-    # Re-fetch actors after compile_blueprint (which reconstructs BP_V22_LiangQiu instances in the open level!)
+    # Re-fetch ALL 3 Liang Qiu actors after compile_blueprint!
     mmap_fresh = {a.get_actor_label(): a for a in ACTORS.get_all_level_actors()}
     lq_garden = mmap_fresh.get("Cast_LiangQiu_Garden")
     lq_pumps = mmap_fresh.get("Cast_LiangQiu_Pumps")
-    require(lq_garden is not None and lq_pumps is not None, "Lost Cast_LiangQiu actors after BP compile!")
+    lq_pod = mmap_fresh.get("Cast_Pod_LiangQiu")
+    require(lq_garden is not None and lq_pumps is not None and lq_pod is not None, "Lost Cast_LiangQiu actors after BP compile!")
+
+    # Relocate Cast_LiangQiu_Pumps cleanly east of Pumps steel handrail (RailE outer edge X=-351.5cm)!
+    lq_pumps.modify()
+    lq_pumps.set_actor_location(V(-292.0, -55.0, 0.0), False, False)
+    lq_pumps.set_actor_rotation(R(0.0, 0.0, 98.0), False)
+    ue.log("[V40_C3_LQ] Relocated Cast_LiangQiu_Pumps -> (-292.0, -55.0, 0.0) Yaw=98.0 (clear of WellRailE X=-351.5!)")
 
     body_g = next(c for c in lq_garden.get_components_by_class(ue.SkeletalMeshComponent) if c.get_name().lower() == "body")
     body_skel = body_g.get_skeletal_mesh_asset().get_editor_property("skeleton")
     require(body_skel is not None, "Missing Body skeleton on Cast_LiangQiu_Garden")
 
-    # Shared exact clipboard pose in Liang Qiu's local component space (+X=left, +Y=front, +Z=up):
-    # Tilted +22deg back (front paper angled gently up toward viewer!) & -8deg editorial yaw!
-    cb_pos_local = (0.5, 25.8, 108.2)
-    cb_q_local = _q_norm(_q_mul(_q_axis_angle((0, 0, 1), -8.0), _q_axis_angle((1, 0, 0), 22.0)))
-
     anim_garden = _author_liangqiu_anim(
-        body_skel, bp_lq.generated_class(), "AS_V40_LiangQiu_GardenClipboard",
-        mode="clipboard", cb_pos=cb_pos_local, cb_q=cb_q_local,
+        body_skel, bp_lq.generated_class(), "AS_V40_LiangQiu_GardenRelaxed",
+        mode="garden_relaxed",
     )
     anim_pumps = _author_liangqiu_anim(
         body_skel, bp_lq.generated_class(), "AS_V40_LiangQiu_PumpsRelaxed",
         mode="pumps",
     )
 
-    # Apply fixed jacket + bespoke animations ONLY to Cast_LiangQiu_Garden & Cast_LiangQiu_Pumps!
+    # Apply collar-fixed jacket + clean zero-prop 30-finger MetaHuman animations to ALL 3 Liang Qiu instances!
     for lq_actor, target_anim, phase_s in (
         (lq_garden, anim_garden, 0.20),
-        (lq_pumps, anim_pumps, 0.60),
+        (lq_pumps,  anim_pumps,  0.60),
+        (lq_pod,    anim_garden, 1.35),
     ):
         lq_actor.modify()
         for skc in lq_actor.get_components_by_class(ue.SkeletalMeshComponent):
@@ -1842,78 +1853,93 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
                 skc.override_animation_data(target_anim, True, True, float(phase_s), 1.0)
         ue.log(f"[V40_C3_LQ] Updated {lq_actor.get_actor_label()} -> {sk_lq_jacket.get_name()} + {target_anim.get_name()}")
 
-    # 4. Spawn & attach V40_Nursery_Prop_LiangQiuClipboard at exact world transform matching cb_pos_local / cb_q_local!
-    lq_tr = lq_garden.get_actor_transform()
-    cb_local_tr = ue.Transform(V(*cb_pos_local), _q_to_ue(cb_q_local).rotator(), V(1.0, 1.0, 1.0))
-    cb_world_tr = ue.MathLibrary.compose_transforms(cb_local_tr, lq_tr)
-    cb_actor = ACTORS.spawn_actor_from_class(ue.StaticMeshActor, cb_world_tr.translation, cb_world_tr.rotation.rotator())
-    cb_actor.set_actor_label("V40_Nursery_Prop_LiangQiuClipboard")
-    cb_actor.tags = [ue.Name("V40_Nursery_Prop_LiangQiuClipboard"), ue.Name("V40_C3_Nursery")]
-    cb_actor.static_mesh_component.set_mobility(ue.ComponentMobility.MOVABLE)
-    cb_actor.static_mesh_component.set_static_mesh(sm_cb)
-    cb_actor.static_mesh_component.set_material(0, m_cb)
-    cb_actor.static_mesh_component.set_cast_shadow(False)
-    cb_actor.static_mesh_component.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
-    cb_actor.attach_to_actor(
-        lq_garden,
-        ue.Name(),
-        ue.AttachmentRule.KEEP_WORLD,
-        ue.AttachmentRule.KEEP_WORLD,
-        ue.AttachmentRule.KEEP_WORLD,
-        False,
-    )
+    # 3. HARD UE WORLD-SPACE HANDRAIL CLEARANCE ASSERTION for Cast_LiangQiu_Pumps vs Pumps East Rail (X=-351.5)!
+    #    Check BOTH actor bounding box X_min AND real hand/forearm socket world X against WellRailE (X=-351.5, Y in [-218..+38])!
+    RAIL_E_OUTER_X = -351.5
+    p_org, p_ext = lq_pumps.get_actor_bounds(False)
+    bounds_x_min = float(p_org.x - p_ext.x)
+    bounds_clr_cm = bounds_x_min - RAIL_E_OUTER_X
+    body_p = next(c for c in lq_pumps.get_components_by_class(ue.SkeletalMeshComponent) if c.get_name().lower() == "body")
+    arm_sock_clrs = {}
+    for bn in ("hand_l", "hand_r", "lowerarm_l", "lowerarm_r"):
+        if body_p.get_bone_index(bn) >= 0:
+            wt = body_p.get_socket_transform(bn, ue.RelativeTransformSpace.RTS_WORLD).translation
+            arm_sock_clrs[bn] = round(float(wt.x) - RAIL_E_OUTER_X, 2)
+    min_arm_clr_cm = min(arm_sock_clrs.values()) if arm_sock_clrs else bounds_clr_cm
+    min_rail_clr_cm = min(bounds_clr_cm, min_arm_clr_cm)
     ue.log(
-        f"[V40_C3_LQ] Attached V40_Nursery_Prop_LiangQiuClipboard at world=({cb_world_tr.translation.x:.1f},"
-        f"{cb_world_tr.translation.y:.1f},{cb_world_tr.translation.z:.1f})"
+        f"[V40_C3_LQ] PUMPS_RAIL_CLEARANCE_ASSERT: bounds_x_min={bounds_x_min:.1f} bounds_clr={bounds_clr_cm:.1f}cm "
+        f"arm_socks={arm_sock_clrs} min_clr={min_rail_clr_cm:.1f}cm (req >= 18.0cm)"
+    )
+    require(
+        min_rail_clr_cm >= 18.0,
+        f"Cast_LiangQiu_Pumps too close to Pumps East handrail! min_clr={min_rail_clr_cm:.1f}cm < 18.0cm",
     )
 
-    # 5. Balanced Portrait Lighting for Liang Qiu (Nursery Whale Mural + Tidal Pump Room, STRICTLY 0 new shadow casters!)
-    # Nursery Whale Mural: sculpted warm key + side-3/4 cool modeling fill & corneal catchlight (zero flat forehead wash!)
-    tune_light(mmap, "CinemaSpot_GardenMuralWarm", intensity=145.0, color_rgb=(1.0, 0.84, 0.66),
-               cast_shadow=False, spec_scale=0.12, source_radius=34.0)
-    spawn_point("V40_Nursery_LiangQiuFaceFill", (206.0, 152.0, 162.0), (0.80, 0.90, 1.0),
-                9.0, radius=240.0, src_rad=16.0, cast_shadow=False, spec_scale=0.60)
-    spawn_point("V40_Nursery_LiangQiuHairRim", (328.0, 252.0, 186.0), (0.72, 0.88, 1.0),
-                24.0, radius=220.0, src_rad=16.0, cast_shadow=False, spec_scale=0.18)
+    # 4. Warm Eye-Level (+11deg) Calibrated Softbox RectLight Portrait Lighting across ALL 3 Liang Qiu Locations (0 VSM!)
+    #    Calibrated specifically for UE 5.8 physically-based RectLight intensity at 125cm distance -> sculpted healthy East Asian
+    #    skin warmth matching Cen Yao compare_01 AFTER (ZERO overexposed chalk-white face, ZERO grey eye-socket shadows!).
+    # (A) Seventh Nursery Whale Mural (Cast_LiangQiu_Garden at (295, 224, 0), Yaw=115 deg -> facing (-0.42, -0.91))
+    tune_light(mmap_fresh, "CinemaSpot_GardenMuralWarm", intensity=85.0, color_rgb=(1.0, 0.85, 0.68),
+               cast_shadow=False, spec_scale=0.08, source_radius=44.0)
+    spawn_rect("V40_Nursery_LiangQiuFaceKey", (206.0, 118.0, 174.0), (295.0, 224.0, 150.0),
+               (1.0, 0.85, 0.70), 22.0, w=105.0, h=80.0, radius=320.0, cast_shadow=False, spec_scale=0.08)
+    spawn_rect("V40_Nursery_LiangQiuFaceFill", (358.0, 134.0, 168.0), (295.0, 224.0, 148.0),
+               (0.78, 0.88, 1.0), 10.0, w=90.0, h=70.0, radius=280.0, cast_shadow=False, spec_scale=0.06)
+    spawn_point("V40_Nursery_LiangQiuEyeCatch", (228.0, 142.0, 162.0), (0.94, 0.97, 1.0),
+                5.0, radius=185.0, src_rad=3.5, cast_shadow=False, spec_scale=0.65)
+    spawn_point("V40_Nursery_LiangQiuHairRim", (328.0, 252.0, 188.0), (0.74, 0.89, 1.0),
+                26.0, radius=220.0, src_rad=24.0, cast_shadow=False, spec_scale=0.16)
 
-    # Tidal Pump Room: eliminate shoulder/cheek hotspot, sculpted warm 3/4 portrait key + crisp cool back rim!
-    tune_light(mmap, "CC0_Spot_PumpsAmberKey", intensity=820.0, color_rgb=(1.0, 0.78, 0.54),
-               cast_shadow=False, spec_scale=0.10, source_radius=40.0)
-    tune_light(mmap, "V234_Pumps_DoorRake", intensity=1250.0,
-               cast_shadow=False, spec_scale=0.14)
-    spawn_point("V40_Nursery_LiangQiuPumpsKey", (-405.0, -118.0, 176.0), (1.0, 0.84, 0.66),
-                16.5, radius=280.0, src_rad=24.0, cast_shadow=False, spec_scale=0.35)
-    spawn_point("V40_Nursery_LiangQiuPumpsRim", (-295.0, 18.0, 184.0), (0.62, 0.86, 1.0),
-                28.0, radius=260.0, src_rad=22.0, cast_shadow=False, spec_scale=0.22)
+    # (B) Tidal Pump Room (Cast_LiangQiu_Pumps at (-292, -55, 0), Yaw=98 deg -> facing (-0.99, -0.14) West)
+    tune_light(mmap_fresh, "CC0_Spot_PumpsAmberKey", intensity=540.0, color_rgb=(1.0, 0.82, 0.62),
+               cast_shadow=False, spec_scale=0.08, source_radius=46.0)
+    tune_light(mmap_fresh, "V234_Pumps_DoorRake", intensity=860.0,
+               cast_shadow=False, spec_scale=0.10)
+    spawn_rect("V40_Nursery_LiangQiuPumpsKey", (-404.0, -124.0, 174.0), (-292.0, -55.0, 150.0),
+               (1.0, 0.85, 0.70), 28.0, w=110.0, h=85.0, radius=360.0, cast_shadow=False, spec_scale=0.08)
+    spawn_rect("V40_Nursery_LiangQiuPumpsFill", (-400.0, 18.0, 168.0), (-292.0, -55.0, 148.0),
+               (0.78, 0.88, 1.0), 13.0, w=95.0, h=75.0, radius=340.0, cast_shadow=False, spec_scale=0.06)
+    spawn_point("V40_Nursery_LiangQiuPumpsEye", (-378.0, -96.0, 162.0), (0.94, 0.97, 1.0),
+                6.0, radius=190.0, src_rad=3.5, cast_shadow=False, spec_scale=0.65)
+    spawn_point("V40_Nursery_LiangQiuPumpsRim", (-254.0, 12.0, 186.0), (0.66, 0.88, 1.0),
+                26.0, radius=260.0, src_rad=26.0, cast_shadow=False, spec_scale=0.18)
+
+    # (C) Escape Pod Bay (Cast_Pod_LiangQiu at (1395, 205, 0), Yaw=180 deg -> facing (0, -1) South)
+    spawn_rect("V40_Nursery_PodLiangQiuFaceKey", (1332.0, 92.0, 174.0), (1395.0, 205.0, 150.0),
+               (1.0, 0.85, 0.70), 24.0, w=105.0, h=80.0, radius=320.0, cast_shadow=False, spec_scale=0.08)
+    spawn_rect("V40_Nursery_PodLiangQiuFaceFill", (1458.0, 108.0, 168.0), (1395.0, 205.0, 148.0),
+               (0.78, 0.88, 1.0), 10.0, w=90.0, h=70.0, radius=280.0, cast_shadow=False, spec_scale=0.06)
+    spawn_point("V40_Nursery_PodLiangQiuEye", (1360.0, 122.0, 162.0), (0.94, 0.97, 1.0),
+                5.0, radius=185.0, src_rad=3.5, cast_shadow=False, spec_scale=0.65)
 
     return {
         "jacket": sk_lq_jacket.get_path_name(),
-        "clipboard_mesh": sm_cb.get_path_name(),
+        "clipboard_removed": True,
         "garden_anim": anim_garden.get_path_name(),
         "pumps_anim": anim_pumps.get_path_name(),
-        "pod_liangqiu_untouched": True,
+        "pod_anim": anim_garden.get_path_name(),
+        "pumps_loc": [-292.0, -55.0, 0.0],
+        "pumps_rail_clearance_cm": round(min_rail_clr_cm, 2),
+        "pumps_arm_sock_clearances_cm": arm_sock_clrs,
     }
 
 
 def main_liangqiu_only():
     """Fast 12s iteration entrypoint (AFTERTONE_LQ_ONLY=1) running ONLY Liang Qiu polish in L_Medical_Lower."""
-    tex_dir = f"{V40_DIR}/Textures"
     tex = {}
-    for stem in ("T_V40_Prop_LiangQiuClipboard_BC", "T_V40_Prop_LiangQiuClipboard_N", "T_V40_Prop_LiangQiuClipboard_R"):
-        p = RAW_TEX / f"{stem}.png"
-        tex[stem] = import_tex(p, tex_dir, is_normal=stem.endswith("_N"), is_linear=stem.endswith("_R"))
     require(LEVELS.load_level("/Game/Maps/L_Medical_Lower"), "Load L_Medical_Lower failed")
     for a in list(ACTORS.get_all_level_actors()):
         lbl = a.get_actor_label()
-        if lbl.startswith("V40_Nursery_LiangQiu") or lbl == "V40_Nursery_Prop_LiangQiuClipboard":
+        if lbl.startswith("V40_Nursery_LiangQiu") or lbl.startswith("V40_Nursery_PodLiangQiu") or lbl == "V40_Nursery_Prop_LiangQiuClipboard":
             ACTORS.destroy_actor(a)
     mmap = {a.get_actor_label(): a for a in ACTORS.get_all_level_actors()}
     res = upgrade_liangqiu_hero_polish(tex, mmap)
     require(LEVELS.save_current_level(), "Save L_Medical_Lower failed")
     require(LIB.save_directory(V40_DIR, only_if_is_dirty=False, recursive=True), f"Save directory {V40_DIR} failed")
-    # Reload L_Medical_Lower and HARD-ASSERT SkeletalMesh1 persisted SK_V40_LQ_WorkJacket!
+    # Reload L_Medical_Lower and HARD-ASSERT SkeletalMesh1 persisted SK_V40_LQ_WorkJacket on ALL 3 Liang Qiu actors!
     require(LEVELS.load_level("/Game/Maps/L_Medical_Lower"), "Reload L_Medical_Lower failed")
-    for chk_lbl in ("Cast_LiangQiu_Garden", "Cast_LiangQiu_Pumps"):
+    for chk_lbl in ("Cast_LiangQiu_Garden", "Cast_LiangQiu_Pumps", "Cast_Pod_LiangQiu"):
         ca = next(x for x in ACTORS.get_all_level_actors() if x.get_actor_label() == chk_lbl)
         csk = next(c for c in ca.get_components_by_class(ue.SkeletalMeshComponent) if c.get_name().lower() == "skeletalmesh1")
         cp = csk.get_skeletal_mesh_asset().get_path_name() if csk.get_skeletal_mesh_asset() else "None"

@@ -16,6 +16,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "MediaPlayer.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -4002,7 +4003,48 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 QAStage = 2;
                 QAStageTimer = 0.f;
             }
-            else if (QAStage == 2 && QAStageTimer >= 0.40f)
+            else if (QAStage == 2 && QAStageTimer >= 0.35f)
+            {
+                // Shot 14 (Blind-Spot Audit): Cen Yao left-side 3/4 macro verifying left hand vs bent left thigh/trousers & mattress!
+                FVector HandLPos(24.f, 38.f, 104.f);
+                for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+                {
+                    AActor* A = *It;
+                    if (!A) continue;
+                    const FString Nm = A->GetName();
+                    if (!Nm.Contains(TEXT("CenYao"), ESearchCase::IgnoreCase) && !A->ActorHasTag(TEXT("CenYao"))) continue;
+                    TArray<USkeletalMeshComponent*> SkComps;
+                    A->GetComponents<USkeletalMeshComponent>(SkComps);
+                    for (USkeletalMeshComponent* Sk : SkComps)
+                    {
+                        if (Sk && Sk->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE)
+                        {
+                            const FVector Cand = Sk->GetBoneLocation(FName(TEXT("hand_l")), EBoneSpaces::WorldSpace);
+                            if (Cand.Z > 40.f)
+                            {
+                                HandLPos = Cand;
+                                UE_LOG(LogTemp, Display, TEXT("[QA_CENYAO_HAND_L] hand_l=(%.1f,%.1f,%.1f)"), Cand.X, Cand.Y, Cand.Z);
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+                // Stand at foot-end left-front (22, 148, 92) -> EyeZ=164cm, completely clear of hinged canopy at X=+54.8!
+                if (Eyes) Eyes->SetFieldOfView(36.f);
+                QASetLockedCam(FVector(22.f, 148.f, 92.f), HandLPos);
+                HudWidget->ClearTransientBanners();
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 1.05f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("14_cenyao_left_hand_closeup"));
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 4 && QAStageTimer >= 0.35f)
             {
                 QAStage = 99;
                 UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Medical_Lower")));
@@ -4247,7 +4289,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                     }
                 }
                 bZoomInspect = true;
-                if (Eyes) Eyes->SetFieldOfView(30.f);
+                if (Eyes) Eyes->SetFieldOfView(34.f);
                 // Keep StandLoc.Z = 92cm (>= capsule half-height) so floor depenetration never shifts EyeZ after pitch calc!
                 QASetLockedCam(LqLoc + FVector(-46.f, -94.f, 92.f), Mid);
                 HudWidget->ClearTransientBanners();
@@ -4289,11 +4331,55 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             {
                 HudWidget->ClearTransientBanners();
                 QATakeShot(TEXT("10_pod_bay_hands_closeup"));
-                QAPass(TEXT("userfix_closeups=13 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6 pod_hands_closeup=1 liangqiu_closeups=3"));
                 QAStage = 24;
                 QAStageTimer = 0.f;
             }
             else if (QAStage == 24 && QAStageTimer >= 0.35f)
+            {
+                // Shot 15 (Blind-Spot Audit): Escape Pod Cast_Pod_LiangQiu unobstructed half-body & relaxed hands portrait!
+                AActor* PodLq = nullptr;
+                if (const int32* PLqIdx = M3CastTagToIndex.Find(FName(TEXT("Cast_Pod_LiangQiu"))))
+                {
+                    if (M3CastEntries.IsValidIndex(*PLqIdx))
+                    {
+                        PodLq = M3CastEntries[*PLqIdx].Actor.Get();
+                    }
+                }
+                if (!PodLq)
+                {
+                    for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+                    {
+                        if (*It && (*It)->ActorHasTag(TEXT("Cast_Pod_LiangQiu")))
+                        {
+                            PodLq = *It;
+                            break;
+                        }
+                    }
+                }
+                if (!PodLq)
+                {
+                    QAFail(TEXT("pod_liangqiu_missing"));
+                    return;
+                }
+                PodLq->SetActorHiddenInGame(false);
+                const FVector PodLqLoc = PodLq->GetActorLocation();
+                bZoomInspect = false;
+                if (Eyes) Eyes->SetFieldOfView(48.f);
+                // Unobstructed Pod Bay aisle vantage facing Cast_Pod_LiangQiu (Yaw=180, facing -Y)!
+                QASetLockedCam(PodLqLoc + FVector(-20.f, -148.f, 78.f), PodLqLoc + FVector(0.f, 0.f, 118.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 25;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 25 && QAStageTimer >= 1.15f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("15_pod_liangqiu_portrait_hands"));
+                QAPass(TEXT("userfix_closeups=15 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6 pod_hands_closeup=1 liangqiu_closeups=4 blindspot_closeups=2"));
+                QAStage = 26;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 26 && QAStageTimer >= 0.35f)
             {
                 bZoomInspect = false;
                 QAFinish();

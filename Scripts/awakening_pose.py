@@ -325,8 +325,8 @@ def build_pose(sk, anchors, t):
     r_palm_bed = anchors.get("right_palm_bed", add(anchors["pelvis_supine"], bed(-9.0, 25.0, -0.9)))
     l_palm_bed = anchors["left_palm_bed"]
     # v4.0 C3: Natural asymmetric post-cryo seated hand placement!
-    # Right palm settles softly closer in & slightly forward on the quilted mattress edge (gentle ~30 deg elbow bend, zero locked strut!).
-    r_palm_seat = add(anchors["right_palm_rim"], bed(f=8.5, r=-4.0, z=0.8))
+    # Right palm settles softly flat ON the quilted dark-slate mattress surface beside right thigh (0.0mm palm contact!)
+    r_palm_seat = add(anchors["right_palm_rim"], bed(f=8.5, r=-4.0, z=-1.1))
     # Left palm rests softly atop her bent left thigh with clean vertical clearance (ZERO fingertip-through-pants clipping!).
     l_hip_pt = pose.point("thigh_l")
     l_knee_pt = pose.point("calf_l")
@@ -352,13 +352,13 @@ def build_pose(sk, anchors, t):
         else:
             on_seat = smooth(t, 9.95, 12.10)
             bed_dir = unit(bed(0.97, -0.15, 0.02))
-            # Natural inward-relaxed resting hand on quilted mattress beside right thigh.
-            seat_dir = unit(bed(0.90, 0.34, -0.20))
+            # Natural soft palm rest flat against quilted slate mattress beside right thigh (zero stiff mid-air hover!)
+            seat_dir = unit(bed(0.92, 0.36, -0.05))
             target_dir = unit(mix(bed_dir, seat_dir, on_seat))
             supine_up = unit(bed(0.0, -0.44 * sign, 0.90))
             palm_up = unit(mix(UP, supine_up, supine_relax))
-            palm_up = unit(mix(palm_up, unit(bed(0.20, -0.10, 0.97)), on_seat))
-            contact_z = 3.65 + 0.85 * on_seat
+            palm_up = unit(mix(palm_up, unit(bed(0.06, -0.05, 0.997)), on_seat))
+            contact_z = 3.65 - 2.00 * on_seat
             pad_frac = 0.52 + 0.06 * on_seat
 
         pinky = p["pinky_01_" + side]
@@ -429,8 +429,8 @@ def build_pose(sk, anchors, t):
                     open_deg = seat_th * on_seat_hand + push_th * (push_hand + supine_relax * 0.35)
                 else:
                     if side == "r":
-                        # Soft gently curved resting fingers kissing the quilted mattress edge
-                        seat_open = (6.0 if i == 1 else 4.0 if i == 2 else 1.0) + relax_bias * (0.4 if i == 1 else 0.3)
+                        # Gently relaxed open fingers resting softly flat against the quilted mattress (zero stiff spider arch!)
+                        seat_open = (18.0 if i == 1 else 14.0 if i == 2 else 6.0) + relax_bias * (0.25 if i == 1 else 0.15)
                     else:
                         # Gently curled fingers resting naturally over her bent left thigh
                         seat_open = (2.0 if i == 1 else -1.5 if i == 2 else -2.5) + relax_bias * (0.3 if i == 1 else 0.2)

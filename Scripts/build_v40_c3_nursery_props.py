@@ -128,16 +128,16 @@ def build_cloth_whale_mesh(name: str = "SM_V40_Prop_ClothWhale"):
                 lp[uv_l].uv = (0.35, v_uv_center)
 
     for sgn in (-1.0, 1.0):
-        # Side pectoral flipper (softly swept back & down)
+        # Side pectoral flipper (softly swept back & hugged close along upper-mid flank so hands cradling belly have 0 fin clipping!)
         add_stuffed_fin(
             [
-                Vector((0.025, sgn * 0.044, -0.010)),
-                Vector((0.012, sgn * 0.068, -0.018)),
-                Vector((-0.004, sgn * 0.082, -0.022)),
-                Vector((-0.014, sgn * 0.086, -0.023)),
+                Vector((0.022, sgn * 0.044, 0.002)),
+                Vector((0.002, sgn * 0.058, 0.001)),
+                Vector((-0.020, sgn * 0.062, 0.003)),
+                Vector((-0.036, sgn * 0.058, 0.005)),
             ],
-            [0.018, 0.017, 0.012, 0.005],
-            [0.008, 0.007, 0.005, 0.0025],
+            [0.015, 0.014, 0.010, 0.004],
+            [0.007, 0.006, 0.0045, 0.002],
             v_uv_center=0.78,
         )
         # Forked tail fluke
@@ -180,8 +180,8 @@ def build_picture_book_mesh(name: str = "SM_V40_Prop_PictureBook"):
     bm = bmesh.new()
     uv_l = bm.loops.layers.uv.verify()
 
-    half_w = 0.126
-    half_h = 0.088
+    half_w = 0.108
+    half_h = 0.078
     n_x, n_y = 28, 12
 
     def page_z(u_norm: float) -> float:
