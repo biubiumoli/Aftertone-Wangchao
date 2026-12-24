@@ -63,6 +63,11 @@ public:
 private:
     void TryInitSteamBackend();
     void TryPushSteamAchievement(FName AchievementId);
+#if AFTERTONE_ENABLE_STEAMWORKS
+    void ScheduleSteamRetry();
+    void ClearSteamRetryTimer();
+    void HandleSteamRetryTimer();
+#endif
     bool ShouldPersistToDisk() const;
     static bool AtomicReplaceFile(const FString& TmpPath, const FString& TargetPath);
 
@@ -71,6 +76,12 @@ private:
     bool bSteamOnlineReady = false;
     bool bSteamQueryComplete = false;
     bool bSteamWriteInFlight = false;
+#if AFTERTONE_ENABLE_STEAMWORKS
+    bool bSteamQueryInFlight = false;
+    int32 SteamRetryAttempts = 0;
+    FTimerHandle SteamRetryTimerHandle;
+    static constexpr int32 MaxSteamRetryAttempts = 5;
+#endif
     bool bSuppressRemotePush = false;
     bool bLedgerDirty = false;
     TSet<FName> SteamSyncedIds;

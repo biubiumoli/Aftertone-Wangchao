@@ -1600,8 +1600,26 @@ void AAftertoneClinicCharacter::ResetTransientGamepadStates()
 {
     if (bVirtualCursorLeftDown)
     {
-        DispatchVirtualCursorClick(false);
+        if (!DispatchVirtualCursorClick(false) && FSlateApplication::IsInitialized())
+        {
+            FSlateApplication::Get().ReleaseAllPointerCapture();
+        }
         bVirtualCursorLeftDown = false;
+    }
+
+    APlayerController* PC = Cast<APlayerController>(GetController());
+    const float RawLT = PC ? PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) : 0.f;
+    const float RawRT = PC ? PC->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) : 0.f;
+    const bool bLTStillHeld = bGamepadLTDown || RawLT > 0.20f || (PC && PC->IsInputKeyDown(EKeys::Gamepad_LeftTrigger));
+    const bool bRTStillHeld = bGamepadRTDown || RawRT > 0.20f || (PC && PC->IsInputKeyDown(EKeys::Gamepad_RightTrigger));
+
+    if (bLTStillHeld)
+    {
+        bRequireLTNeutral = true;
+    }
+    if (bRTStillHeld)
+    {
+        bRequireRTNeutral = true;
     }
     if (bGamepadLTDown)
     {
@@ -1643,9 +1661,35 @@ void AAftertoneClinicCharacter::SetVirtualCursorNormPos(const FVector2D& NormPos
 
 bool AAftertoneClinicCharacter::DispatchVirtualCursorClick(bool bPressed)
 {
-    if (!FSlateApplication::IsInitialized()) return false;
+    if (!FSlateApplication::IsInitialized())
+    {
+        if (!bPressed) bVirtualCursorLeftDown = false;
+        return false;
+    }
     FVector2D ScreenPos = FVector2D::ZeroVector;
-    if (!ResolveVirtualCursorScreenPos(ScreenPos)) return false;
+    const bool bHasViewportPos = ResolveVirtualCursorScreenPos(ScreenPos);
+    if (!bHasViewportPos)
+    {
+        if (bPressed) return false;
+        bVirtualCursorLeftDown = false;
+        if (!LastVirtualCursorScreenPos.IsNearlyZero())
+        {
+            ScreenPos = LastVirtualCursorScreenPos;
+            bSuppressMouseDeviceSwitch = true;
+            const FPointerEvent ReleaseEvt(
+                0,
+                ScreenPos,
+                ScreenPos,
+                TSet<FKey>(),
+                EKeys::LeftMouseButton,
+                0.f,
+                FModifierKeysState());
+            FSlateApplication::Get().ProcessMouseButtonUpEvent(ReleaseEvt);
+            bSuppressMouseDeviceSwitch = false;
+        }
+        FSlateApplication::Get().ReleaseAllPointerCapture();
+        return true;
+    }
 
     bVirtualCursorLeftDown = bPressed;
     bSuppressMouseDeviceSwitch = true;
@@ -2277,6 +2321,7 @@ void AAftertoneClinicCharacter::HandleGamepadButtonPressed(const FKey& Key)
     }
     if (Key == EKeys::Gamepad_LeftTrigger) // LT
     {
+        if (bRequireLTNeutral) return;
         bGamepadLTDown = true;
         if (Story && Story->IsVoiceprintOpen())
         {
@@ -2289,6 +2334,7 @@ void AAftertoneClinicCharacter::HandleGamepadButtonPressed(const FKey& Key)
     }
     if (Key == EKeys::Gamepad_RightTrigger) // RT
     {
+        if (bRequireRTNeutral) return;
         bGamepadRTDown = true;
         if (Story && Story->IsVoiceprintOpen())
         {
@@ -2449,12 +2495,14 @@ void AAftertoneClinicCharacter::HandleGamepadButtonReleased(const FKey& Key)
     if (Key == EKeys::Gamepad_LeftTrigger) // LT
     {
         bGamepadLTDown = false;
+        bRequireLTNeutral = false;
         InspectOff();
         return;
     }
     if (Key == EKeys::Gamepad_RightTrigger) // RT
     {
         bGamepadRTDown = false;
+        bRequireRTNeutral = false;
         HandleLeftMouseReleased();
         return;
     }
@@ -2472,6 +2520,14 @@ void AAftertoneClinicCharacter::UpdateGamepadSystems(float DeltaSeconds)
     const float RawRY = bQAOverrideGamepadSticks ? QAGamepadRightStick.Y : PC->GetInputAnalogKeyState(EKeys::Gamepad_RightY);
     const float RawLT = PC ? PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) : 0.f;
     const float RawRT = PC ? PC->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) : 0.f;
+    if (bRequireLTNeutral && RawLT <= 0.15f && (!PC || !PC->IsInputKeyDown(EKeys::Gamepad_LeftTrigger)))
+    {
+        bRequireLTNeutral = false;
+    }
+    if (bRequireRTNeutral && RawRT <= 0.15f && (!PC || !PC->IsInputKeyDown(EKeys::Gamepad_RightTrigger)))
+    {
+        bRequireRTNeutral = false;
+    }
 
     auto ApplyRadialDeadzone = [](float X, float Y, float Deadzone) -> FVector2D
     {
@@ -2485,7 +2541,9 @@ void AAftertoneClinicCharacter::UpdateGamepadSystems(float DeltaSeconds)
     const FVector2D LeftStick = ApplyRadialDeadzone(RawLX, RawLY, 0.15f);
     const FVector2D RightStick = ApplyRadialDeadzone(RawRX, RawRY, 0.16f);
 
-    if (!LeftStick.IsNearlyZero() || !RightStick.IsNearlyZero() || RawLT > 0.25f || RawRT > 0.25f)
+    if (!LeftStick.IsNearlyZero() || !RightStick.IsNearlyZero()
+        || (!bRequireLTNeutral && RawLT > 0.25f)
+        || (!bRequireRTNeutral && RawRT > 0.25f))
     {
         SetActiveInputDevice(EAftertoneInputDevice::Gamepad);
     }
@@ -2517,12 +2575,12 @@ void AAftertoneClinicCharacter::UpdateGamepadSystems(float DeltaSeconds)
                 Story->VoiceprintShiftOffset(RightStick.X * 190.f * Dt, true);
                 NotifyVoiceprintWheelScrub();
             }
-            else if (bGamepadLTDown || RawLT > 0.35f)
+            else if (!bRequireLTNeutral && (bGamepadLTDown || RawLT > 0.35f))
             {
                 Story->VoiceprintShiftOffset(-75.f * Dt, true);
                 NotifyVoiceprintWheelScrub();
             }
-            else if (bGamepadRTDown || RawRT > 0.35f)
+            else if (!bRequireRTNeutral && (bGamepadRTDown || RawRT > 0.35f))
             {
                 Story->VoiceprintShiftOffset(+75.f * Dt, true);
                 NotifyVoiceprintWheelScrub();
@@ -2541,7 +2599,7 @@ void AAftertoneClinicCharacter::UpdateGamepadSystems(float DeltaSeconds)
         }
         if (ActiveInspectProp == EAftertoneInspectProp::CopperSeal)
         {
-            if (bGamepadRTDown || RawRT > 0.35f)
+            if (!bRequireRTNeutral && (bGamepadRTDown || RawRT > 0.35f))
             {
                 ApplyCopperRubDelta(Dt * 0.52f);
             }

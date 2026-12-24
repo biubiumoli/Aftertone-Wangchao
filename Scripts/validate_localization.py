@@ -439,25 +439,57 @@ def validate_steam_achievements_parity(en_table: dict):
             if CJK_RE.search(vi['en_name']) or CJK_RE.search(vi['en_desc']):
                 errors.append(f"{aid}: CJK leak inside VDF english field")
 
-    # Validate Config/Steam/SteamEngine.ini.template (16 exact Achievement_0..15_Id mappings + zero bogus SteamNetDriver!)
+    # Validate Config/Steam/SteamEngine.ini.template strictly by [OnlineSubsystemSteam] section:
+    #   - Reject legacy NetDriverDefinitions / SteamNetDriver in active config lines
+    #   - Reject out-of-section Achievement_N_Id or duplicate indices
+    #   - Require exact 16/16 Achievement_0_Id..Achievement_15_Id parity inside [OnlineSubsystemSteam]
     if not os.path.exists(STEAM_INI_TEMPLATE):
         errors.append(f"Missing SteamEngine.ini.template: {STEAM_INI_TEMPLATE}")
     else:
         ini_raw = open(STEAM_INI_TEMPLATE, 'r', encoding='utf-8').read()
-        if 'NetConnectionClassName="OnlineSubsystemSteam.SteamNetDriver"' in ini_raw:
-            errors.append("SteamEngine.ini.template contains invalid NetConnectionClassName=\"OnlineSubsystemSteam.SteamNetDriver\"")
-        if '[OnlineSubsystemSteam]' not in ini_raw:
-            errors.append("SteamEngine.ini.template missing [OnlineSubsystemSteam] section")
+        cur_section = None
+        has_oss_steam_section = False
         ini_map = {}
-        for m in re.finditer(r'^\s*Achievement_(\d+)_Id\s*=\s*([A-Z0-9_]+)\s*$', ini_raw, re.M):
-            ini_map[int(m.group(1))] = m.group(2)
+        ach_re = re.compile(r'^Achievement_(\d+)_Id\s*=\s*([A-Z0-9_]+)$')
+        for lineno, raw_line in enumerate(ini_raw.splitlines(), 1):
+            line = raw_line.strip()
+            if not line or line.startswith(';') or line.startswith('#'):
+                continue
+            if 'NetDriverDefinitions' in line:
+                errors.append(f"SteamEngine.ini.template:{lineno} contains forbidden legacy NetDriverDefinitions")
+            if 'SteamNetDriver' in line:
+                errors.append(f"SteamEngine.ini.template:{lineno} contains forbidden SteamNetDriver reference")
+            if line.startswith('[') and line.endswith(']'):
+                cur_section = line[1:-1].strip()
+                if cur_section == 'OnlineSubsystemSteam':
+                    has_oss_steam_section = True
+                continue
+            m = ach_re.match(line)
+            if m:
+                idx = int(m.group(1))
+                aid = m.group(2)
+                if cur_section != 'OnlineSubsystemSteam':
+                    errors.append(
+                        f"SteamEngine.ini.template:{lineno} Achievement_{idx}_Id={aid} placed outside [OnlineSubsystemSteam] (in [{cur_section}])"
+                    )
+                elif idx in ini_map:
+                    errors.append(
+                        f"SteamEngine.ini.template:{lineno} duplicate Achievement_{idx}_Id (prev={ini_map[idx]!r}, dup={aid!r})"
+                    )
+                else:
+                    ini_map[idx] = aid
+            elif line.startswith('Achievement_'):
+                errors.append(f"SteamEngine.ini.template:{lineno} malformed Achievement entry: {line!r}")
+
+        if not has_oss_steam_section:
+            errors.append("SteamEngine.ini.template missing [OnlineSubsystemSteam] section")
         if len(ini_map) != len(cpp_items):
-            errors.append(f"SteamEngine.ini.template has {len(ini_map)} Achievement_N_Id entries (expected {len(cpp_items)})")
+            errors.append(f"SteamEngine.ini.template [OnlineSubsystemSteam] has {len(ini_map)} Achievement_N_Id entries (expected {len(cpp_items)})")
         else:
             for idx, ci in enumerate(cpp_items):
                 got = ini_map.get(idx)
                 if got != ci['id']:
-                    errors.append(f"SteamEngine.ini.template Achievement_{idx}_Id={got!r} != C++ {ci['id']!r}")
+                    errors.append(f"SteamEngine.ini.template [OnlineSubsystemSteam] Achievement_{idx}_Id={got!r} != C++ {ci['id']!r}")
 
     # Validate Config/Steam/STEAM_RELEASE_CHECKLIST.md exists and documents all 4 Auto-Cloud save files
     if not os.path.exists(STEAM_CHECKLIST):

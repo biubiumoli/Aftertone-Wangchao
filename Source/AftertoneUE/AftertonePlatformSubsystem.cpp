@@ -22,6 +22,8 @@
 #endif
 
 #if AFTERTONE_ENABLE_STEAMWORKS
+#include "Engine/GameInstance.h"
+#include "TimerManager.h"
 #include "OnlineSubsystem.h"
 #include "OnlineSubsystemTypes.h"
 #include "Interfaces/OnlineAchievementsInterface.h"
@@ -156,6 +158,11 @@ void UAftertonePlatformSubsystem::Initialize(FSubsystemCollectionBase& Collectio
     bSteamOnlineReady = false;
     bSteamQueryComplete = false;
     bSteamWriteInFlight = false;
+#if AFTERTONE_ENABLE_STEAMWORKS
+    bSteamQueryInFlight = false;
+    SteamRetryAttempts = 0;
+    ClearSteamRetryTimer();
+#endif
     bSuppressRemotePush = false;
     bLedgerDirty = false;
     SteamSyncedIds.Empty();
@@ -166,6 +173,11 @@ void UAftertonePlatformSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 
 void UAftertonePlatformSubsystem::Deinitialize()
 {
+#if AFTERTONE_ENABLE_STEAMWORKS
+    ClearSteamRetryTimer();
+    bSteamQueryInFlight = false;
+    SteamRetryAttempts = 0;
+#endif
     FlushPendingLedgerSave();
     OnAchievementUnlocked.Clear();
     bSteamOnlineReady = false;
@@ -223,9 +235,64 @@ TArray<FString> UAftertonePlatformSubsystem::GetCloudSaveFiles()
     };
 }
 
+#if AFTERTONE_ENABLE_STEAMWORKS
+void UAftertonePlatformSubsystem::ClearSteamRetryTimer()
+{
+    if (UGameInstance* GI = GetGameInstance())
+    {
+        GI->GetTimerManager().ClearTimer(SteamRetryTimerHandle);
+    }
+}
+
+void UAftertonePlatformSubsystem::ScheduleSteamRetry()
+{
+    if (ShouldSuppressRemotePush() || bSteamQueryInFlight || bSteamWriteInFlight)
+    {
+        return;
+    }
+    if (SteamRetryAttempts >= MaxSteamRetryAttempts)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[AftertonePlatform] Steam retry budget exhausted (%d/%d); staying on LocalLedger."), SteamRetryAttempts, MaxSteamRetryAttempts);
+        return;
+    }
+    UGameInstance* GI = GetGameInstance();
+    if (!GI) return;
+    FTimerManager& TM = GI->GetTimerManager();
+    if (TM.IsTimerActive(SteamRetryTimerHandle))
+    {
+        return; // Single-flight guard: only one retry timer in flight at any time
+    }
+    static constexpr float BackoffSec[MaxSteamRetryAttempts] = { 3.f, 10.f, 30.f, 30.f, 30.f };
+    const float Delay = BackoffSec[FMath::Clamp(SteamRetryAttempts, 0, MaxSteamRetryAttempts - 1)];
+    ++SteamRetryAttempts;
+    UE_LOG(LogTemp, Display, TEXT("[AftertonePlatform] Scheduling Steam retry %d/%d in %.0fs."), SteamRetryAttempts, MaxSteamRetryAttempts, Delay);
+    TM.SetTimer(SteamRetryTimerHandle, this, &UAftertonePlatformSubsystem::HandleSteamRetryTimer, Delay, false);
+}
+
+void UAftertonePlatformSubsystem::HandleSteamRetryTimer()
+{
+    if (ShouldSuppressRemotePush() || bSteamQueryInFlight || bSteamWriteInFlight)
+    {
+        return;
+    }
+    if (!bSteamOnlineReady || !bSteamQueryComplete)
+    {
+        TryInitSteamBackend();
+    }
+    else if (PendingSteamPushIds.Num() > 0)
+    {
+        SyncPendingAchievementsToSteam();
+    }
+}
+#endif
+
 void UAftertonePlatformSubsystem::TryInitSteamBackend()
 {
 #if AFTERTONE_ENABLE_STEAMWORKS
+    if (bSteamQueryInFlight || bSteamWriteInFlight)
+    {
+        return;
+    }
     // Never call SteamAPI_RestartAppIfNecessary(); gracefully fall back to LocalLedger if Steam client is offline.
     IOnlineSubsystem* OSS = IOnlineSubsystem::Get(STEAM_SUBSYSTEM);
     if (OSS && OSS->GetAchievementsInterface().IsValid() && OSS->GetIdentityInterface().IsValid())
@@ -234,6 +301,7 @@ void UAftertonePlatformSubsystem::TryInitSteamBackend()
         if (UserId.IsValid())
         {
             bSteamOnlineReady = true;
+            bSteamQueryInFlight = true;
             UE_LOG(LogTemp, Display, TEXT("[AftertonePlatform] Steamworks OnlineSubsystem active (user=%s); querying remote achievements."), *UserId->ToDebugString());
 
             // Async query remote state before any backfill writes (required by UE FOnlineAchievementsSteam!)
@@ -244,12 +312,16 @@ void UAftertonePlatformSubsystem::TryInitSteamBackend()
                 {
                     if (!WeakSelf.IsValid()) return;
                     UAftertonePlatformSubsystem* Self = WeakSelf.Get();
+                    Self->bSteamQueryInFlight = false;
                     Self->bSteamQueryComplete = bSuccess;
                     if (!bSuccess)
                     {
-                        UE_LOG(LogTemp, Warning, TEXT("[AftertonePlatform] Steam QueryAchievements failed; keeping local ledger & pending backfill."));
+                        UE_LOG(LogTemp, Warning, TEXT("[AftertonePlatform] Steam QueryAchievements failed; keeping local ledger & scheduling backoff retry."));
+                        Self->ScheduleSteamRetry();
                         return;
                     }
+                    Self->SteamRetryAttempts = 0;
+                    Self->ClearSteamRetryTimer();
 
                     IOnlineSubsystem* CurOSS = IOnlineSubsystem::Get(STEAM_SUBSYSTEM);
                     if (CurOSS && CurOSS->GetAchievementsInterface().IsValid())
@@ -278,20 +350,24 @@ void UAftertonePlatformSubsystem::TryInitSteamBackend()
                         }
                     }
 
-                    // Queue any locally unlocked achievements missing on Steam for backfill sync!
-                    for (const TPair<FName, FString>& Pair : Self->UnlockedTimestampsUtc)
+                    // Queue any locally unlocked achievements missing on Steam for backfill sync (guarded by ShouldSuppressRemotePush!)
+                    if (!Self->ShouldSuppressRemotePush())
                     {
-                        if (!Self->SteamSyncedIds.Contains(Pair.Key))
+                        for (const TPair<FName, FString>& Pair : Self->UnlockedTimestampsUtc)
                         {
-                            Self->PendingSteamPushIds.Add(Pair.Key);
+                            if (!Self->SteamSyncedIds.Contains(Pair.Key))
+                            {
+                                Self->PendingSteamPushIds.Add(Pair.Key);
+                            }
                         }
+                        Self->SyncPendingAchievementsToSteam();
                     }
-                    Self->SyncPendingAchievementsToSteam();
                 }));
             return;
         }
     }
-    UE_LOG(LogTemp, Display, TEXT("[AftertonePlatform] Steamworks compiled in but Steam session unavailable; using LocalLedger fallback."));
+    UE_LOG(LogTemp, Display, TEXT("[AftertonePlatform] Steamworks compiled in but Steam session unavailable; using LocalLedger fallback and scheduling retry."));
+    ScheduleSteamRetry();
 #else
     bSteamOnlineReady = false;
 #endif
@@ -300,22 +376,30 @@ void UAftertonePlatformSubsystem::TryInitSteamBackend()
 void UAftertonePlatformSubsystem::SyncPendingAchievementsToSteam()
 {
 #if AFTERTONE_ENABLE_STEAMWORKS
-    if (!bSteamOnlineReady || !bSteamQueryComplete || bSteamWriteInFlight || PendingSteamPushIds.Num() == 0)
+    if (ShouldSuppressRemotePush())
     {
         return;
     }
-    if (ShouldSuppressRemotePush())
+    if (!bSteamOnlineReady || !bSteamQueryComplete)
+    {
+        if (PendingSteamPushIds.Num() > 0)
+        {
+            ScheduleSteamRetry();
+        }
+        return;
+    }
+    if (bSteamWriteInFlight || PendingSteamPushIds.Num() == 0)
     {
         return;
     }
 
     IOnlineSubsystem* OSS = IOnlineSubsystem::Get(STEAM_SUBSYSTEM);
-    if (!OSS) return;
+    if (!OSS) { ScheduleSteamRetry(); return; }
     IOnlineIdentityPtr Identity = OSS->GetIdentityInterface();
     IOnlineAchievementsPtr Achievements = OSS->GetAchievementsInterface();
-    if (!Identity.IsValid() || !Achievements.IsValid()) return;
+    if (!Identity.IsValid() || !Achievements.IsValid()) { ScheduleSteamRetry(); return; }
     const FUniqueNetIdPtr UserId = Identity->GetUniquePlayerId(0);
-    if (!UserId.IsValid()) return;
+    if (!UserId.IsValid()) { ScheduleSteamRetry(); return; }
 
     TArray<FName> BatchIds = PendingSteamPushIds.Array();
     FOnlineAchievementsWriteRef WriteObj = MakeShared<FOnlineAchievementsWrite>();
@@ -336,19 +420,22 @@ void UAftertonePlatformSubsystem::SyncPendingAchievementsToSteam()
             Self->bSteamWriteInFlight = false;
             if (bWasSuccessful)
             {
+                Self->SteamRetryAttempts = 0;
+                Self->ClearSteamRetryTimer();
                 for (const FName& Aid : BatchIds)
                 {
                     Self->SteamSyncedIds.Add(Aid);
                     Self->PendingSteamPushIds.Remove(Aid);
                 }
-                if (Self->PendingSteamPushIds.Num() > 0)
+                if (Self->PendingSteamPushIds.Num() > 0 && !Self->ShouldSuppressRemotePush())
                 {
                     Self->SyncPendingAchievementsToSteam();
                 }
             }
             else
             {
-                UE_LOG(LogTemp, Warning, TEXT("[AftertonePlatform] Steam WriteAchievements failed for %d pending achievements; retained for retry."), BatchIds.Num());
+                UE_LOG(LogTemp, Warning, TEXT("[AftertonePlatform] Steam WriteAchievements failed for %d pending achievements; scheduling backoff retry."), BatchIds.Num());
+                Self->ScheduleSteamRetry();
             }
         }));
 #endif

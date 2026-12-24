@@ -4011,10 +4011,41 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         if (bIsMedicalLowerLevel)
         {
-            if (QAStage == 0 && QAStageTimer >= 0.55f)
+            // Capture Shot 13 (Cast_LiangQiu_Pumps) FIRST while bRescued && !bResonance && !bBoarded is naturally true!
+            if (QAStage == 0 && QAStageTimer >= 0.45f)
             {
                 bLockFovForABCapture = true;
                 bMinimalHud = true;
+                Story->EnsureStandaloneMedicalDefaults();
+                Story->SetFlag(TEXT("rescuedLiang"));
+                Story->DismissDialogue(true);
+                RefreshM3CastVisibility();
+                if (bFlashlightOn) HandleToggleFlashlight();
+                const int32* LpIdx = M3CastTagToIndex.Find(FName(TEXT("Cast_LiangQiu_Pumps")));
+                AActor* Lp = (LpIdx && M3CastEntries.IsValidIndex(*LpIdx)) ? M3CastEntries[*LpIdx].Actor.Get() : nullptr;
+                if (!Lp)
+                {
+                    QAFail(TEXT("liangqiu_pumps_missing"));
+                    return;
+                }
+                const FVector LpLoc = Lp->GetActorLocation();
+                bZoomInspect = false;
+                if (Eyes) Eyes->SetFieldOfView(46.f);
+                // Stand at (-430,+82,78) -> EyeZ=150cm, completely clear of Interact_Winch (Y<=+38), facing LiangQiu in Pumps!
+                QASetLockedCam(LpLoc + FVector(-105.f, 127.f, 78.f), LpLoc + FVector(0.f, 0.f, 124.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 100;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 100 && QAStageTimer >= 1.15f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("13_liangqiu_pumps_portrait"));
+                QAStage = 101;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 101 && QAStageTimer >= 0.30f)
+            {
                 Story->SetFlag(TEXT("resonance"));
                 Story->SetFlag(TEXT("nursery"));
                 Story->SetFlag(TEXT("liangRescued"));
@@ -4155,6 +4186,83 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 16 && QAStageTimer >= 0.35f)
             {
+                // Shot 11: Liang Qiu (Cast_LiangQiu_Garden) locked half-body portrait beside Whale Mural (face lighting + cardigan + pose!)
+                Story->SetFlag(TEXT("rescuedLiang"));
+                RefreshM3CastVisibility();
+                const int32* LqIdx = M3CastTagToIndex.Find(FName(TEXT("Cast_LiangQiu_Garden")));
+                AActor* Lq = (LqIdx && M3CastEntries.IsValidIndex(*LqIdx)) ? M3CastEntries[*LqIdx].Actor.Get() : nullptr;
+                if (!Lq)
+                {
+                    QAFail(TEXT("liangqiu_garden_missing"));
+                    return;
+                }
+                Lq->SetActorHiddenInGame(false);
+                TArray<AActor*> LqAtt;
+                Lq->GetAttachedActors(LqAtt);
+                for (AActor* Child : LqAtt) { if (Child) Child->SetActorHiddenInGame(false); }
+                const FVector LqLoc = Lq->GetActorLocation();
+                bZoomInspect = false;
+                if (Eyes) Eyes->SetFieldOfView(46.f);
+                // Locked full head-to-hip portrait directly facing LiangQiu (EyeZ = StandLoc.Z + 72 = 150cm, crown=168cm!)
+                QASetLockedCam(LqLoc + FVector(-74.f, -152.f, 78.f), LqLoc + FVector(0.f, 0.f, 126.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 17;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 17 && QAStageTimer >= 1.20f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("11_liangqiu_garden_portrait"));
+                QAStage = 18;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 18 && QAStageTimer >= 0.35f)
+            {
+                // Shot 12: Liang Qiu Garden 1:1 telephoto hands & clipboard close-up (live MetaHuman hand_l/hand_r midpoint!)
+                const int32* LqIdx = M3CastTagToIndex.Find(FName(TEXT("Cast_LiangQiu_Garden")));
+                AActor* Lq = (LqIdx && M3CastEntries.IsValidIndex(*LqIdx)) ? M3CastEntries[*LqIdx].Actor.Get() : nullptr;
+                const FVector LqLoc = Lq ? Lq->GetActorLocation() : FVector(295.f, 224.f, 0.f);
+                FVector Mid = LqLoc + FVector(-8.f, -18.f, 102.f);
+                if (Lq)
+                {
+                    TArray<USkeletalMeshComponent*> SkComps;
+                    Lq->GetComponents<USkeletalMeshComponent>(SkComps);
+                    for (USkeletalMeshComponent* Sk : SkComps)
+                    {
+                        if (!Sk) continue;
+                        const int32 BiL = Sk->GetBoneIndex(FName(TEXT("hand_l")));
+                        const int32 BiR = Sk->GetBoneIndex(FName(TEXT("hand_r")));
+                        if (BiL != INDEX_NONE && BiR != INDEX_NONE)
+                        {
+                            const FVector HL = Sk->GetBoneLocation(FName(TEXT("hand_l")), EBoneSpaces::WorldSpace);
+                            const FVector HR = Sk->GetBoneLocation(FName(TEXT("hand_r")), EBoneSpaces::WorldSpace);
+                            if (HL.Z > 40.f && HR.Z > 40.f)
+                            {
+                                Mid = 0.5f * (HL + HR);
+                                UE_LOG(LogTemp, Display, TEXT("[QA_LQ_HANDS] HL=(%.1f,%.1f,%.1f) HR=(%.1f,%.1f,%.1f) Mid=(%.1f,%.1f,%.1f)"),
+                                    HL.X, HL.Y, HL.Z, HR.X, HR.Y, HR.Z, Mid.X, Mid.Y, Mid.Z);
+                                break;
+                            }
+                        }
+                    }
+                }
+                bZoomInspect = true;
+                if (Eyes) Eyes->SetFieldOfView(30.f);
+                // Keep StandLoc.Z = 92cm (>= capsule half-height) so floor depenetration never shifts EyeZ after pitch calc!
+                QASetLockedCam(LqLoc + FVector(-46.f, -94.f, 92.f), Mid);
+                HudWidget->ClearTransientBanners();
+                QAStage = 19;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 19 && QAStageTimer >= 1.15f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("12_liangqiu_garden_hands"));
+                QAStage = 22;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 22 && QAStageTimer >= 0.35f)
+            {
                 // Shot 10: Unobstructed Escape Pod Bay seated hands 1:1 close-up (verify 0.0mm palm-on-thigh contact!)
                 Story->SetBoardedMode(TEXT("six"));
                 Story->SetFlag(TEXT("boarded"));
@@ -4174,18 +4282,18 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 if (Eyes) Eyes->SetFieldOfView(48.f);
                 QASetLockedCam(FVector(1200.f, 12.f, 92.f), FVector(1285.f, -162.f, 54.f));
                 HudWidget->ClearTransientBanners();
-                QAStage = 17;
+                QAStage = 23;
                 QAStageTimer = 0.f;
             }
-            else if (QAStage == 17 && QAStageTimer >= 1.15f)
+            else if (QAStage == 23 && QAStageTimer >= 1.15f)
             {
                 HudWidget->ClearTransientBanners();
                 QATakeShot(TEXT("10_pod_bay_hands_closeup"));
-                QAPass(TEXT("userfix_closeups=10 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6 pod_hands_closeup=1"));
-                QAStage = 18;
+                QAPass(TEXT("userfix_closeups=13 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6 pod_hands_closeup=1 liangqiu_closeups=3"));
+                QAStage = 24;
                 QAStageTimer = 0.f;
             }
-            else if (QAStage == 18 && QAStageTimer >= 0.35f)
+            else if (QAStage == 24 && QAStageTimer >= 0.35f)
             {
                 bZoomInspect = false;
                 QAFinish();
@@ -4839,19 +4947,28 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             bLockFovForABCapture = false;
             bMinimalHud = false;
 
-            // 1. Verify exact requested viewport resolution (e.g. 1280x800 Steam Deck or 1600x900 Desktop)
+            // 1. Strictly require valid -ResX / -ResY CLI flags AND real matching viewport size (never silently skip!)
             int32 ReqW = 0, ReqH = 0;
-            FParse::Value(FCommandLine::Get(), TEXT("ResX="), ReqW);
-            FParse::Value(FCommandLine::Get(), TEXT("ResY="), ReqH);
-            if (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport && ReqW > 0 && ReqH > 0)
+            const bool bHasReqW = FParse::Value(FCommandLine::Get(), TEXT("ResX="), ReqW);
+            const bool bHasReqH = FParse::Value(FCommandLine::Get(), TEXT("ResY="), ReqH);
+            if (!bHasReqW || !bHasReqH || ReqW <= 0 || ReqH <= 0)
             {
-                const FIntPoint ActualSz = GEngine->GameViewport->Viewport->GetSizeXY();
-                if (ActualSz.X != ReqW || ActualSz.Y != ReqH)
+                CleanupC4Temp();
+                QAFail(FString::Printf(TEXT("c4_invalid_or_missing_cli_res_req=%dx%d"), ReqW, ReqH));
+                return;
+            }
+            FViewport* ActiveVp = (GEngine && GEngine->GameViewport) ? GEngine->GameViewport->Viewport : nullptr;
+            const FIntPoint ActualSz = ActiveVp ? ActiveVp->GetSizeXY() : FIntPoint::ZeroValue;
+            if (!ActiveVp || ActualSz.X != ReqW || ActualSz.Y != ReqH)
+            {
+                if (QAStageTimer < 4.0f)
                 {
-                    CleanupC4Temp();
-                    QAFail(FString::Printf(TEXT("c4_viewport_res_mismatch_got=%dx%d_req=%dx%d"), ActualSz.X, ActualSz.Y, ReqW, ReqH));
-                    return;
+                    return; // Wait briefly for initial viewport resize to settle before failing hard
                 }
+                CleanupC4Temp();
+                QAFail(FString::Printf(TEXT("c4_viewport_res_mismatch_got=%dx%d_req=%dx%d_vp=%d"),
+                    ActualSz.X, ActualSz.Y, ReqW, ReqH, ActiveVp ? 1 : 0));
+                return;
             }
 
             // 2. Verify Steamworks isolation, QA remote push guard & Auto-Cloud 4-file contract

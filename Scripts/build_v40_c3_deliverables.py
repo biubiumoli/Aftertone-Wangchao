@@ -306,6 +306,79 @@ def build_hands_macro_grid(raw_dir: Path, prefix: str, out_path: Path, build_lab
     print(f"[HANDS_GRID] Wrote {out_path} ({canvas.size[0]}x{canvas.size[1]}, 6/6 kids = 12/12 hands)")
 
 
+def build_liangqiu_deliverables(before_dir: Path, after_dir: Path, after_prefix: str, out_dir: Path, build_label: str = "Shipping ship=1"):
+    """Assemble mandatory Liang Qiu 1:1 locked-camera deliverables:
+      - 06_liangqiu_before_after.png: 2x2 locked-camera Before vs After (Nursery Whale Mural + Tidal Pump Room)
+      - 07_liangqiu_hands_closeup.png: 1:1 telephoto MetaHuman hands & Seventh Nursery height-checkup clipboard close-up
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    f_hdr = load_font(28)
+    f_sub = load_font(19)
+    f_cap = load_font(21)
+    f_badge = load_font(20)
+
+    # 1. 06_liangqiu_before_after.png (2x2 locked-camera Before vs After)
+    rows = [
+        (
+            before_dir / "lq_before_11_liangqiu_garden_portrait.png",
+            after_dir / f"{after_prefix}11_liangqiu_garden_portrait.png",
+            "Row 1 · 第七苗圃白鲸壁画旁（Cast_LiangQiu_Garden）— 柔和三点光影 + 零锁骨/喉部穿模 + 双手持身高复核记录板",
+        ),
+        (
+            before_dir / "lq_before_13_liangqiu_pumps_portrait.png",
+            after_dir / f"{after_prefix}13_liangqiu_pumps_portrait.png",
+            "Row 2 · 潮汐泵房获救后（Cast_LiangQiu_Pumps）— 抑制过曝冷暖平衡人像光 + 零领口穿模 + 非对称松弛呼吸站姿",
+        ),
+    ]
+    cw, ch = 1200, 675
+    gap = 16
+    hdr_h = 84
+    row_cap_h = 40
+    canvas = Image.new("RGB", (cw * 2 + gap * 3, hdr_h + len(rows) * (ch + row_cap_h + gap) + gap), (11, 15, 20))
+    draw = ImageDraw.Draw(canvas)
+    draw.text((gap + 4, 12), f"梁秋（BP_V22_LiangQiu）同机位 Before vs After 全方位精修总验图（{build_label}）", fill=(242, 247, 250), font=f_hdr)
+    draw.text((gap + 4, 48), "左列：精修前锁机位基线（领口锁骨穿模 + 喉部灰边 + 僵硬悬空双手 + 泵房高光过曝）  |  右列：精修后实机（0 VSM 溢出）", fill=(158, 186, 200), font=f_sub)
+
+    for ri, (p_b, p_a, row_title) in enumerate(rows):
+        if not p_b.is_file():
+            raise FileNotFoundError(f"Missing Liang Qiu Before shot: {p_b}")
+        if not p_a.is_file():
+            raise FileNotFoundError(f"Missing Liang Qiu After shot: {p_a}")
+        im_b = Image.open(p_b).convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
+        im_a = Image.open(p_a).convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
+        y0 = hdr_h + ri * (ch + row_cap_h + gap)
+        draw.text((gap + 4, y0 + 6), row_title, fill=(224, 236, 242), font=f_cap)
+        canvas.paste(im_b, (gap, y0 + row_cap_h))
+        canvas.paste(im_a, (gap * 2 + cw, y0 + row_cap_h))
+        draw_badge(draw, gap + 16, y0 + row_cap_h + 14, "BEFORE (Pre-Polish Baseline)", (124, 42, 36), font=f_badge)
+        draw_badge(draw, gap * 2 + cw + 16, y0 + row_cap_h + 14, f"AFTER ({build_label})", (24, 118, 86), font=f_badge)
+
+    p06 = out_dir / "06_liangqiu_before_after.png"
+    canvas.save(p06, optimize=True)
+    print(f"[LIANGQIU] Wrote {p06} ({canvas.size[0]}x{canvas.size[1]})")
+
+    # 2. 07_liangqiu_hands_closeup.png (1:1 telephoto hands & clipboard Before vs After)
+    p_hb = before_dir / "lq_before_12_liangqiu_garden_hands.png"
+    p_ha = after_dir / f"{after_prefix}12_liangqiu_garden_hands.png"
+    if not p_hb.is_file():
+        raise FileNotFoundError(f"Missing Liang Qiu Before hands shot: {p_hb}")
+    if not p_ha.is_file():
+        raise FileNotFoundError(f"Missing Liang Qiu After hands shot: {p_ha}")
+    im_hb = Image.open(p_hb).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+    im_ha = Image.open(p_ha).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+    hc = Image.new("RGB", (1280 * 2 + gap * 3, 720 + hdr_h + gap * 2), (11, 15, 20))
+    hdraw = ImageDraw.Draw(hc)
+    hdraw.text((gap + 4, 12), f"梁秋 MetaHuman 4K 双手与第七苗圃身高复核记录板 1:1 长焦特写（{build_label}）", fill=(242, 247, 250), font=f_hdr)
+    hdraw.text((gap + 4, 48), "左：精修前（对称悬空僵硬手指）  |  右：精修后（30 根手指自然弯曲 + 0.0mm 托握精雕胡桃木夹板与《望潮号·第七苗圃身高复核表》）", fill=(158, 186, 200), font=f_sub)
+    hc.paste(im_hb, (gap, hdr_h))
+    hc.paste(im_ha, (gap * 2 + 1280, hdr_h))
+    draw_badge(hdraw, gap + 18, hdr_h + 16, "BEFORE (Floating Idle Hands)", (124, 42, 36), font=f_badge)
+    draw_badge(hdraw, gap * 2 + 1280 + 18, hdr_h + 16, f"AFTER ({build_label} · 30-Finger Clipboard Grip)", (24, 118, 86), font=f_badge)
+    p07 = out_dir / "07_liangqiu_hands_closeup.png"
+    hc.save(p07, optimize=True)
+    print(f"[LIANGQIU] Wrote {p07} ({hc.size[0]}x{hc.size[1]})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--before-dir", default=str(HERO_DIR / "Before"))
@@ -320,10 +393,17 @@ def main():
     ap.add_argument("--hands-out", default=str(HERO_DIR / "UserFix_Closeups/04_nursery_all_hands_macro_grid.png"))
     ap.add_argument("--hands-label", default="Shipping ship=1")
     ap.add_argument("--hands-only", action="store_true")
+    ap.add_argument("--lq-before-dir", default="")
+    ap.add_argument("--lq-after-dir", default="")
+    ap.add_argument("--lq-prefix", default="uf_")
+    ap.add_argument("--lq-out-dir", default=str(HERO_DIR / "UserFix_Closeups"))
+    ap.add_argument("--lq-label", default="Shipping ship=1")
     args = ap.parse_args()
 
     if args.hands_raw_dir:
         build_hands_macro_grid(Path(args.hands_raw_dir), args.hands_prefix, Path(args.hands_out), args.hands_label)
+    if args.lq_before_dir and args.lq_after_dir:
+        build_liangqiu_deliverables(Path(args.lq_before_dir), Path(args.lq_after_dir), args.lq_prefix, Path(args.lq_out_dir), args.lq_label)
     if not args.hands_only:
         build_before_after_collages(Path(args.before_dir), Path(args.after_dir), HERO_DIR / "Compare", args.after_label)
         if args.raw_zh_dir and args.raw_en_dir:

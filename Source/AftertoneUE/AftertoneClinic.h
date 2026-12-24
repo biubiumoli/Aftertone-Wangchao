@@ -986,6 +986,8 @@ private:
     bool bVirtualCursorLeftDown = false;
     bool bGamepadLTDown = false;
     bool bGamepadRTDown = false;
+    bool bRequireLTNeutral = false;
+    bool bRequireRTNeutral = false;
     bool bWasPointerUiForGamepad = false;
     bool bSuppressMouseDeviceSwitch = false;
     TSharedPtr<IInputProcessor> SlateInputDeviceMonitor;

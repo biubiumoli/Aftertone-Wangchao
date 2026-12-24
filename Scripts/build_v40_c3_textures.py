@@ -659,7 +659,112 @@ def build_handheld_prop_textures():
     save_rgb(np.clip(bc_c, 0.02, 0.80), OUT / "T_V40_Prop_Crayon_BC.png")
     save_rgb(height_to_normal(h_c, strength=2.2), OUT / "T_V40_Prop_Crayon_N.png")
     save_gray(np.clip(0.42 * (1.0 - in_wrap) + 0.82 * in_wrap + 0.05 * wax_f, 0.36, 0.90), OUT / "T_V40_Prop_Crayon_R.png")
-    print("[TEX] 5 Handheld Nursery Props (ClothWhale, PictureBook, OrigamiStar, WoodBlock, Crayon) OK")
+
+    # 6. SM_V40_Prop_LiangQiuClipboard (1024x1024):
+    #    Left half (u in 0.0..0.5): Seventh Nursery children's height & medical checkup sheet (warm cream chart paper,
+    #      deep-teal header bar, crisp Chinese clinical checkup records for all 6 children + cm ruler ticks + blue ink checkmarks)
+    #    Right half (u in 0.5..1.0): dark marine-walnut/anodized clipboard backing (v < 0.72) & brushed steel spring clip (v >= 0.72)
+    from PIL import ImageDraw, ImageFont
+    paper_g = fbm_tileable(sz, seed=661, octaves=(6, 20, 64))
+    wood_g = 0.5 + 0.5 * np.sin((yy * 20.0 + 0.4 * fbm_tileable(sz, seed=667, octaves=(4, 14))) * 2.0 * math.pi)
+    brush_g = fbm_tileable(sz, seed=673, octaves=(8, 32, 96))
+
+    in_paper = (xx < 0.5).astype(np.float32)
+
+    # Warm archival cream medical chart paper base (matte 0.58-0.63 -> zero highlight blowout under Nursery key!)
+    sheet_rgb = np.stack([
+        0.61 + 0.035 * paper_g,
+        0.58 + 0.035 * paper_g,
+        0.51 + 0.025 * paper_g,
+    ], axis=-1)
+    paper_img = Image.fromarray((np.clip(sheet_rgb[:, : sz // 2, :], 0.0, 1.0) * 255.0).astype(np.uint8), mode="RGB")
+    pdraw = ImageDraw.Draw(paper_img)
+    pw, ph = sz // 2, sz  # 512 x 1024 (maps cleanly to 21.5cm x 29.5cm portrait sheet; aspect slightly stretched on X, compensate font)
+
+    def _load_cjk(pt):
+        for fp in ("/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/STHeiti Medium.ttc"):
+            if Path(fp).is_file():
+                try:
+                    return ImageFont.truetype(fp, pt)
+                except Exception:
+                    pass
+        return ImageFont.load_default()
+
+    # Draw crisp portrait chart on aspect-true 720x1024 canvas then resize to 512x1024 so glyphs have 1:1 aspect on 21.5x29.5cm paper!
+    aw, ah = 740, 1024
+    chart_canvas = paper_img.resize((aw, ah), Image.Resampling.BILINEAR)
+    cdraw = ImageDraw.Draw(chart_canvas)
+    f_hdr = _load_cjk(34)
+    f_sub = _load_cjk(22)
+    f_row = _load_cjk(28)
+    f_num = _load_cjk(25)
+    f_sig = _load_cjk(24)
+
+    # Top maritime-teal header band (below spring clip clearance at top 0..108px)
+    cdraw.rectangle([48, 120, aw - 48, 198], fill=(26, 62, 72))
+    cdraw.text((88, 134), "望潮号 · 第七苗圃 身高复核表", fill=(224, 232, 226), font=f_hdr)
+    for hx, hlbl in ((74, "编号"), (208, "姓名"), (410, "身高记录"), (606, "核对")):
+        cdraw.text((hx, 212), hlbl, fill=(44, 62, 68), font=f_sub)
+
+    # Table borders + 6 child checkup rows echoing the chalkboard behind Liang Qiu!
+    tbl_top, tbl_bot = 248, 846
+    row_h = (tbl_bot - tbl_top) // 6
+    cdraw.rectangle([48, tbl_top, aw - 48, tbl_bot], outline=(58, 76, 82), width=3)
+    for cx in (150, 355, 575):
+        cdraw.line([(cx, tbl_top), (cx, tbl_bot)], fill=(78, 96, 102), width=2)
+    rows_data = [
+        ("01", "小穗 (9岁)", "128 cm"),
+        ("02", "小南 (8岁)", "123 cm"),
+        ("03", "晏晏 (7岁)", "118 cm"),
+        ("04", "豆子 (6岁)", "113 cm"),
+        ("05", "虾米 (5岁)", "110 cm"),
+        ("06", "阿昭 (4岁)", "104 cm"),
+    ]
+    for ri, (code, cname, htxt) in enumerate(rows_data):
+        ry0 = tbl_top + ri * row_h
+        if ri > 0:
+            cdraw.line([(48, ry0), (aw - 48, ry0)], fill=(86, 102, 108), width=2)
+        # Subtle alternating tint + left ruler tick marks
+        for ti in range(4):
+            ty = ry0 + 18 + ti * 20
+            cdraw.line([(56, ty), (72 if ti % 2 == 0 else 66, ty)], fill=(90, 105, 110), width=2)
+        cdraw.text((84, ry0 + 32), code, fill=(44, 58, 66), font=f_num)
+        cdraw.text((168, ry0 + 30), cname, fill=(24, 44, 78), font=f_row)
+        cdraw.text((378, ry0 + 32), htxt, fill=(28, 52, 92), font=f_num)
+        # Crisp fountain-pen blue checkmark
+        ckx, cky = 626, ry0 + 52
+        cdraw.line([(ckx - 16, cky - 4), (ckx - 2, cky + 14), (ckx + 26, cky - 22)], fill=(24, 58, 128), width=5)
+
+    # Bottom footer note echoing the Whale Mural chalkboard inscription!
+    cdraw.line([(48, 882), (aw - 48, 882)], fill=(68, 84, 90), width=2)
+    cdraw.text((54, 898), "梁秋记：六把小椅子都长高了一截", fill=(26, 52, 94), font=f_sig)
+    cdraw.text((54, 942), "巡检复核：已完成   [安全区 · 第七苗圃]", fill=(58, 76, 82), font=f_sub)
+
+    chart_half = np.asarray(chart_canvas.resize((pw, ph), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
+    sheet_rgb[:, :pw, :] = chart_half
+    ink_dark = np.clip(0.72 - (0.299 * sheet_rgb[:, :, 0] + 0.587 * sheet_rgb[:, :, 1] + 0.114 * sheet_rgb[:, :, 2]), 0.0, 1.0)
+
+    # Right half: dark warm walnut-slate composite board (v < 0.72) + brushed aluminum spring clip (v >= 0.72)
+    is_clip = (yy >= 0.72).astype(np.float32)
+    board_rgb = np.stack([
+        0.16 + 0.04 * wood_g + 0.02 * paper_g,
+        0.12 + 0.03 * wood_g + 0.02 * paper_g,
+        0.095 + 0.02 * wood_g + 0.015 * paper_g,
+    ], axis=-1)
+    clip_rgb = np.stack([
+        0.52 + 0.08 * brush_g,
+        0.55 + 0.08 * brush_g,
+        0.58 + 0.08 * brush_g,
+    ], axis=-1)
+    right_rgb = board_rgb * (1.0 - is_clip[:, :, None]) + clip_rgb * is_clip[:, :, None]
+
+    bc_cb = sheet_rgb * in_paper[:, :, None] + right_rgb * (1.0 - in_paper[:, :, None])
+    h_cb = (paper_g * 0.22 - ink_dark * 0.10) * in_paper + ((wood_g * 0.32) * (1.0 - is_clip) + brush_g * 0.20 * is_clip) * (1.0 - in_paper)
+    r_cb = (0.84 + 0.07 * paper_g) * in_paper + ((0.56 + 0.12 * wood_g) * (1.0 - is_clip) + (0.30 + 0.10 * brush_g) * is_clip) * (1.0 - in_paper)
+    save_rgb(np.clip(bc_cb, 0.03, 0.80), OUT / "T_V40_Prop_LiangQiuClipboard_BC.png")
+    save_rgb(height_to_normal(h_cb, strength=2.4), OUT / "T_V40_Prop_LiangQiuClipboard_N.png")
+    save_gray(np.clip(r_cb, 0.24, 0.94), OUT / "T_V40_Prop_LiangQiuClipboard_R.png")
+    print("[TEX] 6 Handheld Nursery Props (+ LiangQiuClipboard) OK")
 
 
 def main():
