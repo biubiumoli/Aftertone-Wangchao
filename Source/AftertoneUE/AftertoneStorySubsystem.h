@@ -41,6 +41,7 @@ public:
     FName GetRoute() const { return Route; }
     FName GetChannel() const { return Channel; }
     FName GetBoardedMode() const { return BoardedMode; }
+    void SetBoardedMode(FName NewMode) { BoardedMode = NewMode; }
     FName GetSentMode() const { return SentMode; }
     bool HasFlag(FName Flag) const { return Flags.Contains(Flag); }
     void SetFlag(FName Flag);

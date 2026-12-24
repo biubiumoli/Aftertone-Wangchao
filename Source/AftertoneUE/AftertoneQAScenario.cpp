@@ -4148,16 +4148,44 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                     {
                         HudWidget->ClearTransientBanners();
                         QATakeShot(HandShots[HandIdx].ShotName);
-                        if (HandIdx == 5)
-                        {
-                            QAPass(TEXT("userfix_closeups=9 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6"));
-                        }
                         ++QAStage;
                         QAStageTimer = 0.f;
                     }
                 }
             }
-            else if (QAStage == 16 && QAStageTimer >= 0.40f)
+            else if (QAStage == 16 && QAStageTimer >= 0.35f)
+            {
+                // Shot 10: Unobstructed Escape Pod Bay seated hands 1:1 close-up (verify 0.0mm palm-on-thigh contact!)
+                Story->SetBoardedMode(TEXT("six"));
+                Story->SetFlag(TEXT("boarded"));
+                RefreshM3CastVisibility();
+                for (int32 k = 1; k <= 6; ++k)
+                {
+                    const FName PTag(*FString::Printf(TEXT("Cast_Pod_Kid%d"), k));
+                    if (const int32* PIdx = M3CastTagToIndex.Find(PTag))
+                    {
+                        if (M3CastEntries.IsValidIndex(*PIdx) && M3CastEntries[*PIdx].Actor.IsValid())
+                        {
+                            M3CastEntries[*PIdx].Actor->SetActorHiddenInGame(false);
+                        }
+                    }
+                }
+                bZoomInspect = true;
+                if (Eyes) Eyes->SetFieldOfView(48.f);
+                QASetLockedCam(FVector(1200.f, 12.f, 92.f), FVector(1285.f, -162.f, 54.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 17;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 17 && QAStageTimer >= 1.15f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("10_pod_bay_hands_closeup"));
+                QAPass(TEXT("userfix_closeups=10 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6 pod_hands_closeup=1"));
+                QAStage = 18;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 18 && QAStageTimer >= 0.35f)
             {
                 bZoomInspect = false;
                 QAFinish();
@@ -4343,8 +4371,9 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             }
             else if (QAStage == 4 && QAStageTimer >= 0.30f)
             {
-                // Verify Pod Bay seated children (Cast_Pod_Kid1..6) upgraded cleanly with zero bench clipping!
+                // Verify Pod Bay seated children (Cast_Pod_Kid1..6) upgraded cleanly with zero bench clipping & 0.0mm grounded hands!
                 Story->EnsureStandaloneMedicalDefaults();
+                Story->SetBoardedMode(TEXT("six"));
                 Story->SetFlag(TEXT("boarded"));
                 RefreshM3CastVisibility();
                 // Show all 6 Pod kids explicitly for visual bench check
@@ -4359,8 +4388,9 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                         }
                     }
                 }
-                if (Eyes) Eyes->SetFieldOfView(62.f);
-                QASetLockedCam(FVector(1035.f, 55.f, 118.f), FVector(1310.f, -145.f, 82.f));
+                if (Eyes) Eyes->SetFieldOfView(58.f);
+                // Unobstructed interior pod cabin angle showing all 5 South Bench kids cleanly without doorway pillar!
+                QASetLockedCam(FVector(1165.f, 45.f, 118.f), FVector(1312.f, -158.f, 66.f));
                 HudWidget->ClearTransientBanners();
                 QAStage = 5;
                 QAStageTimer = 0.f;

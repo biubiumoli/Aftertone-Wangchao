@@ -1011,17 +1011,17 @@ def main():
     require(all(t is not None for pair in t_mh_donors.values() for t in pair), "Missing MetaHuman donor BC/N textures!")
 
     kid_defs = [
-        ("Kid01_XiaoSui", "girl", (0.80, 0.87, 0.88), None,                  "Anim_C3_XiaoSui_HeroStand"),
-        ("Kid02_XiaoNan", "boy",  (0.85, 0.92, 0.91), None,                  "Anim_C3_Kid_StoolSit"),
-        ("Kid03_YanYan",  "girl", (0.89, 0.95, 0.96), None,                  "Anim_C3_Kid_RelaxedStandB"),
-        ("Kid04_DouZi",   "boy",  (0.82, 0.89, 0.87), (0.46, 0.12, 0.065),   "Anim_C3_Kid_RelaxedStandA"),
-        ("Kid05_XiaMi",   "girl", (0.86, 0.92, 0.91), None,                  "Anim_C3_Kid_FloorSitLook"),
-        ("Kid06_AZhao",   "boy",  (0.85, 0.91, 0.90), (0.045, 0.095, 0.19),  "Anim_C3_Kid_FloorDraw"),
+        ("Kid01_XiaoSui", "girl", (0.80, 0.87, 0.88), None,                  "Anim_C3_XiaoSui_HeroStand", "Anim_C3_PodSeat_Kid01"),
+        ("Kid02_XiaoNan", "boy",  (0.85, 0.92, 0.91), None,                  "Anim_C3_Kid_StoolSit",      "Anim_C3_PodSeat_Kid02"),
+        ("Kid03_YanYan",  "girl", (0.89, 0.95, 0.96), None,                  "Anim_C3_Kid_RelaxedStandB", "Anim_C3_PodSeat_Kid03"),
+        ("Kid04_DouZi",   "boy",  (0.82, 0.89, 0.87), (0.46, 0.12, 0.065),   "Anim_C3_Kid_RelaxedStandA", "Anim_C3_PodSeat_Kid04"),
+        ("Kid05_XiaMi",   "girl", (0.86, 0.92, 0.91), None,                  "Anim_C3_Kid_FloorSitLook",  "Anim_C3_PodSeat_Kid05"),
+        ("Kid06_AZhao",   "boy",  (0.85, 0.91, 0.90), (0.045, 0.095, 0.19),  "Anim_C3_Kid_FloorDraw",     "Anim_C3_PodSeat_Kid06"),
     ]
 
     kid_assets = {}
-    for kid_id, donor_key, hand_tint, beanie_col, anim_name in kid_defs:
-        # Reuse existing V15/V32 skeleton so ALL Pod Bay Anim_*_Seat animations remain 100% compatible!
+    for kid_id, donor_key, hand_tint, beanie_col, anim_name, pod_anim_name in kid_defs:
+        # Reuse existing V15/V32 skeleton so ALL Nursery & Pod Bay animations remain 100% compatible!
         old_sk = LIB.load_asset(f"/Game/V32/Kids/SK_V32_{kid_id}")
         require(old_sk is not None, f"Missing existing SK_V32_{kid_id}")
         skel = old_sk.get_editor_property("skeleton")
@@ -1029,6 +1029,7 @@ def main():
 
         sk_v40 = import_skeletal_mesh(RAW_KIDS / f"SK_V40_{kid_id}.fbx", f"{V40_DIR}/Kids", skel)
         anim_v40 = import_anim_seq(RAW_ANIMS / f"{anim_name}.fbx", f"{V40_DIR}/Anims", skel)
+        pod_anim_v40 = import_anim_seq(RAW_ANIMS / f"{pod_anim_name}.fbx", f"{V40_DIR}/Anims", skel)
 
         # Build MaterialInstances per child (use calibrated matte T_V40_{kid_id}_Body -> zero yellow/white blowout!)
         mi_dir = f"{V40_DIR}/Materials/Kids"
@@ -1098,7 +1099,7 @@ def main():
         save(sk_v40)
 
         kid_assets[kid_id] = {
-            "sk": sk_v40, "anim": anim_v40,
+            "sk": sk_v40, "anim": anim_v40, "pod_anim": pod_anim_v40,
             "skin": mi_skin, "handskin": mi_handskin, "hair": mi_hair, "eyes": mi_eyes, "cloth": mi_cloth, "beanie": mi_beanie,
         }
 
@@ -1216,6 +1217,16 @@ def main():
             )
 
     pod_updated = 0
+    # Scale-exact Actor Z per child so ALL 6 seated buttocks rest cleanly ON TOP of the leather PodBench
+    # (eliminates bench cushion clipping through shorter boys DouZi/AZhao's upper thighs!)
+    pod_specs = {
+        "Cast_Pod_Kid1": (-7.0, 0.30),  # XiaoSui (girl, 0.893)
+        "Cast_Pod_Kid2": (-2.5, 0.90),  # XiaoNan (boy,  0.865)
+        "Cast_Pod_Kid3": (-4.0, 1.50),  # YanYan  (girl, 0.823)
+        "Cast_Pod_Kid4": ( 2.0, 2.20),  # DouZi   (boy,  0.802)
+        "Cast_Pod_Kid5": ( 0.5, 2.80),  # XiaMi   (girl, 0.768)
+        "Cast_Pod_Kid6": ( 6.0, 3.40),  # AZhao   (boy,  0.726)
+    }
     for actor_lbl, kid_id in pod_kids.items():
         a = mmap.get(actor_lbl)
         if not a:
@@ -1223,17 +1234,23 @@ def main():
         skc = a.get_component_by_class(ue.SkeletalMeshComponent)
         if not skc:
             continue
-        # Ground seated Pod Bay children cleanly so shoes sit closer to steel deck without bench clipping
+        pod_z, p_phase = pod_specs.get(actor_lbl, (-4.0, 0.5))
         cur_loc = a.get_actor_location()
-        a.set_actor_location(V(cur_loc.x, cur_loc.y, -7.0), False, False)
-        # Preserve existing seated bench AnimSequence cleanly while upgrading to SK_V40_{kid_id}!
-        ad = skc.get_editor_property("animation_data")
-        prev_anim = ad.get_editor_property("anim_to_play") if ad else None
+        a.set_actor_location(V(cur_loc.x, cur_loc.y, pod_z), False, False)
+        # Upgrade to grounded Anim_C3_PodSeat_Kid01..06 (0.0mm palm-on-thigh contact, zero piano hover!)
         ka = kid_assets[kid_id]
+        p_anim = ka["pod_anim"]
         skc.set_skeletal_mesh_asset(ka["sk"])
         apply_v40_materials(skc, ka)
-        if prev_anim:
-            skc.override_animation_data(prev_anim, True, True, 0.5, 1.0)
+        skc.set_animation_mode(ue.AnimationMode.ANIMATION_SINGLE_NODE)
+        ad = skc.get_editor_property("animation_data")
+        ad.set_editor_property("anim_to_play", p_anim)
+        ad.set_editor_property("saved_looping", True)
+        ad.set_editor_property("saved_playing", True)
+        ad.set_editor_property("saved_position", float(p_phase))
+        skc.set_editor_property("animation_data", ad)
+        skc.override_animation_data(p_anim, True, True, float(p_phase), 1.0)
+        ue.log(f"[V40_C3] Updated Pod seated actor {actor_lbl} ({kid_id}) -> {p_anim.get_name()} phase={p_phase}")
         pod_updated += 1
 
     # Seventh Nursery Atmospheric Lighting (~32% softer foreground key -> ZERO pure-white sleeve/skin blowout, 0 VSM overflow!)

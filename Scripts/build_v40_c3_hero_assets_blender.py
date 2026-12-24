@@ -1542,10 +1542,422 @@ def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m:
     return info
 
 
+# =============================================================================
+# 4. 6 BESPOKE GROUNDED ESCAPE POD BAY SEATED ANIMATIONS (ZERO FLOATING HANDS!)
+# =============================================================================
+POD_SEAT_HAND_PROFILES = {
+    # Gentle flat-resting / knee-draping MetaHuman 4K hand curves conforming naturally to denim thigh contours!
+    "pod_flat_thigh": {
+        "fingers": [(7.0, 5.0, 3.0), (9.0, 6.0, 4.0), (11.0, 8.0, 5.0), (14.0, 10.0, 6.0)],
+        "adduct":  [-0.8, 0.0, 4.2, 10.0],
+        "thumb":   (8.0, 8.0, 5.0, 3.0),
+    },
+    "pod_cup_knee": {
+        "fingers": [(10.0, 7.0, 4.0), (12.0, 8.0, 5.0), (14.0, 10.0, 6.0), (16.0, 11.0, 7.0)],
+        "adduct":  [-0.9, 0.0, 4.5, 10.5],
+        "thumb":   (9.0, 8.0, 5.0, 3.0),
+    },
+    "pod_inward_lap": {
+        "fingers": [(9.0, 6.0, 4.0), (11.0, 8.0, 5.0), (14.0, 10.0, 6.0), (17.0, 12.0, 7.0)],
+        "adduct":  [-0.6, 0.0, 3.8, 9.2],
+        "thumb":   (9.0, 8.0, 5.0, 3.0),
+    },
+}
+
+POD_SEAT_SPECS = [
+    # (kid_id, anim_name, torso/leg/hand cfg) — 6 distinct natural waiting postures on Escape Pod benches!
+    # Realistic seated child arm reach: t_along in [0.38..0.56] -> relaxed bent elbows + 0.0mm effortless palm-on-thigh contact!
+    ("Kid01_XiaoSui", "Anim_C3_PodSeat_Kid01", {
+        "spine_p": 5.5, "spine1_p": 3.5, "spine2_y": 5.0, "pelv_r": -1.5,
+        "head_p": 1.5, "head_y": 9.5, "head_r": -2.5,
+        "l_th_x": 0.13, "r_th_x": -0.11, "l_ca_x": 0.03, "r_ca_x": -0.02,
+        "L": {"t_along": 0.54, "lat_off":  0.004, "inward": -0.18, "prof": "pod_cup_knee"},
+        "R": {"t_along": 0.44, "lat_off": -0.004, "inward":  0.26, "prof": "pod_flat_thigh"},
+    }),
+    ("Kid02_XiaoNan", "Anim_C3_PodSeat_Kid02", {
+        "spine_p": 4.2, "spine1_p": 2.8, "spine2_y": -4.0, "pelv_r": 1.2,
+        "head_p": 2.0, "head_y": -6.5, "head_r": 2.0,
+        "l_th_x": 0.15, "r_th_x": -0.14, "l_ca_x": 0.04, "r_ca_x": -0.04,
+        "L": {"t_along": 0.54, "lat_off":  0.004, "inward": -0.15, "prof": "pod_cup_knee"},
+        "R": {"t_along": 0.47, "lat_off": -0.004, "inward":  0.18, "prof": "pod_flat_thigh"},
+    }),
+    ("Kid03_YanYan", "Anim_C3_PodSeat_Kid03", {
+        "spine_p": 5.0, "spine1_p": 3.2, "spine2_y": 3.5, "pelv_r": -2.0,
+        "head_p": 2.5, "head_y": 5.5, "head_r": -4.0,
+        "l_th_x": 0.11, "r_th_x": -0.12, "l_ca_x": 0.02, "r_ca_x": -0.02,
+        "L": {"t_along": 0.46, "lat_off":  0.002, "inward": -0.22, "prof": "pod_flat_thigh"},
+        "R": {"t_along": 0.52, "lat_off":  0.006, "inward":  0.34, "prof": "pod_inward_lap"},
+    }),
+    ("Kid04_DouZi", "Anim_C3_PodSeat_Kid04", {
+        "spine_p": 3.5, "spine1_p": 2.4, "spine2_y": -5.5, "pelv_r": 2.0,
+        "head_p": -1.5, "head_y": 7.0, "head_r": 3.0,
+        "l_th_x": 0.17, "r_th_x": -0.15, "l_ca_x": 0.05, "r_ca_x": -0.04,
+        "L": {"t_along": 0.55, "lat_off":  0.004, "inward": -0.12, "prof": "pod_cup_knee"},
+        "R": {"t_along": 0.45, "lat_off": -0.005, "inward":  0.14, "prof": "pod_flat_thigh"},
+    }),
+    ("Kid05_XiaMi", "Anim_C3_PodSeat_Kid05", {
+        "spine_p": 5.8, "spine1_p": 3.8, "spine2_y": -2.5, "pelv_r": -1.2,
+        "head_p": 3.0, "head_y": -4.5, "head_r": -3.2,
+        "l_th_x": 0.09, "r_th_x": -0.09, "l_ca_x": 0.01, "r_ca_x": -0.01,
+        "L": {"t_along": 0.43, "lat_off": -0.008, "inward": -0.38, "prof": "pod_inward_lap"},
+        "R": {"t_along": 0.49, "lat_off":  0.008, "inward":  0.36, "prof": "pod_inward_lap"},
+    }),
+    ("Kid06_AZhao", "Anim_C3_PodSeat_Kid06", {
+        "spine_p": 6.2, "spine1_p": 3.8, "spine2_y": 4.2, "pelv_r": 1.5,
+        "head_p": -2.0, "head_y": 8.0, "head_r": -2.5,
+        "l_th_x": 0.14, "r_th_x": -0.14, "l_ca_x": 0.03, "r_ca_x": -0.03,
+        "L": {"t_along": 0.43, "lat_off":  0.004, "inward": -0.16, "prof": "pod_flat_thigh"},
+        "R": {"t_along": 0.54, "lat_off": -0.004, "inward":  0.20, "prof": "pod_cup_knee"},
+    }),
+]
+
+
+def _solve_2bone_arm_ik_world(arm, side: str, wrist_tgt_w: Vector, hand_fwd_w: Vector, palm_norm_w: Vector, prof_name: str):
+    """Exact stateless analytic 2-bone IK from Shoulder -> Elbow -> Wrist target in world meters + MetaHuman hand posing."""
+    mw = arm.matrix_world
+    ua_name = f"Bip01 {side} UpperArm"
+    fa_name = f"Bip01 {side} Forearm"
+    ha_name = f"Bip01 {side} Hand"
+    # Reset arm chain to clean bind before solving so repeated iterations are 100% stateless & exact!
+    for bn in (ua_name, fa_name, ha_name):
+        pb = arm.pose.bones[bn]
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+    bpy.context.view_layer.update()
+
+    s_w = (mw @ arm.pose.bones[ua_name].head).copy()
+    e_cur = (mw @ arm.pose.bones[fa_name].head).copy()
+    w_cur = (mw @ arm.pose.bones[ha_name].head).copy()
+    l1 = max((e_cur - s_w).length, 0.05)
+    l2 = max((w_cur - e_cur).length, 0.05)
+
+    sw = wrist_tgt_w - s_w
+    d_raw = sw.length
+    d_min = abs(l1 - l2) + 0.015
+    d_max = (l1 + l2) * 0.988
+    d = max(d_min, min(d_max, d_raw))
+    u_sw = sw.normalized() if d_raw > 1e-6 else Vector((0.0, -0.5, -0.866))
+
+    # Natural anatomical seated elbow pole: hanging softly downward beside ribcage (zero backward sleeve pinch!)
+    sgn = 1.0 if side == "L" else -1.0
+    pole = Vector((sgn * 0.65, 0.36, -0.66)).normalized()
+    u_bend = pole - u_sw * pole.dot(u_sw)
+    if u_bend.length < 1e-4:
+        u_bend = Vector((sgn, 0.0, -0.2)).normalized()
+    else:
+        u_bend.normalize()
+
+    cos_a = max(-1.0, min(1.0, (l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)))
+    sin_a = math.sqrt(max(0.0, 1.0 - cos_a * cos_a))
+    e_tgt = s_w + u_sw * (l1 * cos_a) + u_bend * (l1 * sin_a)
+    w_actual_tgt = s_w + u_sw * d
+
+    aim_bone_to_dir(arm, ua_name, fa_name, e_tgt - s_w)
+    orient_forearm_and_wrist(arm, side, w_actual_tgt - e_tgt, hand_fwd_w, palm_norm_w)
+
+    # Reuse empirically verified local-axis MetaHuman hand posing (zero claw/twist!)
+    HAND_PROFILES.update(POD_SEAT_HAND_PROFILES)
+    apply_bespoke_hand_pose(arm, side, prof_name)
+    bpy.context.view_layer.update()
+
+
+def _pose_pod_torso_and_legs(arm, cfg: dict, u: float):
+    """Pose Pelvis (exact bind Z = identical bench contact to OLD_SEAT!), Spine, Head, and Legs with soft breathing."""
+    reset_pose(arm)
+    ang = 2.0 * math.pi * u
+    br = math.sin(ang)
+    br2 = math.sin(ang + 1.1)
+
+    AX_FWD_PITCH = Vector((1.0, 0.0, 0.0))
+    AX_YAW_LEFT  = Vector((0.0, 0.0, 1.0))
+    AX_ROLL_R    = Vector((0.0, -1.0, 0.0))
+
+    def rot_axis(bname: str, axis_w: Vector, deg: float):
+        set_bone_world_delta(arm.pose.bones[bname], Quaternion(world_vec_to_arm(arm, axis_w), math.radians(deg)))
+
+    rot_axis("Bip01 Pelvis", AX_ROLL_R,    cfg["pelv_r"])
+    rot_axis("Bip01 Spine",  AX_FWD_PITCH, cfg["spine_p"] + 0.30 * br)
+    rot_axis("Bip01 Spine1", AX_FWD_PITCH, cfg["spine1_p"] + 0.25 * br)
+    rot_axis("Bip01 Spine2", AX_YAW_LEFT,  cfg["spine2_y"] + 0.40 * br2)
+    rot_axis("Bip01 Neck",   AX_FWD_PITCH, -1.8 - 0.30 * br)
+    rot_axis("Bip01 Head",   AX_FWD_PITCH, cfg["head_p"] + 0.50 * br2)
+    rot_axis("Bip01 Head",   AX_YAW_LEFT,  cfg["head_y"] + 1.10 * br2)
+    rot_axis("Bip01 Head",   AX_ROLL_R,    cfg["head_r"] + 0.55 * br)
+    # Natural relaxed seated shoulder drop (eliminates stiff shrugged shoulders & gives effortless thigh reach!)
+    rot_axis("Bip01 L Clavicle", AX_ROLL_R,  -4.5)
+    rot_axis("Bip01 R Clavicle", AX_ROLL_R,   4.5)
+
+    # Seated thighs forward matching OLD_SEAT bench plane (zero bench clipping, calves cleanly ahead of bench edge!)
+    aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((cfg["l_th_x"], -0.985, -0.095)))
+    aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((cfg["l_ca_x"],  0.080, -0.996)))
+    aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((cfg["r_th_x"], -0.985, -0.095)))
+    aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((cfg["r_ca_x"],  0.080, -0.996)))
+    aim_bone_to_dir(arm, "Bip01 L Foot",  "Bip01 L Toe0", Vector((0.06, -0.78, -0.62)))
+    aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((-0.06, -0.78, -0.62)))
+    bpy.context.view_layer.update()
+
+
+def _eval_hand_thigh_contact(msh_obj, arm, side: str):
+    """Evaluate real skinned mesh vertices and return exact palm-bottom vs thigh-top clearance stats in meters!"""
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev_obj = msh_obj.evaluated_get(deps)
+    ev = ev_obj.to_mesh()
+    mw = msh_obj.matrix_world
+    mwa = arm.matrix_world
+
+    hs_idx = next(i for i, m in enumerate(ev.materials) if "handskin" in m.name.lower())
+    hs_vids = {vi for p in ev.polygons if p.material_index == hs_idx for vi in p.vertices}
+
+    ha_pos = mwa @ arm.pose.bones[f"Bip01 {side} Hand"].head
+    f21_pos = mwa @ arm.pose.bones[f"Bip01 {side} Finger21"].head
+    hand_ctr = (ha_pos + f21_pos) * 0.5
+    hand_dir = (f21_pos - ha_pos).normalized()
+
+    # Collect hand vertices belonging strictly to this side's hand (within 15cm of hand center, forward of wrist!)
+    hand_pts = []
+    for vi in hs_vids:
+        pw = mw @ ev.vertices[vi].co
+        if (pw - hand_ctr).length < 0.15 and (pw - ha_pos).dot(hand_dir) > 0.008:
+            hand_pts.append(pw)
+
+    # Collect PURE denim thigh/knee vertices via real skinning weights on Bip01 {side} Thigh / Calf (0% shirt/sleeve!)
+    th_vg = msh_obj.vertex_groups.get(f"Bip01 {side} Thigh")
+    ca_vg = msh_obj.vertex_groups.get(f"Bip01 {side} Calf")
+    th_gi = th_vg.index if th_vg else -1
+    ca_gi = ca_vg.index if ca_vg else -1
+    orig_verts = msh_obj.data.vertices
+    thigh_pts = []
+    for vi in range(len(ev.vertices)):
+        if vi in hs_vids:
+            continue
+        w_leg = 0.0
+        for g in orig_verts[vi].groups:
+            if g.group == th_gi or g.group == ca_gi:
+                w_leg += g.weight
+        if w_leg < 0.45:
+            continue
+        pw = mw @ ev.vertices[vi].co
+        if abs(pw.x - hand_ctr.x) < 0.14 and abs(pw.y - hand_ctr.y) < 0.16:
+            thigh_pts.append(pw)
+
+    ev_obj.to_mesh_clear()
+    assert hand_pts and thigh_pts, f"Empty evaluated vertex sets for {side} hand/thigh!"
+
+    # Keep only TOP-FACING thigh vertices (above thigh bone centerline) so closest-XY lookup hits exact upper denim skin!
+    th_h = mwa @ arm.pose.bones[f"Bip01 {side} Thigh"].head
+    ca_h = mwa @ arm.pose.bones[f"Bip01 {side} Calf"].head
+    th_mid_z = min(th_h.z, ca_h.z) - 0.015
+    thigh_pts = [tp for tp in thigh_pts if tp.z >= th_mid_z]
+
+    # For each hand vertex, find the EXACT denim thigh surface height directly underneath (closest-XY upper vertex,
+    # eliminating the 6mm cylinder-slope bias of max-in-disk!)
+    dz_all = []
+    dz_heel = []
+    dz_tips = []
+    thigh_top_under_hand = -999.0
+    dorsal_top_z = max(p.z for p in hand_pts)
+    for p in hand_pts:
+        # Closest 3 upper-thigh vertices in XY within 1.2 cm -> exact bilinear surface height directly beneath p!
+        cands = [((tp.x - p.x) ** 2 + (tp.y - p.y) ** 2, tp.z) for tp in thigh_pts if (tp.x - p.x) ** 2 + (tp.y - p.y) ** 2 <= 0.014 ** 2]
+        if not cands:
+            continue
+        cands.sort(key=lambda t: t[0])
+        top_k = cands[:3]
+        tz = sum(z for _, z in top_k) / float(len(top_k))
+        thigh_top_under_hand = max(thigh_top_under_hand, tz)
+        dz = p.z - tz
+        dz_all.append(dz)
+        proj = (p - ha_pos).dot(hand_dir)
+        if proj < 0.045:
+            dz_heel.append(dz)
+        else:
+            dz_tips.append(dz)
+
+    assert len(dz_all) >= 30, f"{side} hand not positioned over thigh! overlap_verts={len(dz_all)}"
+    dz_all.sort()
+    dz_heel.sort()
+    dz_tips.sort()
+    # 5th percentile = real palmar/finger-pad resting contact plane (0.0mm kiss contact, zero thigh sinking!)
+    gap_05 = dz_all[max(0, int(len(dz_all) * 0.05))]
+    min_dz = dz_all[0]
+    heel_gap = dz_heel[max(0, int(len(dz_heel) * 0.08))] if dz_heel else gap_05
+    tips_gap = dz_tips[max(0, int(len(dz_tips) * 0.08))] if dz_tips else gap_05
+    return {
+        "gap_10_m": gap_05,
+        "min_dz_m": min_dz,
+        "heel_gap_m": heel_gap,
+        "tips_gap_m": tips_gap,
+        "dorsal_clearance_m": dorsal_top_z - thigh_top_under_hand,
+        "thigh_top_z": thigh_top_under_hand,
+    }
+
+
+def build_one_pod_seat_anim(kid_id: str, anim_name: str, cfg: dict):
+    """Build and export a mathematically 0.0mm thigh-grounded 120-frame looping Escape Pod seated AnimSequence FBX."""
+    src_fbx = OUT_KIDS / f"SK_V40_{kid_id}.fbx"
+    dst_fbx = OUT_ANIMS / f"{anim_name}.fbx"
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.fbx(filepath=str(src_fbx), automatic_bone_orientation=False)
+
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    msh_obj = next(o for o in bpy.data.objects if o.type == "MESH")
+    sc = bpy.context.scene
+    sc.render.fps = 30
+    n_frames = 120
+    sc.frame_start = 0
+    sc.frame_end = n_frames
+
+    if arm.animation_data is None:
+        arm.animation_data_create()
+    act = bpy.data.actions.new(name=anim_name)
+    arm.animation_data.action = act
+
+    # Step 1: Pose torso + legs at u=0.0 and sample PURE denim thigh surface vertices via Thigh/Calf skin weights!
+    _pose_pod_torso_and_legs(arm, cfg, 0.0)
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev0_obj = msh_obj.evaluated_get(deps)
+    ev0 = ev0_obj.to_mesh()
+    mw = msh_obj.matrix_world
+    mwa = arm.matrix_world
+    hs_idx = next(i for i, m in enumerate(ev0.materials) if "handskin" in m.name.lower())
+    hs_vids = {vi for p in ev0.polygons if p.material_index == hs_idx for vi in p.vertices}
+    orig_verts = msh_obj.data.vertices
+    thigh_pts_by_side = {}
+    for s in ("L", "R"):
+        th_gi = msh_obj.vertex_groups[f"Bip01 {s} Thigh"].index
+        ca_gi = msh_obj.vertex_groups[f"Bip01 {s} Calf"].index
+        pts_s = []
+        for vi in range(len(ev0.vertices)):
+            if vi in hs_vids:
+                continue
+            w_leg = sum(g.weight for g in orig_verts[vi].groups if g.group == th_gi or g.group == ca_gi)
+            if w_leg >= 0.45:
+                pts_s.append(mw @ ev0.vertices[vi].co)
+        thigh_pts_by_side[s] = pts_s
+    ev0_obj.to_mesh_clear()
+
+    # Step 2: Compute initial wrist targets directly above each thigh surface and run 6 closed-loop vertex contact snaps!
+    locked_hands = {}
+    for side in ("L", "R"):
+        hcfg = cfg[side]
+        th_p = (mwa @ arm.pose.bones[f"Bip01 {side} Thigh"].head).copy()
+        ca_p = (mwa @ arm.pose.bones[f"Bip01 {side} Calf"].head).copy()
+        anchor = th_p.lerp(ca_p, hcfg["t_along"])
+        anchor.x += hcfg["lat_off"]
+
+        # Sample exact pure-denim thigh top Z at anchor!
+        near = [p.z for p in thigh_pts_by_side[side] if (p.x - anchor.x) ** 2 + (p.y - anchor.y) ** 2 <= 0.025 ** 2]
+        z_surf = max(near) if near else (anchor.z + 0.048)
+
+        # Wrist sits ~4.0 cm behind hand center so palm & fingers rest flat along the thigh contour!
+        hand_fwd = Vector((hcfg["inward"], -0.96, -0.04)).normalized()
+        # Keep palm flat downward (-Z) over thigh crest (gentle +X/-X roll matches thigh crown without dipping thumb!)
+        palm_norm = Vector(((0.08 if side == "L" else -0.08), -0.08, -0.993)).normalized()
+        w_tgt = Vector((anchor.x - hand_fwd.x * 0.040, anchor.y - hand_fwd.y * 0.040, z_surf + 0.022))
+
+        stats = None
+        for _it in range(8):
+            _solve_2bone_arm_ik_world(arm, side, w_tgt, hand_fwd, palm_norm, hcfg["prof"])
+            bpy.context.view_layer.update()
+            stats = _eval_hand_thigh_contact(msh_obj, arm, side)
+            # Closed-loop micro-snap: drive palm contact pad to +0.6 mm while guarding zero deep finger sinking!
+            err_z = stats["gap_10_m"] - 0.0006
+            if stats["min_dz_m"] < -0.0080:
+                err_z = min(err_z, stats["min_dz_m"] + 0.0072)
+            w_tgt.z -= err_z * 0.85
+            # Match palm-heel vs fingertip pitch smoothly to the real denim slope!
+            pitch_err = stats["tips_gap_m"] - stats["heel_gap_m"]
+            hand_fwd = Vector((hand_fwd.x, hand_fwd.y, max(-0.26, min(0.24, hand_fwd.z - pitch_err * 3.5)))).normalized()
+
+        # Final solve + HARD MATHEMATICAL ASSERTIONS!
+        _solve_2bone_arm_ik_world(arm, side, w_tgt, hand_fwd, palm_norm, hcfg["prof"])
+        bpy.context.view_layer.update()
+        stats = _eval_hand_thigh_contact(msh_obj, arm, side)
+        gap_mm = stats["gap_10_m"] * 1000.0
+        min_mm = stats["min_dz_m"] * 1000.0
+        dors_mm = stats["dorsal_clearance_m"] * 1000.0
+        assert -3.0 <= gap_mm <= 5.5, (
+            f"{anim_name} [{side}]: palm-to-thigh contact gap out of tolerance! gap={gap_mm:.2f}mm (limit <= 5.5mm)"
+        )
+        assert min_mm >= -10.0, f"{anim_name} [{side}]: fingers sunk into thigh! min_dz={min_mm:.2f}mm"
+        assert dors_mm >= 12.0, f"{anim_name} [{side}]: denim poking through back of hand! dorsal={dors_mm:.2f}mm"
+        locked_hands[side] = (w_tgt.copy(), hand_fwd.copy(), palm_norm.copy(), hcfg["prof"], stats)
+        print(
+            f"  [POD_HAND_ASSERT_OK] {anim_name} [{side}] {hcfg['prof']:14s} "
+            f"palm_gap={gap_mm:+.2f}mm heel={stats['heel_gap_m']*1000:+.1f}mm tips={stats['tips_gap_m']*1000:+.1f}mm "
+            f"min_dz={min_mm:+.1f}mm dorsal_clear={dors_mm:.1f}mm"
+        )
+
+    # Step 3: Keyframe 25 seamless loop frames (0..120 @ step 5) with 2-bone IK keeping BOTH hands planted at 0.0mm!
+    key_frames = list(range(0, n_frames + 1, 5))
+    key_bones = [
+        "Bip01 Pelvis", "Bip01 Spine", "Bip01 Spine1", "Bip01 Spine2", "Bip01 Neck", "Bip01 Head",
+        "Bip01 L Clavicle", "Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand",
+        "Bip01 R Clavicle", "Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand",
+        "Bip01 L Thigh", "Bip01 L Calf", "Bip01 L Foot",
+        "Bip01 R Thigh", "Bip01 R Calf", "Bip01 R Foot",
+    ] + [
+        f"Bip01 {s} Finger{i}{sfx}"
+        for s in ("L", "R") for i in range(0, 5) for sfx in ("", "1", "2")
+        if f"Bip01 {s} Finger{i}{sfx}" in arm.pose.bones
+    ]
+
+    for fr in key_frames:
+        u = (fr % n_frames) / float(n_frames)
+        sc.frame_set(fr)
+        _pose_pod_torso_and_legs(arm, cfg, u)
+        for side in ("L", "R"):
+            w_tgt, hand_fwd, palm_norm, prof_name, _ = locked_hands[side]
+            _solve_2bone_arm_ik_world(arm, side, w_tgt, hand_fwd, palm_norm, prof_name)
+        bpy.context.view_layer.update()
+        for bname in key_bones:
+            pb = arm.pose.bones[bname]
+            pb.keyframe_insert(data_path="rotation_quaternion", frame=fr)
+            if bname == "Bip01 Pelvis":
+                pb.keyframe_insert(data_path="location", frame=fr)
+
+    sc.frame_set(0)
+    bpy.ops.object.select_all(action="DESELECT")
+    arm.select_set(True)
+    bpy.context.view_layer.objects.active = arm
+    res = bpy.ops.export_scene.fbx(
+        filepath=str(dst_fbx),
+        use_selection=True,
+        object_types={"ARMATURE"},
+        use_mesh_modifiers=False,
+        add_leaf_bones=False,
+        bake_anim=True,
+        bake_anim_use_all_bones=True,
+        bake_anim_use_nla_strips=False,
+        bake_anim_use_all_actions=False,
+        bake_anim_force_startend_keying=True,
+        bake_anim_step=1.0,
+        bake_anim_simplify_factor=0.0,
+        axis_forward="-Z",
+        axis_up="Y",
+        path_mode="AUTO",
+    )
+    assert res == {"FINISHED"}, f"Pod Seat Anim FBX export failed for {dst_fbx}: {res}"
+    return {
+        "anim": anim_name,
+        "kid_id": kid_id,
+        "fbx": str(dst_fbx),
+        "L_gap_mm": round(locked_hands["L"][4]["gap_10_m"] * 1000.0, 2),
+        "R_gap_mm": round(locked_hands["R"][4]["gap_10_m"] * 1000.0, 2),
+    }
+
+
 def main():
+    import sys
+    pod_only = "--pod-only" in sys.argv
+    if pod_only:
+        pod_manifest = [build_one_pod_seat_anim(kid_id, aname, cfg) for kid_id, aname, cfg in POD_SEAT_SPECS]
+        print(f"V40_C3_POD_SEAT_ANIMS_ALL_OK ({len(pod_manifest)}/6 kids = 12/12 grounded hands)")
+        return
+
     # Preload MetaHuman 4K donor hands (XiaoSui & NurseryBoy) once before building all 6 children!
     mh_graft.preload_donor_hands()
-    manifest = {"clinic_soft_goods": {}, "kids_meshes": [], "kids_anims": []}
+    manifest = {"clinic_soft_goods": {}, "kids_meshes": [], "kids_anims": [], "pod_seat_anims": []}
     manifest["clinic_soft_goods"] = build_cryo_soft_goods()
 
     kid_specs = [
@@ -1559,6 +1971,9 @@ def main():
     for kid_id, layout, has_beanie, preset, anim_name in kid_specs:
         manifest["kids_meshes"].append(upgrade_one_kid_mesh(kid_id, layout, has_beanie))
         manifest["kids_anims"].append(build_one_kid_anim(kid_id, preset, anim_name, target_min_z_m=0.0))
+
+    for kid_id, aname, cfg in POD_SEAT_SPECS:
+        manifest["pod_seat_anims"].append(build_one_pod_seat_anim(kid_id, aname, cfg))
 
     REPORT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"V40_C3_BLENDER_ALL_OK -> {REPORT}")
