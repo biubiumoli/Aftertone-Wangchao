@@ -454,9 +454,9 @@ def build_kid_masters(tex):
     MAT_ED.recompile_material(m_cloth)
     save(m_cloth)
 
-    # 6. M_V40_KidHandSkin_Master (dedicated 7-year-old child SSS hand/wrist/finger skin shader!)
-    # 100% decoupled from M_V40_KidCloth_Master: ZERO cloth-weave normal, ZERO cloth-weave roughness,
-    # ZERO adult wrinkled T_Kid*_Normal! Harmonizes 1:1 with M_V40_KidSkin_Master face SSS!
+    # 6. M_V40_KidHandSkin_Master (Path A: Real MetaHuman 4K T_Body_BC + 8K T_Body_N + SSP_skin_unified!)
+    # Directly drives the grafted MetaHuman LOD0 sculpted hands with authentic fingernails, cuticles,
+    # palm creases & fine skin micro-normals (non-VT cooked assets -> 100% sharp on macOS Metal & Win64 DX12!).
     m_hand = make_or_clear_mat("M_V40_KidHandSkin_Master", folder)
     safe_set(m_hand, "used_with_skeletal_mesh", True)
     safe_set(m_hand, "used_with_morph_targets", True)
@@ -464,29 +464,38 @@ def build_kid_masters(tex):
         safe_set(m_hand, "shading_model", ue.MaterialShadingModel.MSM_SUBSURFACE_PROFILE)
         safe_set(m_hand, "subsurface_profile", ssp)
 
-    tp_hb = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionTextureSampleParameter2D, -560, -220)
-    tp_hb.set_editor_property("parameter_name", ue.Name("BodyTex"))
-    tp_hb.set_editor_property("texture", tex["T_V40_Kid01_XiaoSui_Body"])
+    t_mh_girl_bc = LIB.load_asset("/Game/MetaHumans/XiaoSui/Body/Baked/T_Body_BC")
+    t_mh_girl_n  = LIB.load_asset("/Game/MetaHumans/XiaoSui/Body/Baked/T_Body_N")
+    require(t_mh_girl_bc is not None and t_mh_girl_n is not None, "Missing MetaHuman XiaoSui 4K/8K baked body textures!")
 
-    hand_mul = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionMultiply, -280, -200)
-    _conn(tp_hb, "RGB", hand_mul, "A")
-    _conn(_c3(m_hand, (0.84, 0.84, 0.86), -500, -40), "", hand_mul, "B")
+    tp_hbc = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionTextureSampleParameter2D, -620, -240)
+    tp_hbc.set_editor_property("parameter_name", ue.Name("HandBC"))
+    tp_hbc.set_editor_property("texture", t_mh_girl_bc)
+    tp_hbc.set_editor_property("sampler_type", ue.MaterialSamplerType.SAMPLERTYPE_COLOR)
+
+    vp_htint = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionVectorParameter, -620, -40)
+    vp_htint.set_editor_property("parameter_name", ue.Name("SkinTint"))
+    vp_htint.set_editor_property("default_value", ue.LinearColor(0.84, 0.92, 0.93, 1.0))
+
+    hand_mul = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionMultiply, -300, -180)
+    _conn(tp_hbc, "RGB", hand_mul, "A")
+    _conn(vp_htint, "RGB", hand_mul, "B")
+
+    tp_hn = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionTextureSampleParameter2D, -620, 220)
+    tp_hn.set_editor_property("parameter_name", ue.Name("HandN"))
+    tp_hn.set_editor_property("texture", t_mh_girl_n)
+    tp_hn.set_editor_property("sampler_type", ue.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+
+    lerp_hn = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionLinearInterpolate, -280, 220)
+    _conn(_c3(m_hand, (0.0, 0.0, 1.0), -520, 380), "", lerp_hn, "A")
+    _conn(tp_hn, "RGB", lerp_hn, "B")
+    lerp_hn.set_editor_property("const_alpha", 0.86)
 
     require(MAT_ED.connect_material_property(hand_mul, "", ue.MaterialProperty.MP_BASE_COLOR), "HandSkin BC")
     require(MAT_ED.connect_material_property(_c1(m_hand, 0.0, -220, -40), "", ue.MaterialProperty.MP_METALLIC), "HandSkin M")
-    require(MAT_ED.connect_material_property(_c1(m_hand, 0.22, -220, 40), "", ue.MaterialProperty.MP_SPECULAR), "HandSkin S")
-    require(MAT_ED.connect_material_property(_c1(m_hand, 0.50, -220, 120), "", ue.MaterialProperty.MP_ROUGHNESS), "HandSkin R")
-    if t_pore:
-        tc_hp = _tex_coord(m_hand, 14.0, -760, 260)
-        sn_hp = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionTextureSample, -520, 260)
-        sn_hp.set_editor_property("texture", t_pore)
-        sn_hp.set_editor_property("sampler_type", ue.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-        _conn(tc_hp, "", sn_hp, "UVs")
-        lerp_hn = MAT_ED.create_material_expression(m_hand, ue.MaterialExpressionLinearInterpolate, -240, 260)
-        _conn(_c3(m_hand, (0.0, 0.0, 1.0), -480, 400), "", lerp_hn, "A")
-        _conn(sn_hp, "RGB", lerp_hn, "B")
-        lerp_hn.set_editor_property("const_alpha", 0.07)
-        require(MAT_ED.connect_material_property(lerp_hn, "", ue.MaterialProperty.MP_NORMAL), "HandSkin N")
+    require(MAT_ED.connect_material_property(_c1(m_hand, 0.26, -220, 40), "", ue.MaterialProperty.MP_SPECULAR), "HandSkin S")
+    require(MAT_ED.connect_material_property(_c1(m_hand, 0.48, -220, 120), "", ue.MaterialProperty.MP_ROUGHNESS), "HandSkin R")
+    require(MAT_ED.connect_material_property(lerp_hn, "", ue.MaterialProperty.MP_NORMAL), "HandSkin N")
     if ssp:
         require(MAT_ED.connect_material_property(_c1(m_hand, 0.62, -220, 200), "", ue.MaterialProperty.MP_OPACITY), "HandSkin SSP Op")
     MAT_ED.recompile_material(m_hand)
@@ -880,6 +889,26 @@ def main():
         sm_low_stool.set_material(0, m_stool_wood)
     save(sm_low_stool)
 
+    # Import 5 sculpted Seventh Nursery handheld narrative props + bespoke PBR materials (0 VSM cost!)
+    prop_specs_cfg = [
+        ("ClothWhale",  "Cast_XiaoSui_Garden", 0.08),
+        ("PictureBook", "Cast_Kid_Outer1",     0.14),
+        ("OrigamiStar", "Cast_Kid_Outer2",     0.16),
+        ("WoodBlock",   "Cast_Kid_Inner2",     0.18),
+        ("Crayon",      "Cast_Kid_Inner3",     0.22),
+    ]
+    handheld_props = {}
+    for pname, owner_lbl, pspec in prop_specs_cfg:
+        m_p = build_pbr_tex_mat(
+            f"{V40_DIR}/Materials/M_V40_Prop_{pname}",
+            tex[f"T_V40_Prop_{pname}_BC"], tex[f"T_V40_Prop_{pname}_N"], tex[f"T_V40_Prop_{pname}_R"],
+            uv_tile=1.0, spec=pspec, two_sided=False, skeletal=False,
+        )
+        sm_p = import_static_mesh(RAW_MESH / f"SM_V40_Prop_{pname}.fbx", f"{V40_DIR}/Meshes")
+        sm_p.set_material(0, m_p)
+        save(sm_p)
+        handheld_props[owner_lbl] = (pname, sm_p, m_p)
+
     # =========================================================================
     # TASK 1: L_Clinic_Awakening (Mattress, Draped Blanket, Pose, 3-Point Lighting)
     # =========================================================================
@@ -969,17 +998,29 @@ def main():
     # TASK 2: L_Medical_Lower (Upgraded 6 Kids, 6 Grounded Poses, Lighting & AO)
     # =========================================================================
     kid_masters = build_kid_masters(tex)
+    t_mh_donors = {
+        "girl": (
+            LIB.load_asset("/Game/MetaHumans/XiaoSui/Body/Baked/T_Body_BC"),
+            LIB.load_asset("/Game/MetaHumans/XiaoSui/Body/Baked/T_Body_N"),
+        ),
+        "boy": (
+            LIB.load_asset("/Game/MetaHumans/NurseryBoy/Body/Baked/T_Body_BC"),
+            LIB.load_asset("/Game/MetaHumans/NurseryBoy/Body/Baked/T_Body_N"),
+        ),
+    }
+    require(all(t is not None for pair in t_mh_donors.values() for t in pair), "Missing MetaHuman donor BC/N textures!")
+
     kid_defs = [
-        ("Kid01_XiaoSui", None,                  "Anim_C3_XiaoSui_HeroStand"),
-        ("Kid02_XiaoNan", None,                  "Anim_C3_Kid_StoolSit"),
-        ("Kid03_YanYan",  None,                  "Anim_C3_Kid_RelaxedStandB"),
-        ("Kid04_DouZi",   (0.46, 0.12, 0.065),   "Anim_C3_Kid_RelaxedStandA"),  # Warm brick-terracotta wool!
-        ("Kid05_XiaMi",   None,                  "Anim_C3_Kid_FloorSitLook"),
-        ("Kid06_AZhao",   (0.045, 0.095, 0.19),  "Anim_C3_Kid_FloorDraw"),      # Deep cozy navy wool!
+        ("Kid01_XiaoSui", "girl", (0.80, 0.87, 0.88), None,                  "Anim_C3_XiaoSui_HeroStand"),
+        ("Kid02_XiaoNan", "boy",  (0.85, 0.92, 0.91), None,                  "Anim_C3_Kid_StoolSit"),
+        ("Kid03_YanYan",  "girl", (0.89, 0.95, 0.96), None,                  "Anim_C3_Kid_RelaxedStandB"),
+        ("Kid04_DouZi",   "boy",  (0.82, 0.89, 0.87), (0.46, 0.12, 0.065),   "Anim_C3_Kid_RelaxedStandA"),
+        ("Kid05_XiaMi",   "girl", (0.86, 0.92, 0.91), None,                  "Anim_C3_Kid_FloorSitLook"),
+        ("Kid06_AZhao",   "boy",  (0.85, 0.91, 0.90), (0.045, 0.095, 0.19),  "Anim_C3_Kid_FloorDraw"),
     ]
 
     kid_assets = {}
-    for kid_id, beanie_col, anim_name in kid_defs:
+    for kid_id, donor_key, hand_tint, beanie_col, anim_name in kid_defs:
         # Reuse existing V15/V32 skeleton so ALL Pod Bay Anim_*_Seat animations remain 100% compatible!
         old_sk = LIB.load_asset(f"/Game/V32/Kids/SK_V32_{kid_id}")
         require(old_sk is not None, f"Missing existing SK_V32_{kid_id}")
@@ -1016,9 +1057,14 @@ def main():
             MAT_ED.set_material_instance_texture_parameter_value(mi_cloth, ue.Name("BodyNorm"), t_bnorm)
         save(mi_cloth)
 
+        # MetaHuman 4K Hand Material Instance: real 4K T_Body_BC + 8K T_Body_N + per-child facial SkinTint!
+        mh_bc, mh_n = t_mh_donors[donor_key]
         mi_handskin = make_or_load_mi(f"MI_V40_{kid_id}_HandSkin", mi_dir, kid_masters["handskin"])
-        if t_body:
-            MAT_ED.set_material_instance_texture_parameter_value(mi_handskin, ue.Name("BodyTex"), t_body)
+        MAT_ED.set_material_instance_texture_parameter_value(mi_handskin, ue.Name("HandBC"), mh_bc)
+        MAT_ED.set_material_instance_texture_parameter_value(mi_handskin, ue.Name("HandN"), mh_n)
+        MAT_ED.set_material_instance_vector_parameter_value(
+            mi_handskin, ue.Name("SkinTint"), ue.LinearColor(hand_tint[0], hand_tint[1], hand_tint[2], 1.0)
+        )
         save(mi_handskin)
 
         mi_beanie = None
@@ -1137,6 +1183,37 @@ def main():
         skc.set_editor_property("animation_data", ad)
         skc.override_animation_data(ka["anim"], True, True, float(phase_s), 1.0)
         nursery_updated.append({"actor": actor_lbl, "kid": kid_id, "loc": list(loc), "yaw": yaw, "anim": ka["anim"].get_name()})
+
+        # Spawn each Nursery child's Character-Root-aligned handheld narrative prop (matching child's exact Actor Scale -> 0.0mm registration & 0 VSM!)
+        if actor_lbl in handheld_props:
+            pname, sm_p, m_p = handheld_props[actor_lbl]
+            kid_scale = a.get_actor_scale3d()
+            pa = ACTORS.spawn_actor_from_class(ue.StaticMeshActor, V(*loc), R(0.0, 0.0, yaw))
+            pa.set_actor_scale3d(kid_scale)
+            pa.set_actor_label(f"V40_Nursery_Prop_{pname}")
+            pa.tags = [ue.Name(f"V40_Nursery_Prop_{pname}"), ue.Name("V40_C3_Nursery")]
+            pa.static_mesh_component.set_mobility(ue.ComponentMobility.MOVABLE)
+            pa.static_mesh_component.set_static_mesh(sm_p)
+            pa.static_mesh_component.set_material(0, m_p)
+            pa.static_mesh_component.set_cast_shadow(False)
+            pa.static_mesh_component.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
+            # Attach directly to child Actor so runtime look-at turns (UpdateM3LivingCast) AND hide/show
+            # lifecycle (RefreshM3CastVisibility -> GetAttachedActors) stay 100% in 0.0mm lockstep!
+            pa.attach_to_actor(
+                a,
+                ue.Name(),
+                ue.AttachmentRule.KEEP_WORLD,
+                ue.AttachmentRule.KEEP_WORLD,
+                ue.AttachmentRule.KEEP_WORLD,
+                False,
+            )
+            pb_org, pb_ext = pa.get_actor_bounds(False)
+            ue.log(
+                f"[V40_C3] Spawned handheld prop V40_Nursery_Prop_{pname} at {actor_lbl} "
+                f"(actor={loc}, yaw={yaw}, scale=({kid_scale.x:.3f},{kid_scale.y:.3f},{kid_scale.z:.3f}), "
+                f"bounds_ctr=({pb_org.x:.1f},{pb_org.y:.1f},{pb_org.z:.1f}), "
+                f"ext=({pb_ext.x:.1f},{pb_ext.y:.1f},{pb_ext.z:.1f}))"
+            )
 
     pod_updated = 0
     for actor_lbl, kid_id in pod_kids.items():

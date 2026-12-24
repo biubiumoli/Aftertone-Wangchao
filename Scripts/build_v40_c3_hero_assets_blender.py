@@ -24,12 +24,17 @@ Run via:
 import json
 import math
 import struct
+import sys
 import zlib
 from pathlib import Path
 import bmesh
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_v40_c3_mh_hands_graft as mh_graft
+import build_v40_c3_nursery_props as nprops
 
 ROOT = Path("/Users/luolingrui/codex_project/AftertoneUE")
 V32_KIDS = ROOT / "RawAssets/V32/Kids"
@@ -75,6 +80,39 @@ def export_static_ue_fbx(obj, out_path: Path):
         path_mode="STRIP",
     )
     assert res == {"FINISHED"}, f"Static FBX export failed for {out_path}: {res}"
+
+
+def export_kid_aligned_prop_fbx(obj, out_path: Path):
+    """Export a Character-Root-aligned handheld prop StaticMesh using the EXACT same Blender->UE
+    coordinate basis (axis_forward='-Z', axis_up='Y') as SK_V40_Kid*.fbx so placing the prop at
+    the child Actor's exact (Location, Rotation) in UE gives 0.0 mm registration!"""
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    mesh = obj.data
+    if len(mesh.uv_layers) < 2:
+        lm = mesh.uv_layers.new(name="LightmapUV")
+        mesh.uv_layers.active = lm
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.008, scale_to_bounds=True)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        mesh.uv_layers.active_index = 0
+    res = bpy.ops.export_scene.fbx(
+        filepath=str(out_path),
+        use_selection=True,
+        object_types={"MESH"},
+        axis_forward="-Z",
+        axis_up="Y",
+        apply_unit_scale=True,
+        apply_scale_options="FBX_SCALE_NONE",
+        bake_space_transform=True,
+        bake_anim=False,
+        add_leaf_bones=False,
+        mesh_smooth_type="FACE",
+        path_mode="STRIP",
+    )
+    assert res == {"FINISHED"}, f"Kid-aligned prop FBX export failed for {out_path}: {res}"
 
 
 def _write_gray_png(path: Path, width: int, height: int, grid: bytearray):
@@ -507,25 +545,24 @@ def upgrade_one_kid_mesh(kid_id: str, layout: str, has_beanie: bool):
     arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     msh_obj = next(o for o in bpy.data.objects if o.type == "MESH")
     mesh = msh_obj.data
+    # Clear any legacy baked 1-frame pose action (eliminates stale 180-deg L-hand twist in un-animated previews!)
+    if arm.animation_data is not None:
+        arm.animation_data_clear()
+    reset_pose(arm)
     orig_sk_names = [kb.name for kb in mesh.shape_keys.key_blocks] if mesh.shape_keys else []
 
+    body_slot = next(i for i, m in enumerate(mesh.materials) if "body" in m.name.lower())
     skin_slot = next(i for i, m in enumerate(mesh.materials) if "skin" in m.name.lower())
     hair_slot = next(i for i, m in enumerate(mesh.materials) if "hair" in m.name.lower())
     beanie_slot = next((i for i, m in enumerate(mesh.materials) if "beanie" in m.name.lower()), -1)
 
-    # Layer 1: Create dedicated HandSkin material slot so bare hands/wrists/fingers use pure SSS child skin
-    # (100% separated from cloth weave normal/roughness and adult body normal maps!)
+    # Path A (1 + 3): Dedicated MetaHuman 4K Sculpted Hand material slot (real sculpted fingernails, knuckles & 4K/8K textures!)
     hand_skin_mat = bpy.data.materials.new(name=f"M_{kid_id}_HandSkin")
     mesh.materials.append(hand_skin_mat)
     hand_skin_slot = len(mesh.materials) - 1
 
     head_vg = next(vg for vg in msh_obj.vertex_groups if "head" in vg.name.lower())
     head_vg_idx = head_vg.index
-    vg_names = {vg.index: vg.name for vg in msh_obj.vertex_groups}
-    hand_wrist_vgs = {i for i, n in vg_names.items() if any(k in n for k in ("Hand", "Finger", "Forearm"))}
-    finger_prox_vgs = {i for i, n in vg_names.items() if "Finger" in n and not n.endswith(("1", "2", "Nub"))}
-    finger_mid_dist_vgs = {i for i, n in vg_names.items() if "Finger" in n and n.endswith(("1", "2"))}
-    finger_all_vgs = finger_prox_vgs | finger_mid_dist_vgs
 
     # Open in bmesh preserving all shape keys cleanly!
     bm = bmesh.new()
@@ -534,83 +571,19 @@ def upgrade_one_kid_mesh(kid_id: str, layout: str, has_beanie: bool):
     uv_layer = bm.loops.layers.uv.verify()
     shape_layers = list(bm.verts.layers.shape.values())
 
-    # 0a. Layer 1 — Split ALL bare hand/wrist/finger skin polygons onto M_{kid_id}_HandSkin (zero sleeve/shoe bleed!)
-    reassigned_hand_skin = 0
-    for f in bm.faces:
-        u_avg = sum(lp[uv_layer].uv.x for lp in f.loops) / float(len(f.loops))
-        v_img_avg = 1.0 - (sum(lp[uv_layer].uv.y for lp in f.loops) / float(len(f.loops)))
-        if layout == "girl":
-            in_hand_uv = (v_img_avg < 0.272 and (u_avg < 0.212 or u_avg > 0.788))
-        else:
-            in_hand_uv = (v_img_avg > 0.832 and (u_avg < 0.258 or u_avg > 0.742))
-        if in_hand_uv:
-            w_hf = sum(sum(v[deform_layer].get(i, 0.0) for i in hand_wrist_vgs) for v in f.verts) / float(len(f.verts))
-            if w_hf > 0.50:
-                f.material_index = hand_skin_slot
-                reassigned_hand_skin += 1
-    assert reassigned_hand_skin >= 4200, f"{kid_id}: HandSkin split unexpectedly small ({reassigned_hand_skin})!"
+    # 0a. Graft real 4K MetaHuman sculpted hands (with per-child micro-sculpt variation & 100% preserved facial ShapeKeys!)
+    graft_stats = mh_graft.graft_mh_hands_onto_kid_bmesh(
+        kid_id, layout, arm, msh_obj, bm, deform_layer, uv_layer, shape_layers, hand_skin_slot
+    )
+    reassigned_hand_skin = graft_stats["added_mh_hand_faces"]
+    plumped_verts = graft_stats["added_mh_hand_verts"]
 
-    # 0b. Layer 3 — Gentle child finger plumping & Laplacian fairing (eliminates bony spindly twigs!)
-    # Operates in mesh-local cm (1.0 = 10 mm) while synchronizing ALL shape-key layers 1:1 so morphs never drift!
-    def _smoothstep(edge0: float, edge1: float, x: float) -> float:
-        t = max(0.0, min(1.0, (x - edge0) / max(edge1 - edge0, 1e-6)))
-        return t * t * (3.0 - 2.0 * t)
-
-    bm.verts.ensure_lookup_table()
-    bm.normal_update()
-    plump_peak_cm = 0.068 if layout == "girl" else 0.078  # +0.68mm girl / +0.78mm boy on slender mid/distal phalanges!
-
-    # Compute per-vertex finger skin weights once
-    finger_vert_weights = {}
-    for v in bm.verts:
-        w_p = sum(v[deform_layer].get(i, 0.0) for i in finger_prox_vgs)
-        w_d = sum(v[deform_layer].get(i, 0.0) for i in finger_mid_dist_vgs)
-        w_tot = min(1.0, w_p + w_d)
-        if w_tot > 0.18:
-            finger_vert_weights[v] = (w_tot, min(1.0, w_d))
-
-    # First: 2 gentle Laplacian fairing passes to smooth bony knuckle facets without shrinking finger volume
-    for _pass in range(2):
-        deltas = {}
-        for v, (w_tot, _w_d) in finger_vert_weights.items():
-            s_sm = _smoothstep(0.32, 0.80, w_tot)
-            if s_sm <= 1e-4 or not v.link_edges:
-                continue
-            nbrs = [e.other_vert(v).co for e in v.link_edges]
-            avg = sum(nbrs, Vector((0.0, 0.0, 0.0))) / float(len(nbrs))
-            # Blend 26% toward neighbor mean, projecting out inward normal shrinkage so fingers stay plump!
-            diff = avg - v.co
-            inward = min(0.0, diff.dot(v.normal))
-            diff_vol_safe = diff - v.normal * (inward * 0.72)
-            deltas[v] = diff_vol_safe * (0.28 * s_sm)
-        for v, d in deltas.items():
-            v.co += d
-            for sl in shape_layers:
-                v[sl] = v[sl] + d
-        bm.normal_update()
-
-    # Second: smooth outward child-finger plumping (gentle near knuckle web to prevent fusion, fuller on mid/tip!)
-    plumped_verts = 0
-    for v, (w_tot, w_d) in finger_vert_weights.items():
-        s_base = _smoothstep(0.20, 0.82, w_tot)
-        t_plump = s_base * (0.36 + 0.64 * _smoothstep(0.05, 0.68, w_d))
-        if t_plump <= 1e-4:
-            continue
-        d = v.normal * (plump_peak_cm * t_plump)
-        v.co += d
-        for sl in shape_layers:
-            v[sl] = v[sl] + d
-        plumped_verts += 1
-
-    # Verify post-plump bind-pose distal finger surface clearance stays cleanly non-intersecting (>= 4.5 mm!)
-    dist_sets = {}
-    for fi in range(1, 5):
-        vgs_d = {i for i, n in vg_names.items() if n == f"Bip01 L Finger{fi}2"}
-        dist_sets[fi] = [v.co.copy() for v in bm.verts if sum(v[deform_layer].get(i, 0.0) for i in vgs_d) > 0.65]
-    for a, b in ((1, 2), (2, 3), (3, 4)):
-        if dist_sets[a] and dist_sets[b]:
-            min_gap_mm = min((p - q).length for p in dist_sets[a] for q in dist_sets[b]) * 10.0
-            assert min_gap_mm >= 4.5, f"{kid_id}: post-plump bind gap Finger{a}-{b} too tight ({min_gap_mm:.2f}mm)!"
+    # 0b. For Kid04_DouZi: add snug curved khaki denim pocket welt on left hip so his tucked left hand enters cleanly!
+    pocket_faces = 0
+    if kid_id == "Kid04_DouZi":
+        pocket_faces = mh_graft.add_douzi_left_pocket_welt(
+            msh_obj, bm, deform_layer, uv_layer, shape_layers, body_slot, arm
+        )
 
     # 1. Strictly rescue ALL collarbone/neck polygons tagged Hair -> Skin (measured in local cm: Z in 104..123.5, Y < 5.5)
     # Preserves back-of-head pigtails (Y > 6.5 cm) while 100% eliminating the black collarbone triangle on all 6 kids!
@@ -800,7 +773,10 @@ def upgrade_one_kid_mesh(kid_id: str, layout: str, has_beanie: bool):
                 for lp, uv in zip(f.loops, ((u00, w00), (u10, w10), (u11, w11), (u01, w01))):
                     lp[uv_layer].uv = uv
 
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    # Recalc normals ONLY on non-HandSkin faces (grafted MetaHuman hands already have 100% verified outward winding!)
+    non_hand_faces = [f for f in bm.faces if f.material_index != hand_skin_slot]
+    if non_hand_faces:
+        bmesh.ops.recalc_face_normals(bm, faces=non_hand_faces)
     bm.to_mesh(mesh)
     bm.free()
     mesh.update()
@@ -952,83 +928,76 @@ def orient_forearm_and_wrist(arm, side: str, forearm_dir: Vector, hand_dir: Vect
         aim_bone_to_dir(arm, ha_name, f2_name, hand_dir)
 
 
-# 12 Bespoke, Role-Driven Child Hand Profiles (6 Children x Asymmetric Left/Right — ZERO Chicken Claws!)
-# Empirically verified on BOTH Female_Child_01 & Male_Child_01 true bind poses:
-#   - Flexion: Local +Z (+deg) curls Fingers 1..4 STRICTLY INTO THE PALM on BOTH L and R!
-#   - Smooth Human Arc: STRICTLY d0 >= d1 >= d2 on EVERY finger (bind pose already has ~22 deg curl;
-#     never let d1 > d0, which creates a hooked bird-claw middle knuckle!).
-#   - Active Adduction (closing starfish V-gaps side-by-side toward Finger2 Middle):
-#     * On LEFT (L):  Finger1 adducts on Y -deg; Finger3 & Finger4 adduct on Y +deg!
-#     * On RIGHT (R): exact mirror (* -1.0)!
-#   - Thumb (Finger0/01/02): curls toward palm/index on +Z (+deg on BOTH L & R),
-#     opposes into palm plane on X (-deg on L, +deg on R), and tucks gently toward index on Y!
+# 12 Bespoke, Expressive MetaHuman 4K Child Hand Profiles (6 Kids x Asymmetric Left/Right)
+# ZERO stiff plastic-board clamped fingers & ZERO starfish claws!
+# With real 4K sculpted MetaHuman hands (real fingernails, knuckles & pads), every relaxed/cradling
+# hand preserves natural 1.5-3.5 deg breathing micro-gaps + organic staggered height variation!
 HAND_PROFILES = {
-    # 1. Kid01_XiaoSui (Girl, Protagonist Stand): serene closed soft side-drape left hand + gentle hem-touch right hand
-    "xiaosui_left_drape": {
-        "fingers": [(12.0, 9.0, 6.0), (15.0, 11.0, 7.0), (19.0, 14.0, 9.0), (23.0, 17.0, 11.0)],
-        "adduct":  [-3.2, 0.0, 6.5, 13.5],
-        "thumb":   (18.0, 16.0, 13.0, 9.0),   # (f0_z_curl, f0_x_oppose_mag, f01_z, f02_z)
+    # 1. Kid01_XiaoSui (Girl, Hugging Cloth Whale Plushie): soft asymmetric cradling around plump cloth whale!
+    "xiaosui_left_whale_cup": {
+        "fingers": [(16.0, 12.0, 7.0), (20.0, 15.0, 9.0), (25.0, 18.0, 11.0), (30.0, 22.0, 13.0)],
+        "adduct":  [-1.0, 0.0, 4.2, 10.0],
+        "thumb":   (10.0, 10.0, 8.0, 5.0),
     },
-    "xiaosui_right_hem": {
-        "fingers": [(20.0, 15.0, 10.0), (25.0, 19.0, 12.0), (30.0, 23.0, 15.0), (35.0, 26.0, 17.0)],
-        "adduct":  [-2.8, 0.0, 7.0, 14.5],
-        "thumb":   (24.0, 22.0, 18.0, 12.0),
+    "xiaosui_right_whale_pat": {
+        "fingers": [(12.0, 9.0, 5.0), (16.0, 12.0, 7.0), (21.0, 15.0, 9.0), (26.0, 19.0, 11.0)],
+        "adduct":  [-0.8, 0.0, 3.6, 9.0],
+        "thumb":   (12.0, 12.0, 9.0, 6.0),
     },
-    # 2. Kid02_XiaoNan (Boy, Stool Sit): relaxed closed left hand resting over knee + soft half-curled right thigh rest
-    "xiaonan_left_knee": {
-        "fingers": [(12.0, 9.0, 6.0), (15.0, 11.0, 7.0), (19.0, 14.0, 9.0), (23.0, 17.0, 11.0)],
-        "adduct":  [-4.2, 0.0, 12.5, 22.0],
-        "thumb":   (17.0, 15.0, 12.0, 8.0),
+    # 2. Kid02_XiaoNan (Boy, Stool Sit Holding Open Picture Book): fingers wrap hardcover edges, thumbs rest on open pages!
+    "xiaonan_left_book_hold": {
+        "fingers": [(28.0, 21.0, 13.0), (33.0, 25.0, 15.0), (38.0, 28.0, 17.0), (42.0, 31.0, 19.0)],
+        "adduct":  [-1.2, 0.0, 6.0, 12.5],
+        "thumb":   (8.0, 10.0, 6.0, 4.0),
     },
-    "xiaonan_right_thigh": {
-        "fingers": [(22.0, 17.0, 11.0), (27.0, 21.0, 14.0), (32.0, 24.0, 16.0), (36.0, 27.0, 18.0)],
-        "adduct":  [-4.5, 0.0, 13.5, 23.0],
-        "thumb":   (24.0, 21.0, 18.0, 12.0),
+    "xiaonan_right_book_hold": {
+        "fingers": [(24.0, 18.0, 11.0), (30.0, 22.0, 14.0), (35.0, 26.0, 16.0), (40.0, 30.0, 18.0)],
+        "adduct":  [-1.0, 0.0, 5.5, 12.0],
+        "thumb":   (9.0, 11.0, 7.0, 4.0),
     },
-    # 3. Kid03_YanYan (Girl, Shy Forearm-Sleeve Hold): ZERO air-tangled finger clash!
-    # Left hand relaxed softly downward across waist; right hand tenderly wraps/rests over left lower forearm sleeve!
-    "yanyan_left_sleeve_rest": {
-        "fingers": [(15.0, 11.0, 7.0), (19.0, 14.0, 9.0), (23.0, 17.0, 11.0), (27.0, 20.0, 13.0)],
-        "adduct":  [-3.2, 0.0, 7.0, 14.0],
-        "thumb":   (20.0, 18.0, 14.0, 10.0),
+    # 3. Kid03_YanYan (Girl, Shy Stand Holding Origami Lucky Star): delicate right 3-finger star pinch + relaxed left cascade!
+    "yanyan_left_relaxed_drape": {
+        "fingers": [(10.0, 7.0, 4.0), (15.0, 11.0, 7.0), (22.0, 16.0, 10.0), (29.0, 21.0, 13.0)],
+        "adduct":  [-0.8, 0.0, 3.8, 9.2],
+        "thumb":   (12.0, 11.0, 8.0, 5.0),
     },
-    "yanyan_right_sleeve_hold": {
-        "fingers": [(25.0, 19.0, 12.0), (29.0, 22.0, 14.0), (33.0, 25.0, 16.0), (37.0, 28.0, 18.0)],
+    "yanyan_right_star_pinch": {
+        "fingers": [(24.0, 18.0, 11.0), (27.0, 20.0, 12.0), (38.0, 28.0, 17.0), (45.0, 34.0, 21.0)],
+        "adduct":  [-0.5, 0.0, 4.5, 10.2],
+        "thumb":   (20.0, 18.0, 14.0, 9.0),
+    },
+    # 4. Kid04_DouZi (Boy, Stand): left hand tucked naturally into khaki front pocket (thumb hooked at rim) + casual relaxed right!
+    "douzi_left_pocket_tuck": {
+        "fingers": [(20.0, 15.0, 9.0), (24.0, 18.0, 11.0), (28.0, 21.0, 13.0), (32.0, 24.0, 15.0)],
         "adduct":  [-2.0, 0.0, 7.5, 14.5],
-        "thumb":   (24.0, 22.0, 18.0, 12.0),
+        "thumb":   (6.0, 6.0, 5.0, 3.0),
     },
-    # 4. Kid04_DouZi (Boy, Stand): compact casual left pocket half-fist + naturally closed relaxed right side drape
-    "douzi_left_halffist": {
-        "fingers": [(38.0, 30.0, 19.0), (43.0, 34.0, 22.0), (48.0, 38.0, 25.0), (52.0, 41.0, 27.0)],
-        "adduct":  [-3.2, 0.0, 14.0, 24.0],
-        "thumb":   (30.0, 28.0, 24.0, 16.0),
+    "douzi_right_casual_drape": {
+        "fingers": [(11.0, 8.0, 5.0), (16.0, 12.0, 7.0), (23.0, 17.0, 11.0), (30.0, 22.0, 14.0)],
+        "adduct":  [-1.0, 0.0, 6.0, 12.5],
+        "thumb":   (12.0, 11.0, 9.0, 6.0),
     },
-    "douzi_right_open": {
-        "fingers": [(16.0, 12.0, 8.0), (20.0, 15.0, 10.0), (24.0, 18.0, 12.0), (28.0, 21.0, 14.0)],
-        "adduct":  [-4.5, 0.0, 14.5, 23.5],
-        "thumb":   (22.0, 20.0, 16.0, 11.0),
+    # 5. Kid05_XiaMi (Girl, Low Stool Holding Wooden Toy Block): asymmetric two-hand cradling of honey-birch marine block!
+    "xiami_left_block_cradle": {
+        "fingers": [(20.0, 15.0, 9.0), (24.0, 18.0, 11.0), (29.0, 21.0, 13.0), (34.0, 25.0, 15.0)],
+        "adduct":  [-0.8, 0.0, 4.2, 9.8],
+        "thumb":   (14.0, 12.0, 10.0, 6.0),
     },
-    # 5. Kid05_XiaMi (Girl, Low Wooden Stool Sit): graceful closed left thigh rest + delicate soft right knee drape
-    "xiami_left_lap": {
-        "fingers": [(15.0, 11.0, 7.0), (19.0, 14.0, 9.0), (23.0, 17.0, 11.0), (27.0, 20.0, 13.0)],
-        "adduct":  [-3.0, 0.0, 6.8, 14.0],
-        "thumb":   (19.0, 16.0, 14.0, 9.0),
+    "xiami_right_block_steady": {
+        "fingers": [(14.0, 10.0, 6.0), (18.0, 13.0, 8.0), (24.0, 18.0, 11.0), (30.0, 22.0, 14.0)],
+        "adduct":  [-0.6, 0.0, 3.6, 9.0],
+        "thumb":   (12.0, 11.0, 9.0, 6.0),
     },
-    "xiami_right_knee": {
-        "fingers": [(11.0, 8.0, 5.0), (14.0, 10.0, 7.0), (18.0, 13.0, 9.0), (22.0, 16.0, 11.0)],
-        "adduct":  [-3.0, 0.0, 6.5, 13.5],
-        "thumb":   (16.0, 14.0, 12.0, 8.0),
+    # 6. Kid06_AZhao (Boy, Kneeling Draw): gently breathing paper-steadying left hand + authentic right 3-finger crayon tripod!
+    "azhao_left_paper_steady": {
+        "fingers": [(8.0, 5.0, 3.0), (10.0, 7.0, 4.0), (13.0, 9.0, 6.0), (16.0, 11.0, 7.0)],
+        "adduct":  [-0.5, 0.0, 5.0, 11.0],
+        "thumb":   (9.0, 8.0, 7.0, 4.0),
     },
-    # 6. Kid06_AZhao (Boy, Kneeling Draw): softly semi-adducted rug support left palm + authentic right tripod crayon grip!
-    "azhao_left_rug_support": {
-        "fingers": [(9.0, 7.0, 5.0), (9.0, 7.0, 5.0), (11.0, 8.0, 6.0), (13.0, 10.0, 7.0)],
-        "adduct":  [-2.5, 0.0, 9.5, 17.5],
-        "thumb":   (13.0, 11.0, 10.0, 7.0),
-    },
-    "azhao_right_crayon_grip": {
-        "fingers": [(32.0, 24.0, 16.0), (38.0, 28.0, 18.0), (54.0, 42.0, 28.0), (58.0, 46.0, 30.0)],
-        "adduct":  [-2.8, 0.0, 19.5, 28.0],
-        "thumb":   (26.0, 22.0, 24.0, 16.0),
+    "azhao_right_crayon_tripod": {
+        "fingers": [(32.0, 24.0, 15.0), (36.0, 27.0, 17.0), (52.0, 40.0, 26.0), (56.0, 43.0, 28.0)],
+        "adduct":  [-1.5, 0.0, 9.0, 17.5],
+        "thumb":   (24.0, 20.0, 18.0, 12.0),
     },
 }
 
@@ -1102,96 +1071,100 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
     hand_specs = {}
 
     if preset == "XiaoSui_HeroStand":
-        # Natural contrapposto hero stance: left arm relaxed softly down beside outer thigh (palm inward),
-        # right hand lifted gently to rest lightly near waist/hem — warm, open, zero crotch-crossing awkwardness!
+        # 01 Kid01_XiaoSui: Warm hero stance gently cradling her handmade indigo cloth whale plushie (SM_V40_Prop_ClothWhale)
+        # in front of lower chest/waist! Left hand cups the lower-left oatmeal belly/flank, right hand rests softly over indigo back!
         rot_axis("Bip01 Pelvis", AX_YAW_LEFT, -6.0)
-        rot_axis("Bip01 Pelvis", AX_ROLL_R, -2.5)
-        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 3.0 + 0.7 * br)
-        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 2.5 + 0.8 * br)
-        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 5.0 + 0.6 * br2)
-        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -2.0 - 0.5 * br)
+        rot_axis("Bip01 Pelvis", AX_ROLL_R, -2.0)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.5 + 0.35 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 2.0 + 0.35 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 4.5 + 0.4 * br2)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -1.5 - 0.35 * br)
         rot_axis("Bip01 Head",   AX_ROLL_R, 3.5 + 0.8 * br2)
-        rot_axis("Bip01 Head",   AX_YAW_LEFT, 4.0 + 1.2 * br2)
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, 4.0 + 1.1 * br2)
 
         aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.04, 0.03, -1.0)))
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((0.02, 0.05, -1.0)))
         aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.10, -0.14, -0.985)))
         aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.06, -0.02, -0.998)))
 
-        # Left arm relaxed softly beside left thigh (palm inward!); Right arm gently bent resting near right waist/hem
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.12, 0.02 - 0.010 * br, -0.992)))
-        orient_forearm_and_wrist(arm, "L", Vector((-0.02, -0.22, -0.975 + 0.014 * br)),
-                                 Vector((-0.05, -0.24, -0.969)), Vector((-0.95, -0.28, -0.14)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.20, -0.10 - 0.010 * br, -0.974)))
-        orient_forearm_and_wrist(arm, "R", Vector((0.36, -0.66, -0.658 + 0.016 * br)),
-                                 Vector((0.28, -0.72, -0.635)), Vector((0.68, 0.58, -0.44)))
+        # Both arms gently cradling the 21.5 cm plush whale right in front of waist/lower ribs!
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.14, -0.14, -0.980)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.34, -0.82, -0.460 + 0.003 * br)),
+                                 Vector((-0.38, -0.82, -0.425)), Vector((-0.68, 0.34, 0.65)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.14, -0.18, -0.974)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.36, -0.84, -0.405 + 0.003 * br)),
+                                 Vector((0.40, -0.84, -0.365)), Vector((0.76, 0.56, -0.33)))
         hand_specs = {
-            "L": ("xiaosui_left_drape", Vector((-0.94, -0.30, -0.14))),
-            "R": ("xiaosui_right_hem",  Vector((0.68, 0.58, -0.44))),
+            "L": ("xiaosui_left_whale_cup",  Vector((-0.68, 0.34, 0.65))),
+            "R": ("xiaosui_right_whale_pat", Vector((0.76, 0.56, -0.33))),
         }
 
     elif preset == "Kid_StoolSit":
-        # Kid02_XiaoNan: Seated squarely on 36 cm wooden StoolA_2, flat feet, left palm draped open on left knee,
-        # right hand casually half-curled on right thigh!
-        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 5.5 + 0.8 * br)
-        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 4.0 + 0.7 * br)
-        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 4.0)
-        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -4.5 - 0.5 * br)
-        rot_axis("Bip01 Head",   AX_YAW_LEFT, 6.0 + 1.4 * br2)
-        rot_axis("Bip01 Head",   AX_ROLL_R, -2.5)
+        # 02 Kid02_XiaoNan: Seated squarely on 36 cm wooden StoolA_2, holding open illustrated marine storybook
+        # (SM_V40_Prop_PictureBook) across his knees with both hands framing the outer edges & thumbs resting on the pages!
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 5.5 + 0.35 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 4.0 + 0.35 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 3.5)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -2.0 - 0.35 * br)
+        rot_axis("Bip01 Head",   AX_FWD_PITCH, 6.5 + 0.6 * br2)  # looking softly down toward the open picture book!
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, 4.5 + 1.0 * br2)
+        rot_axis("Bip01 Head",   AX_ROLL_R, -2.0)
 
-        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.14, -0.985, -0.09)))
+        aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.15, -0.984, -0.09)))
         aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.04, 0.08, -0.996)))
-        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.12, -0.988, -0.09)))
+        aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.14, -0.986, -0.09)))
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.03, 0.06, -0.997)))
-        # Keep sneaker soles 100% flat on wood floor!
-        aim_bone_to_dir(arm, "Bip01 L Foot", "Bip01 L Toe0", Vector((0.08, -0.78, -0.62)))
-        aim_bone_to_dir(arm, "Bip01 R Foot", "Bip01 R Toe0", Vector((-0.06, -0.78, -0.62)))
+        aim_bone_to_dir(arm, "Bip01 L Foot",  "Bip01 L Toe0", Vector((0.08, -0.78, -0.62)))
+        aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((-0.06, -0.78, -0.62)))
 
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.14, -0.22, -0.965)))
-        orient_forearm_and_wrist(arm, "L", Vector((-0.14, -0.84, -0.524 + 0.014 * br)),
-                                 Vector((-0.08, -0.88, -0.468)), Vector((-0.18, -0.22, -0.96)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.14, -0.20, -0.970)))
-        orient_forearm_and_wrist(arm, "R", Vector((0.16, -0.80, -0.578 + 0.014 * br)),
-                                 Vector((0.12, -0.86, -0.496)), Vector((0.36, -0.18, -0.91)))
+        # Forearms forward-inward gripping the 25.5 cm open picture book edges (~25 cm palm span -> 4 fingers cleanly UNDER
+        # hardcover board, both sculpted MetaHuman thumbs visibly resting ON TOP of cream outer paper margins!)
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.14, -0.24, -0.960)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.15, -0.90, -0.398 + 0.003 * br)),
+                                 Vector((-0.13, -0.92, -0.356)), Vector((-0.82, 0.12, 0.56)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.14, -0.24, -0.960)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.12, -0.91, -0.398 + 0.003 * br)),
+                                 Vector((0.10, -0.93, -0.356)), Vector((0.82, 0.12, 0.56)))
         hand_specs = {
-            "L": ("xiaonan_left_knee",   Vector((-0.18, -0.22, -0.96))),
-            "R": ("xiaonan_right_thigh", Vector((0.36, -0.18, -0.91))),
+            "L": ("xiaonan_left_book_hold",  Vector((-0.78, 0.14, 0.61))),
+            "R": ("xiaonan_right_book_hold", Vector((0.78, 0.14, 0.61))),
         }
 
     elif preset == "Kid_RelaxedStandB":
-        # Kid03_YanYan: authentic shy 7-year-old girl posture — left arm softly across lower front waist (clean downward
-        # rest near right hip hem), right hand tenderly resting over her LEFT LOWER FOREARM SLEEVE (zero air-tangled finger clash!)
+        # 03 Kid03_YanYan: Poetic shy stance — right MetaHuman hand softly raised at waist cradling a butter-gold 3D folded
+        # origami lucky star (SM_V40_Prop_OrigamiStar), left arm hanging gently relaxed at her side with staggered natural fingers!
         rot_axis("Bip01 Pelvis", AX_YAW_LEFT, 8.0)
-        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.5 + 0.6 * br)
-        rot_axis("Bip01 Spine2", AX_YAW_LEFT, -6.0)
-        rot_axis("Bip01 Head",   AX_ROLL_R, -5.5 + 0.9 * br2)
-        rot_axis("Bip01 Head",   AX_YAW_LEFT, -5.0 + 1.0 * br2)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.0 + 0.35 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, -5.5)
+        rot_axis("Bip01 Head",   AX_FWD_PITCH, 4.0)
+        rot_axis("Bip01 Head",   AX_ROLL_R, -5.0 + 0.8 * br2)
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, -4.5 + 1.0 * br2)
 
         aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.05, 0.02, -0.998)))
         aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.02, 0.03, -0.999)))
         aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.12, -0.10, -0.987)))
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.07, 0.02, -0.997)))
 
-        # Left arm gently descends forward-inward across waist; right arm reaches across to hold left lower sleeve (~10 cm clear of left hand!)
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.10, -0.14, -0.985)))
-        orient_forearm_and_wrist(arm, "L", Vector((-0.56, -0.46, -0.689 + 0.014 * br)),
-                                 Vector((-0.44, -0.34, -0.831)), Vector((-0.12, 0.92, -0.37)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.10, -0.24, -0.966)))
-        orient_forearm_and_wrist(arm, "R", Vector((0.76, -0.52, -0.390 + 0.014 * br)),
-                                 Vector((0.82, -0.34, -0.460)), Vector((0.12, 0.92, -0.37)))
+        # Left hand relaxed gently at left hip; Right hand lifted softly in front of waist holding origami lucky star!
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.12, 0.02 - 0.008 * br, -0.992)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.02, -0.22, -0.975 + 0.010 * br)),
+                                 Vector((-0.05, -0.24, -0.969)), Vector((-0.95, -0.26, -0.15)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.12, -0.20, -0.972)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.46, -0.84, -0.285 + 0.003 * br)),
+                                 Vector((0.42, -0.88, -0.225)), Vector((0.32, 0.42, 0.85)))
         hand_specs = {
-            "L": ("yanyan_left_sleeve_rest",  Vector((-0.12, 0.92, -0.37))),
-            "R": ("yanyan_right_sleeve_hold", Vector((0.12, 0.92, -0.37))),
+            "L": ("yanyan_left_relaxed_drape", Vector((-0.95, -0.26, -0.15))),
+            "R": ("yanyan_right_star_pinch",   Vector((0.32, 0.42, 0.85))),
         }
 
     elif preset == "Kid_RelaxedStandA":
-        # Kid04_DouZi (green + terracotta cuffed beanie): relaxed boy stance — left hand resting naturally near left
-        # trouser pocket in a loose boy half-fist (palm inward, ZERO stiff belly claw!), right hand relaxed & open!
+        # 04 Kid04_DouZi (green + terracotta cuffed beanie): confident casual boy stance —
+        # LEFT MetaHuman hand tucked naturally inside his left khaki trouser front pocket (behind sculpted denim pocket welt,
+        # thumb casually resting at pocket lip!), RIGHT MetaHuman hand relaxed & breathing beside his right thigh!
         rot_axis("Bip01 Pelvis", AX_YAW_LEFT, -9.0)
         rot_axis("Bip01 Pelvis", AX_ROLL_R, 3.0)
-        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.0 + 0.7 * br)
-        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 7.0 + 0.8 * br2)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 2.0 + 0.4 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 7.0 + 0.6 * br2)
         rot_axis("Bip01 Head",   AX_ROLL_R, 4.0 + 0.8 * br2)
         rot_axis("Bip01 Head",   AX_YAW_LEFT, 6.0 + 1.2 * br2)
 
@@ -1200,28 +1173,30 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
         aim_bone_to_dir(arm, "Bip01 R Thigh", "Bip01 R Calf", Vector((-0.15, -0.15, -0.977)))
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.09, 0.02, -0.996)))
 
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.20, 0.06, -0.978)))
-        orient_forearm_and_wrist(arm, "L", Vector((-0.12, -0.36, -0.925 + 0.014 * br)),
-                                 Vector((-0.10, -0.38, -0.919)), Vector((-0.94, 0.28, -0.18)))
+        # Left elbow naturally angled slightly outward, forearm bringing wrist & back of hand cleanly IN FRONT of
+        # left khaki trouser pocket so 4 fingers tuck behind the smooth pocket lip & sculpted thumb rests casually at rim!
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.22, 0.00, -0.975)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.26, -0.44, -0.860 + 0.003 * br)),
+                                 Vector((-0.28, -0.18, -0.943)), Vector((-0.88, 0.44, -0.18)))
         aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.15, -0.06, -0.987)))
-        orient_forearm_and_wrist(arm, "R", Vector((-0.02, -0.28, -0.960 + 0.012 * br)),
+        orient_forearm_and_wrist(arm, "R", Vector((-0.02, -0.28, -0.960 + 0.010 * br)),
                                  Vector((0.02, -0.30, -0.954)), Vector((0.96, 0.22, -0.16)))
         hand_specs = {
-            "L": ("douzi_left_halffist", Vector((-0.94, 0.28, -0.18))),
-            "R": ("douzi_right_open",    Vector((0.96, 0.22, -0.16))),
+            "L": ("douzi_left_pocket_tuck",   Vector((-0.90, 0.40, -0.16))),
+            "R": ("douzi_right_casual_drape", Vector((0.96, 0.22, -0.16))),
         }
 
     elif preset == "Kid_FloorSitLook":
-        # Kid05_XiaMi: Graceful seated posture on child-sized wooden Nursery low stool (28.3 cm top = 0.0mm contact)!
-        # Knees comfortably together, flat teal sneakers, warm hands resting palm-down on thighs with subtle asymmetry!
+        # 05 Kid05_XiaMi: Seated gracefully on child-sized wooden Nursery low stool (28.3 cm top = 0.0mm kiss contact!),
+        # gently cradling a warm honey-birch wooden marine-star toy block (SM_V40_Prop_WoodBlock) above her lap!
         rot_axis("Bip01 Pelvis", AX_FWD_PITCH, -2.0)
-        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 4.5 + 0.7 * br)
-        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 3.0 + 0.6 * br)
-        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 5.0)
-        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -4.5 - 0.5 * br)
-        rot_axis("Bip01 Head",   AX_FWD_PITCH, -3.5)
-        rot_axis("Bip01 Head",   AX_ROLL_R, -3.5 + 0.9 * br2)
-        rot_axis("Bip01 Head",   AX_YAW_LEFT, 8.5 + 1.4 * br2)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 4.5 + 0.35 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 3.0 + 0.35 * br)
+        rot_axis("Bip01 Spine2", AX_YAW_LEFT, 4.5)
+        rot_axis("Bip01 Neck",   AX_FWD_PITCH, -4.0 - 0.35 * br)
+        rot_axis("Bip01 Head",   AX_FWD_PITCH, -2.5)
+        rot_axis("Bip01 Head",   AX_ROLL_R, -3.0 + 0.8 * br2)
+        rot_axis("Bip01 Head",   AX_YAW_LEFT, 8.0 + 1.2 * br2)
 
         aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.08, -0.990, -0.11)))
         aim_bone_to_dir(arm, "Bip01 L Calf",  "Bip01 L Foot", Vector((0.02,  0.08,  -0.996)))
@@ -1230,28 +1205,28 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
         aim_bone_to_dir(arm, "Bip01 L Foot",  "Bip01 L Toe0", Vector((0.05, -0.78,  -0.62)))
         aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((-0.04, -0.78, -0.62)))
 
-        # Keep BOTH hands cleanly resting ON TOP of thighs (zero thigh mesh clipping!)
-        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.13, -0.18, -0.975)))
-        orient_forearm_and_wrist(arm, "L", Vector((-0.16, -0.88, -0.447 + 0.010 * br)),
-                                 Vector((-0.12, -0.92, -0.373)), Vector((-0.20, -0.18, -0.96)))
-        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.12, -0.16, -0.980)))
-        orient_forearm_and_wrist(arm, "R", Vector((0.16, -0.86, -0.484 + 0.010 * br)),
-                                 Vector((0.10, -0.91, -0.402)), Vector((0.14, -0.20, -0.97)))
+        # Asymmetric two-hand cradling of the 6.2 cm birch wooden toy block cleanly above her lap (zero thigh clipping!)
+        aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.12, -0.22, -0.968)))
+        orient_forearm_and_wrist(arm, "L", Vector((-0.44, -0.84, -0.318 + 0.003 * br)),
+                                 Vector((-0.38, -0.88, -0.285)), Vector((-0.78, 0.22, 0.58)))
+        aim_bone_to_dir(arm, "Bip01 R UpperArm", "Bip01 R Forearm", Vector((-0.12, -0.24, -0.963)))
+        orient_forearm_and_wrist(arm, "R", Vector((0.46, -0.84, -0.286 + 0.003 * br)),
+                                 Vector((0.38, -0.88, -0.285)), Vector((0.86, 0.28, -0.42)))
         hand_specs = {
-            "L": ("xiami_left_lap",   Vector((-0.20, -0.18, -0.96))),
-            "R": ("xiami_right_knee", Vector((0.14, -0.20, -0.97))),
+            "L": ("xiami_left_block_cradle",  Vector((-0.78, 0.22, 0.58))),
+            "R": ("xiami_right_block_steady", Vector((0.86, 0.28, -0.42))),
         }
 
     elif preset == "Kid_FloorDraw":
-        # Kid06_AZhao (striped + navy cuffed beanie): Biomechanically natural SEIZA KNEELING-ON-RUG drawing posture!
-        # Left palm planted FLAT on rug supporting torso weight (splayed natural support hand);
-        # Right hand in authentic tripod crayon grip reaching down over crayons & sketchbook!
+        # 06 Kid06_AZhao (striped + navy cuffed beanie): Biomechanically natural SEIZA KNEELING-ON-RUG drawing posture!
+        # Left MetaHuman hand gently resting on the white drawing pad steadying the paper (breathing relaxed fingers!);
+        # Right MetaHuman hand holding striped vermilion wax crayon (SM_V40_Prop_Crayon) in real 3-finger tripod writing grip!
         rot_axis("Bip01 Pelvis", AX_FWD_PITCH, 26.5)
-        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 14.0 + 0.5 * br)
-        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 11.5 + 0.5 * br)
+        rot_axis("Bip01 Spine",  AX_FWD_PITCH, 14.0 + 0.35 * br)
+        rot_axis("Bip01 Spine1", AX_FWD_PITCH, 11.5 + 0.35 * br)
         rot_axis("Bip01 Spine2", AX_YAW_LEFT, -6.0)
         rot_axis("Bip01 Neck",   AX_FWD_PITCH, 1.0)
-        rot_axis("Bip01 Head",   AX_FWD_PITCH, 5.0 + 0.9 * br2)
+        rot_axis("Bip01 Head",   AX_FWD_PITCH, 5.0 + 0.8 * br2)
         rot_axis("Bip01 Head",   AX_ROLL_R, 3.0)
 
         aim_bone_to_dir(arm, "Bip01 L Thigh", "Bip01 L Calf", Vector((0.09, -0.82, -0.565)))
@@ -1261,8 +1236,8 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
         aim_bone_to_dir(arm, "Bip01 R Calf",  "Bip01 R Foot", Vector((-0.04, 0.996,  0.03)))
         aim_bone_to_dir(arm, "Bip01 R Foot",  "Bip01 R Toe0", Vector((-0.04, 0.988,  0.14)))
 
-        draw_x = 0.05 * math.sin(2.0 * math.pi * u * 2.0)
-        draw_y = 0.035 * math.cos(2.0 * math.pi * u * 2.0)
+        draw_x = 0.008 * math.sin(2.0 * math.pi * u * 2.0)
+        draw_y = 0.006 * math.cos(2.0 * math.pi * u * 2.0)
         aim_bone_to_dir(arm, "Bip01 L UpperArm", "Bip01 L Forearm", Vector((0.22, -0.26, -0.940)))
         orient_forearm_and_wrist(arm, "L", Vector((-0.08, -0.14, -0.987)),
                                  Vector((0.06, -0.98, -0.14)), Vector((0.0, 0.14, -0.99)))
@@ -1270,8 +1245,8 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
         orient_forearm_and_wrist(arm, "R", Vector((0.22 + draw_x, -0.58 + draw_y, -0.784)),
                                  Vector((0.16, -0.84, -0.52)), Vector((0.68, 0.18, -0.71)))
         hand_specs = {
-            "L": ("azhao_left_rug_support",  Vector((0.0, 0.14, -0.99))),
-            "R": ("azhao_right_crayon_grip", Vector((0.68, 0.18, -0.71))),
+            "L": ("azhao_left_paper_steady",   Vector((0.0, 0.14, -0.99))),
+            "R": ("azhao_right_crayon_tripod", Vector((0.68, 0.18, -0.71))),
         }
 
     bpy.context.view_layer.update()
@@ -1331,15 +1306,17 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
                 deltas.append(round(closer_mm, 1))
             t_dist_after = ((mw @ arm.pose.bones[f"Bip01 {side} Finger02"].tail) - base["palm_ctr"]).length
             t_closer_mm = (base["thumb_dist"] - t_dist_after) * 1000.0
-            assert t_closer_mm > 2.0, (
-                f"{preset} [{side}] Thumb did not tuck naturally toward palm (closer={t_closer_mm:+.1f}mm)!"
+            # Note: pocket-hooked & book-margin thumbs intentionally stay gently extended rather than deeply tucked!
+            min_thumb_mm = 0.8 if ("pocket" in prof_name or "book" in prof_name) else 2.0
+            assert t_closer_mm >= min_thumb_mm, (
+                f"{preset} [{side}] Thumb did not engage naturally (closer={t_closer_mm:+.1f}mm < {min_thumb_mm})!"
             )
-            # Active adduction check: tip gaps MUST close significantly below starfish bind pose AND avoid clipping (>= 7.5 mm center-to-center)!
+            # Natural breathing spacing check on MetaHuman 4K sculpted hands:
+            # Prevents BOTH finger overlap (clamped board!) AND starfish splay (chicken claw)!
             after_gaps = [
                 round(((mw @ arm.pose.bones[f"Bip01 {side} Finger{a}2"].tail) - (mw @ arm.pose.bones[f"Bip01 {side} Finger{b}2"].tail)).length * 1000.0, 1)
                 for a, b in ((1, 2), (2, 3), (3, 4))
             ]
-            # Project onto lateral hand axis (Index->Pinky) so staggered flexion lengths don't disguise wide lateral V-gaps!
             p_f1k = mw @ arm.pose.bones[f"Bip01 {side} Finger1"].head
             p_f4k = mw @ arm.pose.bones[f"Bip01 {side} Finger4"].head
             lat_ax = (p_f4k - p_f1k).normalized()
@@ -1347,32 +1324,17 @@ def apply_pose_preset(arm, preset: str, u: float, verify_hands: bool = False):
                 round(abs(((mw @ arm.pose.bones[f"Bip01 {side} Finger{b}2"].tail) - (mw @ arm.pose.bones[f"Bip01 {side} Finger{a}2"].tail)).dot(lat_ax)) * 1000.0, 1)
                 for a, b in ((1, 2), (2, 3), (3, 4))
             ]
-            assert all(g >= 7.5 for g in after_gaps), (
+            assert all(g >= 8.0 for g in after_gaps), (
                 f"{preset} [{side}] {prof_name}: finger tips overlapping! gaps_mm={after_gaps}"
             )
-            assert all(g >= 6.4 for g in lat_gaps), (
-                f"{preset} [{side}] {prof_name}: lateral finger overlap! lat_gaps_mm={lat_gaps}"
+            assert all(g >= 7.0 for g in lat_gaps), (
+                f"{preset} [{side}] {prof_name}: fingers overly clamped! lat_gaps_mm={lat_gaps}"
             )
-            # Every adducted profile must keep all lateral finger gaps compact (<= 14.5 mm on rug brace, <= 13.0 mm otherwise)!
-            max_lat = 14.5 if "rug_support" in prof_name else 13.0
+            max_lat = 17.5
             assert max(lat_gaps) <= max_lat, (
                 f"{preset} [{side}] {prof_name}: starfish finger splay remains! lat_gaps_mm={lat_gaps} (limit {max_lat})"
             )
-            print(f"  [HAND_ASSERT_OK] {preset:17s} [{side}] {prof_name:24s} palm={pn.dot(hand_specs[side][1].normalized()):.2f} curl_mm={deltas} lat_gap_mm={lat_gaps} tip3d_mm={after_gaps} thumb_mm={t_closer_mm:+.1f}")
-        if preset == "Kid_RelaxedStandB":
-            # Verify Kid03_YanYan hands NEVER tangle/collide in air!
-            l_tips = [mw @ arm.pose.bones[f"Bip01 L Finger{fi}2"].tail for fi in range(0, 5)]
-            r_tips = [mw @ arm.pose.bones[f"Bip01 R Finger{fi}2"].tail for fi in range(0, 5)]
-            l_ha = mw @ arm.pose.bones["Bip01 L Hand"].head
-            r_ha = mw @ arm.pose.bones["Bip01 R Hand"].head
-            l_fa_mid = ((mw @ arm.pose.bones["Bip01 L Forearm"].head) + l_ha) * 0.5
-            hand_sep_mm = (l_ha - r_ha).length * 1000.0
-            tip_sep_mm = min((p - q).length for p in l_tips for q in r_tips) * 1000.0
-            r_to_lfa_mm = (r_ha - l_fa_mid).length * 1000.0
-            print(f"  [YANYAN_SLEEVE_CHECK] hand_sep={hand_sep_mm:.1f}mm min_tip_sep={tip_sep_mm:.1f}mm r_hand_to_l_forearm_mid={r_to_lfa_mm:.1f}mm")
-            assert hand_sep_mm >= 80.0 and tip_sep_mm >= 45.0, (
-                f"Kid03_YanYan hands colliding/tangling! hand_sep={hand_sep_mm:.1f}mm tip_sep={tip_sep_mm:.1f}mm"
-            )
+            print(f"  [HAND_ASSERT_OK] {preset:17s} [{side}] {prof_name:25s} palm={pn.dot(hand_specs[side][1].normalized()):.2f} curl_mm={deltas} lat_gap_mm={lat_gaps} tip3d_mm={after_gaps} thumb_mm={t_closer_mm:+.1f}")
 
 
 def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m: float = 0.0):
@@ -1442,6 +1404,79 @@ def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m:
     if preset == "Kid_StoolSit":
         assert l_ca.y < -0.14, f"{anim_name}: seated knee not forward (-Y)! L_Calf={tuple(l_ca)}"
 
+    # Export each child's bespoke narrative handheld prop ALREADY BAKED IN EXACT CHARACTER-ROOT SPACE!
+    # Computed directly from the real grounded frame-0 MetaHuman hand bone positions -> 0.0 mm precision!
+    prop_info = None
+    mw = arm.matrix_world
+    def bpos(name, tail=False):
+        pb = arm.pose.bones[name]
+        return (mw @ (pb.tail if tail else pb.head)).copy()
+
+    prop_spec = None
+    if preset == "XiaoSui_HeroStand":
+        # Handmade cloth whale plushie cradled cleanly between L & R palms at lower chest/waist!
+        l_ctr = (bpos("Bip01 L Hand") + bpos("Bip01 L Finger21")) * 0.5
+        r_ctr = (bpos("Bip01 R Hand") + bpos("Bip01 R Finger21")) * 0.5
+        whale_ctr = (l_ctr + r_ctr) * 0.5 + Vector((0.006, -0.022, 0.022))
+        m_prop = Matrix.Translation(whale_ctr) @ Matrix.Rotation(math.radians(168.0), 4, "Z") @ Matrix.Rotation(math.radians(-10.0), 4, "Y") @ Matrix.Rotation(math.radians(8.0), 4, "X")
+        prop_spec = ("SM_V40_Prop_ClothWhale", nprops.build_cloth_whale_mesh, m_prop)
+    elif preset == "Kid_StoolSit":
+        # Open illustrated marine storybook resting across XiaoNan's lap: raised +16mm above curled fingers so
+        # ALL 4 fingers stay cleanly UNDERNEATH the rigid teal hardcover while both sculpted thumbs rest ON TOP of pages!
+        l_p = (bpos("Bip01 L Hand") + bpos("Bip01 L Finger2")) * 0.5
+        r_p = (bpos("Bip01 R Hand") + bpos("Bip01 R Finger2")) * 0.5
+        book_ctr = (l_p + r_p) * 0.5 + Vector((0.0, -0.024, 0.012))
+        m_prop = Matrix.Translation(book_ctr) @ Matrix.Rotation(math.radians(32.0), 4, "X")
+        prop_spec = ("SM_V40_Prop_PictureBook", nprops.build_picture_book_mesh, m_prop)
+    elif preset == "Kid_RelaxedStandB":
+        # Butter-gold 3D folded origami lucky star cradled softly in YanYan's right thumb/index/middle pinch!
+        r_th = bpos("Bip01 R Finger02", tail=True)
+        r_in = bpos("Bip01 R Finger12", tail=True)
+        r_mi = bpos("Bip01 R Finger22", tail=True)
+        r_pa = bpos("Bip01 R Finger2")
+        star_ctr = (r_th * 0.34 + r_in * 0.34 + r_mi * 0.20 + r_pa * 0.12) + Vector((0.004, -0.008, 0.012))
+        m_prop = Matrix.Translation(star_ctr) @ Matrix.Rotation(math.radians(22.0), 4, "Z") @ Matrix.Rotation(math.radians(52.0), 4, "X") @ Matrix.Rotation(math.radians(-18.0), 4, "Y")
+        prop_spec = ("SM_V40_Prop_OrigamiStar", nprops.build_origami_star_mesh, m_prop)
+    elif preset == "Kid_FloorSitLook":
+        # Chamfered honey-birch marine-star wooden toy block cradled gently between XiaMi's L & R palms above her lap!
+        l_p = (bpos("Bip01 L Finger1") + bpos("Bip01 L Finger21")) * 0.5
+        r_p = (bpos("Bip01 R Finger1") + bpos("Bip01 R Finger21")) * 0.5
+        blk_ctr = (l_p + r_p) * 0.5 + Vector((0.0, -0.012, 0.006))
+        m_prop = Matrix.Translation(blk_ctr) @ Matrix.Rotation(math.radians(24.0), 4, "Z") @ Matrix.Rotation(math.radians(18.0), 4, "X") @ Matrix.Rotation(math.radians(-14.0), 4, "Y")
+        prop_spec = ("SM_V40_Prop_WoodBlock", nprops.build_wood_block_mesh, m_prop)
+    elif preset == "Kid_FloorDraw":
+        # Vermilion striped wax crayon held cleanly in AZhao's right 3-finger tripod grip, resting across his thumb-index
+        # purlicue web (ZERO back-of-hand piercing!), tip extending cleanly down onto drawing pad!
+        r_in1 = bpos("Bip01 R Finger11")
+        r_in2 = bpos("Bip01 R Finger12")
+        r_mi1 = bpos("Bip01 R Finger21")
+        r_th1 = bpos("Bip01 R Finger01")
+        r_th2 = bpos("Bip01 R Finger02")
+        r_in0 = bpos("Bip01 R Finger1")
+        pinch_ctr = (r_in2 * 0.42 + r_th2 * 0.36 + r_mi1 * 0.22) + Vector((0.008, -0.008, -0.004))
+        # Rest barrel strictly over the thumb-index web saddle (+X_inner / +Z_up), completely clear of dorsal metacarpals!
+        web_saddle = (r_in0 * 0.45 + r_th1 * 0.55) + Vector((0.022, 0.004, 0.026))
+        shaft_up = (web_saddle - pinch_ctr).normalized()
+        q_cray = Vector((0.0, 0.0, 1.0)).rotation_difference(shaft_up)
+        tip_pos = pinch_ctr - shaft_up * 0.028
+        m_prop = Matrix.Translation(tip_pos) @ q_cray.to_matrix().to_4x4()
+        prop_spec = ("SM_V40_Prop_Crayon", nprops.build_crayon_mesh, m_prop)
+
+    if prop_spec is not None:
+        pname, builder_fn, m_prop = prop_spec
+        p_me = builder_fn(pname)
+        # Bake Character-Root world-space transform directly into vertices so UE placement == child Actor transform!
+        p_me.transform(m_prop)
+        p_me.update()
+        p_obj = bpy.data.objects.new(pname, p_me)
+        bpy.context.collection.objects.link(p_obj)
+        p_fbx = OUT_MESH / f"{pname}.fbx"
+        export_kid_aligned_prop_fbx(p_obj, p_fbx)
+        bpy.data.objects.remove(p_obj, do_unlink=True)
+        bpy.data.meshes.remove(p_me, do_unlink=True)
+        prop_info = {"name": pname, "fbx": str(p_fbx), "center_m": [round(c, 4) for c in m_prop.translation]}
+        print(f"  [PROP_BAKED] {kid_id} -> {pname}.fbx center_m={prop_info['center_m']}")
+
     # Bake 25 evenly spaced keyframes across 0..120 (exact periodic loop u=0 == u=1!) -> FBX bakes smooth 30fps
     key_frames = list(range(0, n_frames + 1, 5))
     key_bones = [
@@ -1501,12 +1536,15 @@ def build_one_kid_anim(kid_id: str, preset: str, anim_name: str, target_min_z_m:
         "l_thigh_z_m": round(l_th.z, 3),
         "l_calf_z_m": round(l_ca.z, 3),
         "l_foot_z_m": round(l_ft.z, 3),
+        "prop": prop_info,
     }
     print(f"[BLENDER_ANIM] {anim_name}: min_z={info['grounded_min_z_m']} max_z={info['grounded_max_z_m']} thigh_z={info['l_thigh_z_m']} foot_z={info['l_foot_z_m']}")
     return info
 
 
 def main():
+    # Preload MetaHuman 4K donor hands (XiaoSui & NurseryBoy) once before building all 6 children!
+    mh_graft.preload_donor_hands()
     manifest = {"clinic_soft_goods": {}, "kids_meshes": [], "kids_anims": []}
     manifest["clinic_soft_goods"] = build_cryo_soft_goods()
 

@@ -477,10 +477,196 @@ def upgrade_kid_body_texture(kid_id: str, layout: str):
     print(f"[TEX] {dst.name} OK (hand_med_rgb=({h_med[0]:.3f},{h_med[1]:.3f},{h_med[2]:.3f}) max_luma={float(out.max()):.3f})")
 
 
+def build_handheld_prop_textures():
+    """Generate handcrafted 1024x1024 PBR texture sets (BC, N, R) for the 5 Seventh Nursery
+    narrative handheld props (ClothWhale, PictureBook, OrigamiStar, WoodBlock, Crayon)."""
+    sz = 1024
+    yy, xx = np.mgrid[0:sz, 0:sz].astype(np.float32) / float(sz)
+
+    # 1. SM_V40_Prop_ClothWhale: deep indigo woven linen upper + warm oatmeal ribbed belly + whip-stitch seam
+    weave = 0.5 * (np.sin(xx * 2.0 * math.pi * 150.0) * np.cos(yy * 2.0 * math.pi * 150.0)) + 0.5
+    slub = fbm_tileable(sz, seed=601, octaves=(6, 18, 48))
+    belly_rib = 0.5 + 0.5 * np.sin(xx * 2.0 * math.pi * 42.0)
+    # UV v < 0.52 = indigo linen back/sides, v >= 0.52 = warm oatmeal belly; v around 0.52 = hand whip-stitch!
+    w_belly = np.clip((yy - 0.505) / 0.030, 0.0, 1.0)
+    seam_band = np.exp(-(((yy - 0.520) / 0.014) ** 2))
+    stitch_dash = np.clip(np.sin(xx * 2.0 * math.pi * 38.0), 0.0, 1.0) ** 3 * seam_band
+    # Tiny stitched golden-cream stars scattered on the whale's indigo back (echoing the Nursery star mural!)
+    star_mask = np.zeros((sz, sz), dtype=np.float32)
+    for sx, sy, sr in ((0.22, 0.24, 0.015), (0.38, 0.18, 0.012), (0.58, 0.28, 0.016), (0.74, 0.20, 0.013), (0.85, 0.34, 0.011)):
+        dx = np.abs(xx - sx)
+        dy = np.abs(yy - sy)
+        cross = np.exp(-((dx / (sr * 0.22)) ** 2 + (dy / sr) ** 2)) + np.exp(-((dy / (sr * 0.22)) ** 2 + (dx / sr) ** 2))
+        star_mask = np.maximum(star_mask, np.clip(cross, 0.0, 1.0))
+
+    indigo = np.stack([
+        0.105 + 0.040 * slub + 0.014 * weave,
+        0.165 + 0.048 * slub + 0.016 * weave,
+        0.255 + 0.055 * slub + 0.020 * weave,
+    ], axis=-1)
+    oat = np.stack([
+        0.600 + 0.065 * slub - 0.035 * belly_rib,
+        0.562 + 0.060 * slub - 0.032 * belly_rib,
+        0.488 + 0.052 * slub - 0.028 * belly_rib,
+    ], axis=-1)
+    bc_w = indigo * (1.0 - w_belly[:, :, None]) + oat * w_belly[:, :, None]
+    thread_col = np.array([0.74, 0.67, 0.52], dtype=np.float32)[None, None, :]
+    bc_w = bc_w * (1.0 - 0.80 * stitch_dash[:, :, None]) + thread_col * (0.80 * stitch_dash[:, :, None])
+    bc_w = bc_w * (1.0 - 0.72 * star_mask[:, :, None]) + np.array([0.78, 0.70, 0.44], dtype=np.float32)[None, None, :] * (0.72 * star_mask[:, :, None])
+    # Darken seam groove slightly
+    bc_w *= (1.0 - 0.22 * seam_band * (1.0 - stitch_dash))[:, :, None]
+    h_w = weave * 0.28 + slub * 0.36 + w_belly * belly_rib * 0.18 - seam_band * 0.30 + stitch_dash * 0.42 + star_mask * 0.25
+    save_rgb(np.clip(bc_w, 0.02, 0.78), OUT / "T_V40_Prop_ClothWhale_BC.png")
+    save_rgb(height_to_normal(h_w, strength=3.6), OUT / "T_V40_Prop_ClothWhale_N.png")
+    save_gray(np.clip(0.86 + 0.07 * (1.0 - slub) - 0.04 * stitch_dash, 0.78, 0.96), OUT / "T_V40_Prop_ClothWhale_R.png")
+
+    # 2. SM_V40_Prop_PictureBook: open children's illustrated marine storybook spread + linen hardcover band (v > 0.82)
+    paper_grain = fbm_tileable(sz, seed=613, octaves=(6, 20, 64))
+    spine_shadow = np.exp(-(((xx - 0.50) / 0.032) ** 2))
+    # Page margin frame on left page (x in 0.06..0.46, y in 0.08..0.72) & right page (x in 0.54..0.94, y in 0.08..0.72)
+    in_illus_l = (xx > 0.07) & (xx < 0.45) & (yy > 0.09) & (yy < 0.56)
+    in_illus_r = (xx > 0.55) & (xx < 0.93) & (yy > 0.09) & (yy < 0.56)
+    in_illus = (in_illus_l | in_illus_r).astype(np.float32)
+    # Night-ocean watercolor gradient + painted glowing white whale silhouette + wave ribbons + golden stars!
+    sky_grad = np.clip((yy - 0.09) / 0.47, 0.0, 1.0)
+    sea_wave = (yy > (0.39 + 0.018 * np.sin(xx * 2.0 * math.pi * 6.5))).astype(np.float32)
+    # Graceful hand-painted beluga whale silhouette on left page (melon forehead, arched back, slender tail, twin flukes, fin & eye!)
+    u_wh = np.clip((xx - 0.12) / 0.23, 0.0, 1.0)
+    in_wh_x = (xx >= 0.12) & (xx <= 0.355)
+    # Centerline y arches gently upward toward snout and curves gracefully up to tail peduncle
+    y_ctr_wh = 0.315 - 0.026 * np.sin(u_wh * math.pi * 0.85) - 0.032 * (u_wh ** 2.6)
+    # Plump melon head (u~0.20) tapering gracefully to slender tail peduncle (u~1.0)
+    r_top_wh = np.where(u_wh < 0.25, 0.056 * np.power(np.sin(np.clip(u_wh / 0.25, 0.0, 1.0) * math.pi * 0.5), 0.65),
+                        0.056 * np.power(np.clip(1.0 - (u_wh - 0.25) / 0.80, 0.0, 1.0), 1.35))
+    r_bot_wh = r_top_wh * 0.72
+    dy_wh = yy - y_ctr_wh
+    r_lim = np.where(dy_wh < 0.0, r_top_wh, r_bot_wh)
+    whale_mask = np.clip((r_lim - np.abs(dy_wh)) / 0.008, 0.0, 1.0) * in_wh_x.astype(np.float32) * in_illus_l
+    # Twin forked tail flukes (upper + lower crescent lobes at x~0.36..0.41)
+    for fx, fy, rx_f, ry_f, ang_f in ((0.378, 0.256, 0.034, 0.014, -0.55), (0.376, 0.292, 0.030, 0.013, 0.50)):
+        dx_f = (xx - fx) * math.cos(ang_f) - (yy - fy) * math.sin(ang_f)
+        dy_f = (xx - fx) * math.sin(ang_f) + (yy - fy) * math.cos(ang_f)
+        fluke = np.clip((1.0 - ((dx_f / rx_f) ** 2 + (dy_f / ry_f) ** 2)) * 5.0, 0.0, 1.0) * in_illus_l
+        whale_mask = np.maximum(whale_mask, fluke)
+    # Cute pectoral fin tucking under belly
+    dx_p = (xx - 0.215) * math.cos(0.45) - (yy - 0.348) * math.sin(0.45)
+    dy_p = (xx - 0.215) * math.sin(0.45) + (yy - 0.348) * math.cos(0.45)
+    whale_mask = np.maximum(whale_mask, np.clip((1.0 - ((dx_p / 0.028) ** 2 + (dy_p / 0.011) ** 2)) * 5.0, 0.0, 1.0) * in_illus_l)
+    # Tiny gentle dark eye dot on whale head
+    whale_eye = np.clip((0.0075 - np.sqrt((xx - 0.162) ** 2 + (yy - 0.298) ** 2)) / 0.0025, 0.0, 1.0)
+    whale_mask = np.clip(whale_mask - 0.85 * whale_eye, 0.0, 1.0)
+    # Golden stars across both pages + subtle constellation lines on right page!
+    b_stars = np.zeros((sz, sz), dtype=np.float32)
+    r_pts = [(0.64, 0.19), (0.74, 0.26), (0.84, 0.18), (0.81, 0.31), (0.70, 0.34)]
+    for sx, sy, sr in ((0.14, 0.16, 0.012), (0.34, 0.15, 0.010), (0.25, 0.14, 0.009),
+                       (0.64, 0.19, 0.014), (0.74, 0.26, 0.013), (0.84, 0.18, 0.012), (0.70, 0.34, 0.011), (0.81, 0.31, 0.012)):
+        r2 = ((xx - sx) ** 2 + (yy - sy) ** 2) / (sr * sr)
+        b_stars = np.maximum(b_stars, np.exp(-r2 * 1.8))
+    # Delicate gold constellation connecting lines on right page
+    for (ax, ay), (bx, by) in zip(r_pts[:-1], r_pts[1:]):
+        abx, aby = bx - ax, by - ay
+        l2 = abx * abx + aby * aby
+        t_seg = np.clip(((xx - ax) * abx + (yy - ay) * aby) / max(l2, 1e-6), 0.0, 1.0)
+        dist = np.sqrt((xx - (ax + t_seg * abx)) ** 2 + (yy - (ay + t_seg * aby)) ** 2)
+        b_stars = np.maximum(b_stars, np.clip((0.0038 - dist) / 0.0018, 0.0, 1.0) * 0.42)
+    b_stars *= in_illus
+    # Printed storybook text lines below illustrations (y in 0.61..0.74)
+    text_rows = ((yy > 0.61) & (yy < 0.74) & (((xx > 0.09) & (xx < 0.42)) | ((xx > 0.57) & (xx < 0.88)))).astype(np.float32)
+    text_ink = text_rows * np.clip(np.sin(yy * 2.0 * math.pi * 42.0) - 0.45, 0.0, 1.0) * 1.8 * (0.45 + 0.55 * (paper_grain > 0.35))
+
+    page_base = np.stack([
+        0.69 + 0.05 * paper_grain,
+        0.65 + 0.05 * paper_grain,
+        0.57 + 0.04 * paper_grain,
+    ], axis=-1)
+    illus_sky = np.stack([
+        0.13 + 0.06 * sky_grad + 0.04 * paper_grain,
+        0.21 + 0.08 * sky_grad + 0.04 * paper_grain,
+        0.34 + 0.08 * sky_grad + 0.05 * paper_grain,
+    ], axis=-1)
+    illus_sea = np.stack([
+        0.10 + 0.04 * paper_grain,
+        0.27 + 0.05 * paper_grain,
+        0.36 + 0.05 * paper_grain,
+    ], axis=-1)
+    illus_rgb = illus_sky * (1.0 - sea_wave[:, :, None]) + illus_sea * sea_wave[:, :, None]
+    illus_rgb = illus_rgb * (1.0 - 0.85 * whale_mask[:, :, None]) + np.array([0.74, 0.76, 0.75], dtype=np.float32)[None, None, :] * (0.85 * whale_mask[:, :, None])
+    illus_rgb = illus_rgb * (1.0 - 0.85 * b_stars[:, :, None]) + np.array([0.84, 0.73, 0.40], dtype=np.float32)[None, None, :] * (0.85 * b_stars[:, :, None])
+
+    bc_b = page_base * (1.0 - in_illus[:, :, None]) + illus_rgb * in_illus[:, :, None]
+    bc_b = bc_b * (1.0 - 0.52 * np.clip(text_ink, 0.0, 1.0)[:, :, None])
+    bc_b *= (1.0 - 0.34 * spine_shadow)[:, :, None]
+    # Hardcover cloth binding region (v > 0.82): muted warm teal-slate linen book cover
+    w_cov = np.clip((yy - 0.815) / 0.015, 0.0, 1.0)
+    cov_col = np.stack([0.16 + 0.04 * weave, 0.24 + 0.04 * weave, 0.29 + 0.04 * weave], axis=-1)
+    bc_b = bc_b * (1.0 - w_cov[:, :, None]) + cov_col * w_cov[:, :, None]
+    h_b = paper_grain * 0.28 - spine_shadow * 0.45 + w_cov * weave * 0.30
+    save_rgb(np.clip(bc_b, 0.02, 0.80), OUT / "T_V40_Prop_PictureBook_BC.png")
+    save_rgb(height_to_normal(h_b, strength=2.6), OUT / "T_V40_Prop_PictureBook_N.png")
+    save_gray(np.clip(0.80 + 0.08 * paper_grain + 0.06 * w_cov, 0.72, 0.94), OUT / "T_V40_Prop_PictureBook_R.png")
+
+    # 3. SM_V40_Prop_OrigamiStar: warm pale butter-gold handmade origami paper with delicate fold fiber grain
+    washi = fbm_tileable(sz, seed=631, octaves=(8, 24, 64))
+    crease = np.abs(np.sin((xx + yy) * 2.0 * math.pi * 4.0))
+    bc_s = np.stack([
+        0.74 + 0.06 * washi - 0.04 * (1.0 - crease),
+        0.64 + 0.05 * washi - 0.04 * (1.0 - crease),
+        0.34 + 0.04 * washi - 0.03 * (1.0 - crease),
+    ], axis=-1)
+    h_s = washi * 0.35 + crease * 0.25
+    save_rgb(np.clip(bc_s, 0.05, 0.82), OUT / "T_V40_Prop_OrigamiStar_BC.png")
+    save_rgb(height_to_normal(h_s, strength=2.4), OUT / "T_V40_Prop_OrigamiStar_N.png")
+    save_gray(np.clip(0.76 + 0.09 * washi, 0.68, 0.90), OUT / "T_V40_Prop_OrigamiStar_R.png")
+
+    # 4. SM_V40_Prop_WoodBlock: smooth honey-birch nursery toy block with faded painted marine star emblem
+    wood_rings = 0.5 + 0.5 * np.sin((yy * 14.0 + 0.35 * fbm_tileable(sz, seed=641, octaves=(4, 12))) * 2.0 * math.pi)
+    wood_f = fbm_tileable(sz, seed=643, octaves=(6, 20, 64))
+    dx_c, dy_c = np.abs(xx - 0.5), np.abs(yy - 0.5)
+    # Framed painted border + subtle indigo star painted on block faces
+    frame_b = ((np.maximum(dx_c, dy_c) > 0.36) & (np.maximum(dx_c, dy_c) < 0.41)).astype(np.float32)
+    r_c = np.sqrt((xx - 0.5) ** 2 + (yy - 0.5) ** 2)
+    ang_c = np.arctan2(yy - 0.5, xx - 0.5)
+    star_r = 0.16 + 0.075 * np.cos(ang_c * 5.0)
+    emblem = np.clip((star_r - r_c) / 0.015, 0.0, 1.0)
+    paint_m = np.clip(frame_b * 0.65 + emblem * 0.85, 0.0, 1.0) * (0.72 + 0.28 * wood_f)
+    birch = np.stack([
+        0.54 + 0.07 * wood_rings + 0.05 * wood_f,
+        0.39 + 0.06 * wood_rings + 0.04 * wood_f,
+        0.23 + 0.04 * wood_rings + 0.03 * wood_f,
+    ], axis=-1)
+    indigo_p = np.array([0.16, 0.28, 0.38], dtype=np.float32)[None, None, :]
+    bc_wb = birch * (1.0 - paint_m[:, :, None]) + indigo_p * paint_m[:, :, None]
+    h_wb = wood_rings * 0.32 + wood_f * 0.30 - emblem * 0.15
+    save_rgb(np.clip(bc_wb, 0.04, 0.74), OUT / "T_V40_Prop_WoodBlock_BC.png")
+    save_rgb(height_to_normal(h_wb, strength=2.8), OUT / "T_V40_Prop_WoodBlock_N.png")
+    save_gray(np.clip(0.68 + 0.10 * wood_f + 0.08 * paint_m, 0.58, 0.88), OUT / "T_V40_Prop_WoodBlock_R.png")
+
+    # 5. SM_V40_Prop_Crayon: crimson-vermilion wax body + paper wrapper band (v in 0.18..0.76) with classic twin stripes!
+    wax_f = fbm_tileable(sz, seed=653, octaves=(6, 18, 48))
+    in_wrap = np.clip((yy - 0.18) / 0.012, 0.0, 1.0) * np.clip((0.76 - yy) / 0.012, 0.0, 1.0)
+    stripe = (
+        np.exp(-(((yy - 0.245) / 0.014) ** 2))
+        + np.exp(-(((yy - 0.290) / 0.008) ** 2))
+        + np.exp(-(((yy - 0.695) / 0.014) ** 2))
+        + np.exp(-(((yy - 0.650) / 0.008) ** 2))
+    )
+    stripe = np.clip(stripe, 0.0, 1.0) * in_wrap
+    wax_col = np.stack([0.62 + 0.04 * wax_f, 0.13 + 0.03 * wax_f, 0.11 + 0.02 * wax_f], axis=-1)
+    wrap_col = np.stack([0.74 + 0.04 * wax_f, 0.44 + 0.03 * wax_f, 0.36 + 0.03 * wax_f], axis=-1)
+    bc_c = wax_col * (1.0 - in_wrap[:, :, None]) + wrap_col * in_wrap[:, :, None]
+    bc_c = bc_c * (1.0 - 0.82 * stripe[:, :, None]) + np.array([0.07, 0.08, 0.10], dtype=np.float32)[None, None, :] * (0.82 * stripe[:, :, None])
+    h_c = wax_f * 0.22 + in_wrap * 0.35
+    save_rgb(np.clip(bc_c, 0.02, 0.80), OUT / "T_V40_Prop_Crayon_BC.png")
+    save_rgb(height_to_normal(h_c, strength=2.2), OUT / "T_V40_Prop_Crayon_N.png")
+    save_gray(np.clip(0.42 * (1.0 - in_wrap) + 0.82 * in_wrap + 0.05 * wax_f, 0.36, 0.90), OUT / "T_V40_Prop_Crayon_R.png")
+    print("[TEX] 5 Handheld Nursery Props (ClothWhale, PictureBook, OrigamiStar, WoodBlock, Crayon) OK")
+
+
 def main():
     build_cryo_mattress()
     build_thermal_blanket()
     build_knit_and_hair_normals()
+    build_handheld_prop_textures()
     for kid_id, layout in KIDS:
         upgrade_kid_head_texture(kid_id, layout)
         upgrade_kid_body_texture(kid_id, layout)

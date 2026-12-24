@@ -259,12 +259,12 @@ def normalize_and_build_store_pack(raw_zh_dir: Path, raw_en_dir: Path, zh_prefix
 def build_hands_macro_grid(raw_dir: Path, prefix: str, out_path: Path, build_label: str = "Shipping ship=1"):
     """Assemble the mandatory 6-child (12-hand) 1:1 telephoto macro verification grid."""
     cells = [
-        ("04_hand_01_xiaosui", "01 · 小穗 Kid01_XiaoSui",  "左：身侧并拢自然垂落 / 右：腰际轻拢衣摆"),
-        ("05_hand_02_xiaonan", "02 · 小南 Kid02_XiaoNan",  "左：膝面并拢轻搭 / 右：大腿放松微屈"),
-        ("06_hand_03_yanyan",  "03 · 烟烟 Kid03_YanYan",   "右掌轻扶左袖腕 / 左手垂落自然微曲（零手指互撞）"),
-        ("07_hand_04_douzi",   "04 · 豆子 Kid04_DouZi",    "左：裤袋旁紧凑半握拳 / 右：身侧松弛垂落"),
-        ("08_hand_05_xiami",   "05 · 虾米 Kid05_XiaMi",    "左：腿面轻柔微屈 / 右：右膝并拢柔和舒展"),
-        ("09_hand_06_azhao",   "06 · 阿昭 Kid06_AZhao",    "左：柔和半并拢撑毯 / 右：三指捏笔握蜡笔"),
+        ("04_hand_01_xiaosui", "01 · 小穗 Kid01_XiaoSui",  "MetaHuman 4K 双手轻抱自制布艺小鲸鱼（呼应育婴室鲸鱼壁画）"),
+        ("05_hand_02_xiaonan", "02 · 小南 Kid02_XiaoNan",  "坐姿捧翻开的海洋精装插画绘本：四指托书背 / 拇指轻按书页边缘"),
+        ("06_hand_03_yanyan",  "03 · 烟烟 Kid03_YanYan",   "右手轻捏淡金立体折纸幸运星 / 左手垂落自然微曲舒展"),
+        ("07_hand_04_douzi",   "04 · 豆子 Kid04_DouZi",    "左手自然插进卡其斜插裤袋（袋沿微勾拇指）/ 右手身侧松弛呼吸"),
+        ("08_hand_05_xiami",   "05 · 虾米 Kid05_XiaMi",    "矮木凳坐姿双手轻捧倒角桦木海星纹积木块（自然非对称握持）"),
+        ("09_hand_06_azhao",   "06 · 阿昭 Kid06_AZhao",    "右手标准三指虎口握朱红条纹蜡笔 / 左手轻按画本舒展微曲"),
     ]
     cw, ch = 880, 500
     gap = 16
@@ -279,7 +279,7 @@ def build_hands_macro_grid(raw_dir: Path, prefix: str, out_path: Path, build_lab
     f_d = load_font(17)
 
     draw.text((gap + 4, 12), f"第七育婴室 6 名儿童 12 只手 1:1 微距特写总验图（{build_label}）", fill=(242, 247, 250), font=f_hdr)
-    draw.text((gap + 4, 46), "每格 31° 长焦实机特写：独立 SSS 儿童手部皮肤 + 柔和指腹圆润 + 自然并拢弧度（零布纹/干皱、零鸡爪、零手指互撞）", fill=(158, 186, 200), font=f_sub)
+    draw.text((gap + 4, 46), "每格 31° 长焦实机特写：MetaHuman 4K/8K 雕刻高模双手 + 6 人独立微雕肤色 + 6 组叙事手持道具与插兜姿态", fill=(158, 186, 200), font=f_sub)
 
     for idx, (stem, title, desc) in enumerate(cells):
         src = raw_dir / f"{prefix}{stem}.png"
