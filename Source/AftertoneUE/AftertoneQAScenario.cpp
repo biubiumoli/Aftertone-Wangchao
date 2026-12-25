@@ -257,7 +257,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
     }
     const float MaxTimeoutSec = (QAScenarioName.Equals(TEXT("v40_c3_userfix_closeups"), ESearchCase::IgnoreCase)
         || QAScenarioName.Equals(TEXT("v40_fix_rf17_and_lipsync"), ESearchCase::IgnoreCase))
-        ? 55.f
+        ? 75.f
         : (QAScenarioName.StartsWith(TEXT("demo_"), ESearchCase::IgnoreCase) ? 28.f : 22.f);
     if (QATotalTimer > MaxTimeoutSec)
     {
@@ -4048,7 +4048,55 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 QAStage = 4;
                 QAStageTimer = 0.f;
             }
-            else if (QAStage == 4 && QAStageTimer >= 0.35f)
+            else if (QAStage == 4 && QAStageTimer >= 0.30f)
+            {
+                // Shot 18 (3-Angle Zero-Clipping Audit): Right-side/rear 3/4 macro verifying right yellow sleeve, elbow clearance from dark-blue trousers & right cuff/hand on mattress!
+                if (Eyes) Eyes->SetFieldOfView(32.f);
+                QASetLockedCam(FVector(-108.f, 44.f, 92.f), FVector(-22.f, 26.f, 98.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 5;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 5 && QAStageTimer >= 0.95f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("18_cenyao_right_arm_side_closeup"));
+                QAStage = 6;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 6 && QAStageTimer >= 0.30f)
+            {
+                // Shot 19 (3-Angle Zero-Clipping Audit): Front 3/4 view showing BOTH hands, BOTH sleeves, bent knees & bare feet simultaneously!
+                if (Eyes) Eyes->SetFieldOfView(40.f);
+                QASetLockedCam(FVector(-72.f, 134.f, 94.f), FVector(0.f, 34.f, 112.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 7;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 7 && QAStageTimer >= 0.95f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("19_cenyao_front_hands_closeup"));
+                QAStage = 8;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 8 && QAStageTimer >= 0.30f)
+            {
+                // Shot 20 (Eyelid Fringe Audit): Unobstructed 1:1 face/lower-eyelid macro (FOV 22 from clear floor vantage!) verifying ZERO pink fringe!
+                if (Eyes) Eyes->SetFieldOfView(22.f);
+                QASetLockedCam(FVector(-58.f, 114.f, 88.f), FVector(4.5f, 24.f, 151.5f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 9;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 9 && QAStageTimer >= 0.95f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("20_cenyao_eyelid_face_macro"));
+                QAStage = 10;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 10 && QAStageTimer >= 0.35f)
             {
                 QAStage = 99;
                 UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Medical_Lower")));
@@ -4465,7 +4513,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             {
                 HudWidget->ClearTransientBanners();
                 QATakeShot(TEXT("15_pod_liangqiu_portrait_hands"));
-                QAPass(TEXT("userfix_closeups=17 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6 pod_hands_closeup=1 liangqiu_closeups=6 liangqiu_face_macros=2 blindspot_closeups=2"));
+                QAPass(TEXT("userfix_closeups=20 cenyao_barefoot=1 cenyao_3angle_hands_eyelids=1 kids_locked=2/2 all_hands_macro=6/6 pod_hands_closeup=1 liangqiu_closeups=6 liangqiu_face_macros=2 blindspot_closeups=5"));
                 QAStage = 26;
                 QAStageTimer = 0.f;
             }
@@ -5744,11 +5792,15 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 int32 Frame;
                 const TCHAR* Name;
             };
-            static const FLipShotSpec LipShots[4] = {
-                {  927, TEXT("05_cenyao_meet_peak_open") },
-                {  792, TEXT("06_cenyao_meet_pause_closed") },
-                { 1502, TEXT("07_cenyao_record_peak_open") },
-                { 1570, TEXT("08_cenyao_record_pause_closed") },
+            static const FLipShotSpec LipShots[8] = {
+                {  777, TEXT("05_cenyao_meet_open_a") },
+                {  874, TEXT("06_cenyao_meet_round_ou") },
+                {  961, TEXT("07_cenyao_meet_spread_ie") },
+                {  808, TEXT("08_cenyao_meet_pause_closed") },
+                {  761, TEXT("09_cenyao_meet_act_urgent") },
+                {  876, TEXT("10_cenyao_meet_act_guilty") },
+                {  976, TEXT("11_cenyao_meet_act_earpiece") },
+                { 1431, TEXT("12_cenyao_record_act_resolute") },
             };
             if (QAStage == 0 && QAStageTimer >= 0.45f)
             {
@@ -5765,6 +5817,9 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                     QAFail(TEXT("clinic_missing_active_cenyao_player"));
                     return;
                 }
+                // Pre-warm ABP_Face RigLogic into seated eyes-open state (fr 624) so first lip-sync jump has ZERO 1-tick eyelid lag!
+                ActiveCenYaoPlayer->SetPlaybackPosition(FMovieSceneSequencePlaybackParams(624.0f / 24.0f, EUpdatePositionMethod::Jump));
+                ActiveCenYaoPlayer->Play();
                 if (Eyes) Eyes->SetFieldOfView(34.f);
                 QASetLockedCam(FVector(-58.f, 114.f, 88.f), FVector(4.5f, 24.f, 146.5f));
                 HudWidget->ClearTransientBanners();
@@ -5772,18 +5827,17 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 QAStage = 10;
                 QAStageTimer = 0.f;
             }
-            else if (QAStage >= 10 && QAStage <= 17)
+            else if (QAStage >= 10 && QAStage <= 25)
             {
                 const int32 Idx = (QAStage - 10) / 2;
                 const bool bIsSetup = ((QAStage - 10) % 2) == 0;
                 if (bIsSetup)
                 {
-                    if (QAStageTimer >= 0.30f)
+                    if (QAStageTimer >= 0.35f)
                     {
                         const float TargetSec = static_cast<float>(LipShots[Idx].Frame) / 24.0f;
                         ActiveCenYaoPlayer->SetPlaybackPosition(FMovieSceneSequencePlaybackParams(TargetSec, EUpdatePositionMethod::Jump));
                         ActiveCenYaoPlayer->Play();
-                        ActiveCenYaoPlayer->Pause();
                         if (Eyes) Eyes->SetFieldOfView(34.f);
                         QASetLockedCam(FVector(-58.f, 114.f, 88.f), FVector(4.5f, 24.f, 146.5f));
                         HudWidget->ClearTransientBanners();
@@ -5794,6 +5848,13 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                 else
                 {
                     if (Eyes) Eyes->SetFieldOfView(34.f);
+                    // Let RigLogic evaluate 1 tick cleanly after Play(), then lock exact target frame before capture!
+                    if (QAStageTimer >= 0.08f && ActiveCenYaoPlayer->IsPlaying())
+                    {
+                        const float TargetSec = static_cast<float>(LipShots[Idx].Frame) / 24.0f;
+                        ActiveCenYaoPlayer->SetPlaybackPosition(FMovieSceneSequencePlaybackParams(TargetSec, EUpdatePositionMethod::Jump));
+                        ActiveCenYaoPlayer->Pause();
+                    }
                     if (QAStageTimer >= 0.85f)
                     {
                         HudWidget->ClearTransientBanners();
@@ -5803,9 +5864,9 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
                     }
                 }
             }
-            else if (QAStage == 18 && QAStageTimer >= 0.35f)
+            else if (QAStage == 26 && QAStageTimer >= 0.35f)
             {
-                QAPass(TEXT("rf17_4states_ge300cm=1 b1_standby_locked=1 cenyao_lipsync_4keyframes=1"));
+                QAPass(TEXT("rf17_4states_ge300cm=1 b1_standby_locked=1 cenyao_living_performance_8keyframes=1"));
                 QAFinish();
             }
             return;

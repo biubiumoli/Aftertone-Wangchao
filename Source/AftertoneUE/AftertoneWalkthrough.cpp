@@ -270,9 +270,9 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
             S.Add(Act(TEXT("cen_wake"), TEXT(""), 0.1f));
             S.Add(Move(-62, 124, 88, 4.5f, 24.0f, 146.0f, 2.0f));
             S.Add(WaitCenWake());
-            // Full uninterrupted 13.64s VoxCPM2 'meet' & 12.62s 'record' dialogue so facial lip-sync & pauses read clearly!
-            S.Add(Wait(14.2f));
-            S.Add(Act(TEXT("choice"), TEXT("record"), 13.2f));
+            // Full uninterrupted 15.84s re-voiced 'meet' & 13.07s 'record' dialogue so living micro-acting & visemes read clearly!
+            S.Add(Wait(16.5f));
+            S.Add(Act(TEXT("choice"), TEXT("record"), 13.8f));
             S.Add(Act(TEXT("dismiss"), TEXT(""), 0.45f));
             S.Add(Move(95, -150, 88, 192, -172, 108, 1.5f));
             S.Add(Act(TEXT("inspect_chart"), TEXT(""), 1.3f));

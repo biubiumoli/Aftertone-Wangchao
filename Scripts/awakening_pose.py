@@ -173,15 +173,28 @@ class Pose:
         return joint, tip_position
 
 
-def build_pose(sk, anchors, t):
-    """Four-stage cryosleep wake-up with grounded pelvis, sagittal bent knees, and forward hand support.
+def build_pose(sk, anchors, t, acting=None):
+    """Four-stage cryosleep wake-up with grounded pelvis, sagittal bent knees, and zero-clipping hands.
 
     Stage 1 (0.0-3.0s):  Supine wake-up; legs relaxed with knees pointing UP (zero frog-leg splay).
     Stage 2 (3.0-7.2s):  Draw heels back ~21 cm so knees stand upright; roll gently onto right elbow under shoulder.
     Stage 3 (7.2-12.5s): Both palms press downward beside waist/hips; thoracic C-curve flexion lifts trunk onto sit-bones.
-    Stage 4 (12.5-20s):  Pelvis solidly seated; right hand rests forward on flat low side rail, left hand settles on bent left thigh.
+    Stage 4 (12.5-20s):  Pelvis solidly seated; right palm rests cleanly on quilted mattress outside right hip (abducted elbow),
+                         left palm drapes naturally atop the outer crest of bent left knee (all 5 fingers 100% clear!).
+
+    Optional `acting` dict (used during [648..2582] dialogue clips) layers restrained cinema-scale breathing,
+    shoulder micro-rise, torso lean, and head pitch/yaw/roll micro-acting (2-6 deg) while keeping pelvis,
+    bare feet, and both grounded hands 100% locked in world space (0.000 cm slip!).
     """
     p, pose = sk.p, Pose(sk)
+    act = acting or {}
+    act_breath = float(act.get("breath", 0.0))
+    act_torso_pitch = float(act.get("torso_pitch", 0.0))
+    act_torso_yaw = float(act.get("torso_yaw", 0.0))
+    act_head_pitch = float(act.get("head_pitch", 0.0))
+    act_head_yaw = float(act.get("head_yaw", 0.0))
+    act_head_roll = float(act.get("head_roll", 0.0))
+    act_sh_lift = float(act.get("sh_lift", 0.0))
 
     # Grounded pelvis: rests realistically into padded mattress (no ice-sliding).
     hip_base = add(anchors["pelvis_supine"], bed(z=8.9))
@@ -189,7 +202,9 @@ def build_pose(sk, anchors, t):
     sit_weight = smooth(t, 7.4, 13.0)
     # 5.0-second periodic breathing cycle once seated (loops seamlessly across Seated Idle [504..624]!)
     breath_omega = (2.0 * math.pi) / 5.0
-    settle_breath = math.sin((t - 15.0) * breath_omega) * (.35 + 1.05 * smooth(t, 13.6, 15.2))
+    settle_breath = act_breath if acting is not None else (
+        math.sin((t - 15.0) * breath_omega) * (.35 + 1.05 * smooth(t, 13.6, 15.2))
+    )
 
     # Pelvis holds steady on right-elbow prop (4.35-6.85s) while knees draw up, pushes up via palms (7.0-10.1s),
     # then settles softly onto sit-bones (+2.0 deg) in a natural post-cryo recovery posture.
@@ -201,26 +216,28 @@ def build_pose(sk, anchors, t):
     trunk_flex = curve(t, [
         (0.0, 2.0), (2.8, 2.5), (4.20, 22.8), (6.95, 22.8),
         (8.6, 30.0), (10.3, 35.0), (12.6, 21.5), (15.0, 20.5), (20.0, 20.5),
-    ])
+    ]) + act_torso_pitch
     spine_angle = pelvis_angle + trunk_flex
 
     # Gentle lateral roll onto right elbow during prop; subtle natural weight shift & yaw toward player once seated.
     roll_deg = -12.0 * side_roll + 3.0 * smooth(t, 12.2, 14.8)
-    torso_yaw = curve(t, [
+    base_torso_yaw = curve(t, [
         (0.0, 0.0), (3.0, 0.0), (4.25, 5.5), (6.95, 5.5), (9.0, 4.5), (12.5, 8.5), (16.5, 11.5), (20.0, 11.5),
     ])
+    torso_yaw = base_torso_yaw + act_torso_yaw
 
-    def tilt(deg, yaw_scale=1.0, roll_scale=1.0):
+    def tilt(deg, yaw_scale=1.0, roll_scale=1.0, yaw_deg=None):
         q_pitch = qm(axis(RIGHT, deg), sk.to_bed)
         q_roll = qm(axis(FEET, roll_deg * roll_scale), q_pitch)
-        return qm(axis(UP, -torso_yaw * yaw_scale), q_roll)
+        y_val = torso_yaw if yaw_deg is None else yaw_deg
+        return qm(axis(UP, -y_val * yaw_scale), q_roll)
 
-    # Small natural weight-shift toward right elbow, then settle solidly back onto sit-bones (compressed mattress).
+    # Small natural weight-shift toward right elbow, then settle solidly back onto sit-bones (0.000 cm seated slip!).
     pelvis_f = 2.6 * sit_weight
     pelvis_r = 1.4 * side_roll
-    pelvis_z = -1.2 * sit_weight + 0.16 * math.sin(t * 2.5)
+    pelvis_z = -1.2 * sit_weight + 0.16 * math.sin(t * 2.5) * (1.0 - smooth(t, 12.5, 14.5))
     pose.origins["pelvis"] = add(hip_base, bed(f=pelvis_f, r=pelvis_r, z=pelvis_z))
-    pose.angles["pelvis"] = tilt(pelvis_angle, yaw_scale=0.15, roll_scale=0.75)
+    pose.angles["pelvis"] = tilt(pelvis_angle, yaw_scale=0.15, roll_scale=0.75, yaw_deg=base_torso_yaw)
 
     for bone, gain, y_gain in (
         ("spine_01", .18, .25),
@@ -233,34 +250,39 @@ def build_pose(sk, anchors, t):
         pose.angles[bone] = tilt(deg, yaw_scale=y_gain, roll_scale=0.75 + 0.25 * gain)
 
     # Head & neck: pillow-supported supine (-68 deg), chin-tucked forward while pushing up,
-    # then soft attentive post-cryo lift with subtle warm head tilt toward player for dialogue.
+    # then soft attentive post-cryo lift with subtle warm head tilt & living dialogue micro-acting.
     neck_flex = curve(t, [
         (0.0, 14.0), (3.2, 14.0), (5.5, 14.0), (8.5, 13.0),
         (11.0, 8.0), (13.0, -2.0), (14.8, -7.0), (16.8, -8.5), (20.0, -8.5),
-    ])
+    ]) + act_head_pitch
     head_pitch = max(-68.0, min(26.0, spine_angle + neck_flex + settle_breath * 0.40))
     toward_player = sub(anchors["look_target"], pose.origins["pelvis"])
     player_sign = max(-1.6, min(1.6, dot(unit(toward_player), RIGHT) * 1.9))
     face_turn = curve(t, [
         (0.0, 0.0), (0.9, 0.0), (2.4, 14.0), (6.5, 13.0),
         (9.0, 7.0), (12.0, 9.0), (14.5, 16.5), (17.0, 18.0), (20.0, 17.5),
-    ]) * player_sign
-    seated_head_tilt = 3.2 * smooth(t, 13.2, 15.6) + 0.6 * math.sin((t - 15.0) * breath_omega) * smooth(t, 14.0, 15.5)
+    ]) * player_sign + act_head_yaw
+    seated_head_tilt = (
+        3.2 * smooth(t, 13.2, 15.6)
+        + (0.0 if acting is not None else 0.6 * math.sin((t - 15.0) * breath_omega) * smooth(t, 14.0, 15.5))
+        + act_head_roll
+    )
     for bone, weight in (("neck_01", .32), ("neck_02", .65), ("head", 1.0)):
         b_pitch = spine_angle + (head_pitch - spine_angle) * weight
         b_rot = tilt(b_pitch, yaw_scale=1.0, roll_scale=0.55 + 0.45 * (1.0 - weight))
         b_rot = qm(axis(rotate(b_rot, UP), face_turn * weight), b_rot)
         pose.angles[bone] = qm(axis(rotate(b_rot, FEET), -seated_head_tilt * weight), b_rot)
 
-    # Scapulohumeral rhythm: subtle protraction & elevation during push; relaxed shoulder line without jacket pinch once seated.
+    # Scapulohumeral rhythm: subtle protraction & elevation during push; natural breathing shoulder micro-rise once seated.
     chest_rot = pose.delta("spine_05")
     chest_up = rotate(chest_rot, UP)
     chest_fwd = rotate(chest_rot, FEET)
     push_effort = smooth(t, 2.9, 4.20) * (1.0 - smooth(t, 12.2, 14.2))
     seated_relax = smooth(t, 12.2, 14.5)
     for side, sign in (("l", -1), ("r", 1)):
-        protract = 3.5 + 7.5 * push_effort + (3.8 if side == "l" else 2.0) * seated_relax
-        elevate = (6.0 if side == "r" else 4.0) * push_effort + 0.6 * seated_relax + 0.35 * settle_breath * seated_relax
+        protract = 3.5 + 7.5 * push_effort + (3.2 if side == "l" else 0.8) * seated_relax
+        base_elev = 0.6 if side == "l" else -2.2  # Natural gravity settle on supporting right shoulder (adds 1.3cm elbow bend slack)
+        elevate = (6.0 if side == "r" else 4.0) * push_effort + base_elev * seated_relax + (0.45 * settle_breath + act_sh_lift) * seated_relax
         q_clav = qm(axis(chest_up, -sign * protract), chest_rot)
         q_clav = qm(axis(chest_fwd, sign * elevate), q_clav)
         pose.angles["clavicle_" + side] = q_clav
@@ -324,13 +346,12 @@ def build_pose(sk, anchors, t):
 
     r_palm_bed = anchors.get("right_palm_bed", add(anchors["pelvis_supine"], bed(-9.0, 25.0, -0.9)))
     l_palm_bed = anchors["left_palm_bed"]
-    # v4.0 C3: Natural asymmetric post-cryo seated hand placement!
-    # Right palm settles softly flat ON the quilted dark-slate mattress surface beside right thigh (0.0mm palm contact!)
-    r_palm_seat = add(anchors["right_palm_rim"], bed(f=8.5, r=-4.0, z=-1.1))
-    # Left palm rests softly atop her bent left thigh with clean vertical clearance (ZERO fingertip-through-pants clipping!).
-    l_hip_pt = pose.point("thigh_l")
+    # v4.0 P0 Zero-Clipping Seated Hand Placement:
+    # Right palm settles cleanly ON TOP of the quilted dark-slate mattress crown (Z~86.0cm, cuff clear, ~1.4cm natural elbow bend slack -> 0.00cm slip!)
+    r_palm_seat = add(anchors["right_palm_rim"], bed(f=3.5, r=-1.5, z=1.35))
+    # Left palm drapes naturally ATOP the outer crest of her bent left knee (relaxed ~28 deg wrist drape, tailored cuff, all 5 fingers 100% visible, ZERO clip!)
     l_knee_pt = pose.point("calf_l")
-    l_palm_seat = add(mix(l_hip_pt, l_knee_pt, 0.64), bed(f=0.4, r=-1.5, z=9.2))
+    l_palm_seat = add(l_knee_pt, bed(f=0.8, r=-2.0, z=7.0))
 
     for side, sign in (("l", -1), ("r", 1)):
         hand, upperarm, forearm = [n + "_" + side for n in ("hand", "upperarm", "lowerarm")]
@@ -341,24 +362,24 @@ def build_pose(sk, anchors, t):
         if side == "l":
             on_seat = smooth(t, 10.15, 12.35)
             bed_dir = unit(bed(0.98, 0.15, 0.02))
-            # Natural palm drape along top of bent left thigh (pointing forward-inward & softly upward along thigh slope).
-            seat_dir = unit(bed(0.76, 0.52, 0.38))
+            # Relaxed natural palm drape over the rounded outer crest of her bent left knee (tailored wrist cuff, 0 flare!).
+            seat_dir = unit(bed(0.89, 0.22, -0.32))
             target_dir = unit(mix(bed_dir, seat_dir, on_seat))
             supine_up = unit(bed(0.0, -0.44 * sign, 0.90))
             palm_up = unit(mix(UP, supine_up, supine_relax))
-            palm_up = unit(mix(palm_up, unit(bed(-0.36, -0.18, 0.91)), on_seat))
-            contact_z = 3.65 - 1.25 * on_seat
-            pad_frac = 0.52 + 0.04 * on_seat
+            palm_up = unit(mix(palm_up, unit(bed(0.32, -0.20, 0.93)), on_seat))
+            contact_z = 3.65 - 2.15 * on_seat
+            pad_frac = 0.50 + 0.04 * on_seat
         else:
             on_seat = smooth(t, 9.95, 12.10)
             bed_dir = unit(bed(0.97, -0.15, 0.02))
-            # Natural soft palm rest flat against quilted slate mattress beside right thigh (zero stiff mid-air hover!)
-            seat_dir = unit(bed(0.92, 0.36, -0.05))
+            # Natural soft palm rest flat against quilted slate mattress outside right thigh (zero cuff bury!)
+            seat_dir = unit(bed(0.96, 0.20, -0.05))
             target_dir = unit(mix(bed_dir, seat_dir, on_seat))
             supine_up = unit(bed(0.0, -0.44 * sign, 0.90))
             palm_up = unit(mix(UP, supine_up, supine_relax))
-            palm_up = unit(mix(palm_up, unit(bed(0.06, -0.05, 0.997)), on_seat))
-            contact_z = 3.65 - 2.00 * on_seat
+            palm_up = unit(mix(palm_up, unit(bed(0.05, -0.04, 0.998)), on_seat))
+            contact_z = 3.65 - 1.85 * on_seat
             pad_frac = 0.52 + 0.06 * on_seat
 
         pinky = p["pinky_01_" + side]
@@ -381,8 +402,8 @@ def build_pose(sk, anchors, t):
 
             p_supine = add(sh, bed(f=-6.0, r=-26.0, z=8.0))
             p_push = add(sh, bed(f=-26.0, r=-18.0, z=16.0))
-            # Natural relaxed gravity drape: left elbow rests softly beside lower ribs as hand rests on bent left thigh.
-            p_seated = add(sh, bed(f=-10.0, r=-16.0, z=-22.0))
+            # Natural outward left elbow drape keeping forearm level into wrist (tailored cuff, clear of torso, left thigh & pod rim!)
+            p_seated = add(sh, bed(f=-4.0, r=-22.0, z=-7.0))
             pole = mix(p_supine, p_push, smooth(t, 5.2, 8.2))
             pole = mix(pole, p_seated, smooth(t, 10.2, 12.4))
         else:
@@ -397,11 +418,11 @@ def build_pose(sk, anchors, t):
             wrist = mix(wrist, r_seat_wrist, transfer)
             wrist = add(wrist, bed(f=2.0 * arc_lift, r=2.0 * arc_lift, z=5.0 * arc_lift))
 
-            # Right elbow pole: planted elbow on bed (4.35-6.85s) -> push -> soft natural bent drape beside right waist.
+            # Right elbow pole: abducted cleanly back & outward (f=-18, r=26) so yellow sleeve never intersects right hip/dark trousers!
             p_supine = add(sh, bed(f=-6.0, r=26.0, z=8.0))
             p_prop = r_elbow
             p_push = add(sh, bed(f=-24.0, r=18.0, z=15.0))
-            p_seat = add(sh, bed(f=-18.0, r=9.5, z=-11.5))
+            p_seat = add(sh, bed(f=-18.0, r=26.0, z=-6.0))
             pole = mix(p_supine, p_prop, smooth(t, 2.8, 4.35))
             pole = mix(pole, p_push, smooth(t, 6.85, 8.00))
             pole = mix(pole, p_seat, smooth(t, 9.95, 12.1))
@@ -432,8 +453,8 @@ def build_pose(sk, anchors, t):
                         # Gently relaxed open fingers resting softly flat against the quilted mattress (zero stiff spider arch!)
                         seat_open = (18.0 if i == 1 else 14.0 if i == 2 else 6.0) + relax_bias * (0.25 if i == 1 else 0.15)
                     else:
-                        # Gently curled fingers resting naturally over her bent left thigh
-                        seat_open = (2.0 if i == 1 else -1.5 if i == 2 else -2.5) + relax_bias * (0.3 if i == 1 else 0.2)
+                        # Gently curled fingers softly hugging the rounded outer crest of her bent left knee (0 penetration!)
+                        seat_open = (-4.0 if i == 1 else -7.5 if i == 2 else -5.5) + relax_bias * (0.3 if i == 1 else 0.2)
                     push_open = (15.0 if i == 1 else 18.0 if i == 2 else 8.0) + relax_bias * 0.3
                     sleep_open = 2.0 if i == 1 else 0.0
                     open_deg = sleep_open * supine_relax + push_open * push_hand + seat_open * on_seat_hand

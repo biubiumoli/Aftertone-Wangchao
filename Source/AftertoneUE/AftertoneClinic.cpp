@@ -3183,14 +3183,14 @@ void AAftertoneClinicCharacter::PlayCenYaoVoiceAndLipSync(const FString& VoiceAs
     if (bIsClinicLevel && bInSeatedIdle && ActiveCenYaoPlayer && !FaceClipName.IsEmpty())
     {
         int32 StartFr = -1, EndFr = -1;
-        // Exact v4.0 VoxCPM2 48kHz acoustic lip-sync ranges (matches Scripts/rebuild_v40_cenyao_lipsync.py 1:1!)
-        if (FaceClipName == TEXT("meet")) { StartFr = 648; EndFr = 992; }
-        else if (FaceClipName == TEXT("promise")) { StartFr = 1016; EndFr = 1368; }
-        else if (FaceClipName == TEXT("record")) { StartFr = 1392; EndFr = 1712; }
-        else if (FaceClipName == TEXT("confide")) { StartFr = 1736; EndFr = 1968; }
-        else if (FaceClipName == TEXT("testimony")) { StartFr = 1992; EndFr = 2156; }
-        else if (FaceClipName == TEXT("line")) { StartFr = 2180; EndFr = 2338; }
-        else if (FaceClipName == TEXT("shoes")) { StartFr = 2362; EndFr = 2582; }
+        // Exact v4.0 re-voiced Cen Yao 48kHz living-acting & lip-sync ranges (matches Scripts/rebuild_v40_cenyao_lipsync.py 1:1!)
+        if (FaceClipName == TEXT("meet")) { StartFr = 648; EndFr = 1044; }
+        else if (FaceClipName == TEXT("promise")) { StartFr = 1068; EndFr = 1400; }
+        else if (FaceClipName == TEXT("record")) { StartFr = 1424; EndFr = 1752; }
+        else if (FaceClipName == TEXT("confide")) { StartFr = 1776; EndFr = 2016; }
+        else if (FaceClipName == TEXT("testimony")) { StartFr = 2040; EndFr = 2230; }
+        else if (FaceClipName == TEXT("line")) { StartFr = 2254; EndFr = 2444; }
+        else if (FaceClipName == TEXT("shoes")) { StartFr = 2468; EndFr = 2710; }
         if (StartFr >= 0)
         {
             if (VoiceAudio && VoiceAudio->IsPlaying()) VoiceAudio->Stop();
