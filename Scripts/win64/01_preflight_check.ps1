@@ -1,10 +1,11 @@
 ﻿<#
 .SYNOPSIS
-    AFTERTONE: WANGCHAO (v3.4) — Win64 Cloud/Local Build Preflight Check.
+    AFTERTONE: WANGCHAO (v4.0) — Win64 Cloud/Local Build Preflight Check.
 .DESCRIPTION
     Verifies Unreal Engine 5.8, Visual Studio 2022 MSVC x64 + Windows SDK,
     DirectX 12 GPU / VRAM, project .uproject plugin gates, WindowsEngine.ini,
-    Content/Fonts 5-file whitelist, Content/Movies 8-file manifest, and free disk space.
+    Content/Fonts 5-file whitelist, Content/Localization 2-file manifest,
+    Content/Movies 8-file manifest, and free disk space.
 #>
 [CmdletBinding()]
 param(
@@ -43,7 +44,7 @@ function Write-CheckResult {
 }
 
 Write-Host "====================================================================="
-Write-Host " AFTERTONE: WANGCHAO (v3.4) — Win64 Preflight Check"
+Write-Host " AFTERTONE: WANGCHAO (v4.0) — Win64 Preflight Check"
 Write-Host " ProjectRoot : $ProjectRoot"
 Write-Host " UeRoot      : $UeRoot"
 Write-Host "====================================================================="
@@ -260,7 +261,21 @@ if (Test-Path $MoviesDir) {
     Write-CheckResult -Status "FAIL" -Name "Content.MoviesManifest" -Detail "Missing $MoviesDir"
 }
 
-# 8. Disk space check
+# 8. Content/Localization 2-file check (v4.0 bilingual hot-switch + cinema subtitles)
+$LocDir = Join-Path $ProjectRoot "Content\Localization"
+$ExpectedLoc = @("en.json", "cinema_subtitles.json")
+if (Test-Path $LocDir) {
+    $MissingLoc = @($ExpectedLoc | Where-Object { -not (Test-Path (Join-Path $LocDir $_)) })
+    if ($MissingLoc.Count -eq 0) {
+        Write-CheckResult -Status "PASS" -Name "Content.Localization" -Detail "en.json and cinema_subtitles.json present (v4.0 bilingual manifest)"
+    } else {
+        Write-CheckResult -Status "FAIL" -Name "Content.Localization" -Detail ("Missing localization files: " + ($MissingLoc -join ", "))
+    }
+} else {
+    Write-CheckResult -Status "FAIL" -Name "Content.Localization" -Detail "Missing $LocDir"
+}
+
+# 9. Disk space check
 $DriveLetter = (Split-Path -Qualifier $ProjectRoot).TrimEnd(":")
 $DriveInfo = Get-PSDrive -Name $DriveLetter -ErrorAction SilentlyContinue
 if ($null -ne $DriveInfo) {

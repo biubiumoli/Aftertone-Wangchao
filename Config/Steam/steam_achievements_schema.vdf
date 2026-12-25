@@ -1,0 +1,243 @@
+"lang"
+{
+	"0"
+	{
+		"name"		"ACH_WAKE_CENYAO"
+		"displayName"
+		{
+			"schinese"		"醒来的人"
+			"english"		"First Breath Out of Cryo"
+		}
+		"description"
+		{
+			"schinese"		"在低温诊疗室冷休眠舱唤醒沉睡的岑遥。"
+			"english"		"Awaken Cen Yao from the cryo-sleep pod in the Cryo Infirmary."
+		}
+		"hidden"		"0"
+	}
+	"1"
+	{
+		"name"		"ACH_FIRST_SONAR_ECHO"
+		"displayName"
+		{
+			"schinese"		"三短一长"
+			"english"		"Three Shorts and a Long"
+		}
+		"description"
+		{
+			"schinese"		"首次使用贴壁听诊器锁定舱壁后的空间声学残响。"
+			"english"		"Lock onto your first spatial acoustic echo through the bulkhead using the contact mic."
+		}
+		"hidden"		"0"
+	}
+	"2"
+	{
+		"name"		"ACH_SINGLE_CELL_CHOICE"
+		"displayName"
+		{
+			"schinese"		"烧结抉择"
+			"english"		"Single-Cell Verdict"
+		}
+		"description"
+		{
+			"schinese"		"在潮汐大厅主配电台完成单电芯分区供电抉择。"
+			"english"		"Commit the single power cell to either the medical or relay wing in Tide Hall."
+		}
+		"hidden"		"0"
+	}
+	"3"
+	{
+		"name"		"ACH_COPPER_0017"
+		"displayName"
+		{
+			"schinese"		"机械齿痕 00:17"
+			"english"		"Mechanical Tooth 00:17"
+		}
+		"description"
+		{
+			"schinese"		"用石墨亲手拓印显影铜盘边缘的 00:17 独立签章。"
+			"english"		"Rub graphite over the bronze seal to reveal the independent 00:17 gear mark."
+		}
+		"hidden"		"0"
+	}
+	"4"
+	{
+		"name"		"ACH_VOICEPRINT_SYNC"
+		"displayName"
+		{
+			"schinese"		"重复的换气声"
+			"english"		"The Repeated Breath"
+		}
+		"description"
+		{
+			"schinese"		"在双盘磁带机完成广播与演习原带的声纹叠轨校准。"
+			"english"		"Align the rehearsal tape against the station broadcast on the dual-reel voiceprint deck."
+		}
+		"hidden"		"0"
+	}
+	"5"
+	{
+		"name"		"ACH_HYD04_BALANCED"
+		"displayName"
+		{
+			"schinese"		"玻意耳均压"
+			"english"		"Boyle Equilibrium"
+		}
+		"description"
+		{
+			"schinese"		"完成 HYD/04 氮气背压气液蓄能双缸 4.00 MPa 压差平衡。"
+			"english"		"Equalize the HYD/04 hydropneumatic twin cylinders to 4.00 MPa under nitrogen back-pressure."
+		}
+		"hidden"		"0"
+	}
+	"6"
+	{
+		"name"		"ACH_PWR06_ISOLATED"
+		"displayName"
+		{
+			"schinese"		"兆欧表断弧"
+			"english"		"Megohm Fault Cut"
+		}
+		"description"
+		{
+			"schinese"		"用 500V 兆欧表隔离碳化闪络支路并恢复货梯供电。"
+			"english"		"Isolate the carbonized flashover branch with the 500V megohmmeter and restore lift power."
+		}
+		"hidden"		"0"
+	}
+	"7"
+	{
+		"name"		"ACH_MAG09_UNREDACTED"
+		"displayName"
+		{
+			"schinese"		"原盘不删节"
+			"english"		"Master Reel Uncut"
+		}
+		"description"
+		{
+			"schinese"		"在 MAG/09 磁带机封装未删节的事故原盘。"
+			"english"		"Seal the unredacted incident master tape on the MAG/09 deck."
+		}
+		"hidden"		"1"
+	}
+	"8"
+	{
+		"name"		"ACH_UV_FORENSICS_ALL"
+		"displayName"
+		{
+			"schinese"		"365 nm 全域勘验"
+			"english"		"365 nm Complete Sweep"
+		}
+		"description"
+		{
+			"schinese"		"使用 365 nm 紫外灯勘验全站全部 6 处隐形荧光暗记。"
+			"english"		"Uncover all 6 hidden 365 nm UV forensic markings across Wangchao Station."
+		}
+		"hidden"		"0"
+	}
+	"9"
+	{
+		"name"		"ACH_CONTRADICTION_MASTER"
+		"displayName"
+		{
+			"schinese"		"00:17 矛盾闭环"
+			"english"		"The 00:17 Contradiction"
+		}
+		"description"
+		{
+			"schinese"		"在调查板完成全部 4 组关键矛盾连线推演。"
+			"english"		"Link all 4 forensic contradictions on the 00:17 investigation board."
+		}
+		"hidden"		"0"
+	}
+	"10"
+	{
+		"name"		"ACH_RADIO_ARCHIVIST"
+		"displayName"
+		{
+			"schinese"		"轨道短波捕手"
+			"english"		"Orbital Band Archivist"
+		}
+		"description"
+		{
+			"schinese"		"调频收听全部 4 组东海近岸、货轮与苗圃短波信号。"
+			"english"		"Tune and capture all 4 orbital, harbor, freighter, and nursery FM transmissions."
+		}
+		"hidden"		"0"
+	}
+	"11"
+	{
+		"name"		"ACH_FIRST_ARRIVAL"
+		"displayName"
+		{
+			"schinese"		"望潮归港"
+			"english"		"Homeward From Wangchao"
+		}
+		"description"
+		{
+			"schinese"		"首次完成航程并达成任意归港结局。"
+			"english"		"Complete a voyage and reach any homecoming ending."
+		}
+		"hidden"		"0"
+	}
+	"12"
+	{
+		"name"		"ACH_TRUE_ALLHANDS"
+		"displayName"
+		{
+			"schinese"		"全员归航"
+			"english"		"All Hands Home"
+		}
+		"description"
+		{
+			"schinese"		"达成真结局《全员归航》，将望潮号上的每一个人带回港口。"
+			"english"		"Achieve the true ending \"All Hands Home\" and bring every soul back from Wangchao."
+		}
+		"hidden"		"1"
+	}
+	"13"
+	{
+		"name"		"ACH_FERRY_NURSERY"
+		"displayName"
+		{
+			"schinese"		"摆渡第七苗圃"
+			"english"		"Ferry for Nursery Seven"
+		}
+		"description"
+		{
+			"schinese"		"达成苗圃护送结局《摆渡第七苗圃》。"
+			"english"		"Achieve the rescue ending \"Ferry for Nursery Seven\"."
+		}
+		"hidden"		"1"
+	}
+	"14"
+	{
+		"name"		"ACH_SEVEN_ECHOES_ALL"
+		"displayName"
+		{
+			"schinese"		"七道余响"
+			"english"		"All Seven Aftertones"
+		}
+		"description"
+		{
+			"schinese"		"跨周目集齐全部 7 个望潮号归港结局档案。"
+			"english"		"Collect all 7 Wangchao homecoming ending dossiers across voyages."
+		}
+		"hidden"		"0"
+	}
+	"15"
+	{
+		"name"		"ACH_NO_HINT_DETECTIVE"
+		"displayName"
+		{
+			"schinese"		"独立勘查员"
+			"english"		"Independent Investigator"
+		}
+		"description"
+		{
+			"schinese"		"全程未使用任何机台提示且完成充分取证并达成归港结局。"
+			"english"		"Reach an ending without using any console hint while gathering thorough forensic evidence."
+		}
+		"hidden"		"0"
+	}
+}

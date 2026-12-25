@@ -9,9 +9,12 @@
 
 class AAftertoneInteractableActor;
 class ALevelSequenceActor;
+class IInputProcessor;
 class SAftertoneHUD;
 class UAnimSequence;
+class UAftertonePlatformSubsystem;
 class UAftertoneStorySubsystem;
+struct FAftertoneAchievementDef;
 class UAudioComponent;
 class UCameraComponent;
 class ULevelSequencePlayer;
@@ -58,6 +61,7 @@ public:
     bool IsInspectingProp() const { return ActiveInspectProp != EAftertoneInspectProp::None; }
     bool IsJournalOpen() const { return bJournalOpen; }
     bool IsMinimalHud() const { return bMinimalHud; }
+    bool IsPhotoCaptureMode() const { return bLockFovForABCapture; }
     float GetCinemaLetterboxAlpha() const { return CinemaLetterboxAlpha; }
     bool IsTitleScreenActive() const { return bTitleScreenActive; }
     bool IsIntroFilmPlaying() const { return bIntroFilmPlaying; }
@@ -75,6 +79,20 @@ public:
 
     // Title Screen, Intro Film, Pause Menu & Ending Cinema Media API (used by SAftertoneHUD)
     UMediaTexture* GetEndingMediaTexture() const { return EndingMediaTexture; }
+    bool IsAnyCinemaFilmPlaying() const;
+    FString GetActiveCinemaFilmId() const { return ActiveCinemaFilmId; }
+    float GetActiveCinemaPlaybackTimeSec() const;
+    void SetCinemaDebugTimeOverride(float Sec) { CinemaDebugTimeOverrideSec = Sec; }
+    void ClearCinemaDebugTimeOverride() { CinemaDebugTimeOverrideSec = -1.f; }
+    float GetCinemaBgmEffectiveVolume() const;
+    float GetCinemaSfxEffectiveVolume() const;
+    float GetCinemaVoEffectiveVolume() const;
+    int32 GetCinemaLoadedSplitTrackMask() const { return CinemaSplitTrackMask; }
+    bool IsCinemaPaused() const { return bCinemaPaused; }
+    void SetCinemaPaused(bool bPaused);
+    bool AreCinemaSplitTracksBoundAndPlaying(const FString& ExpectedFilmId, FString& OutDetail) const;
+    bool AreCinemaBackendsPaused(FString& OutDetail) const;
+    bool AreAllCinemaAudioStopped(FString& OutDetail, bool bRequireVoiceIdle = false) const;
     void StartNewGameWithIntro();
     void StartNewGameSkipIntro();
     void ContinueSavedGameFromTitle();
@@ -98,6 +116,7 @@ public:
     void SetSettingsActiveTab(int32 TabIdx);
     const FAftertoneUserPrefs& GetUserPrefs() const { return UserPrefs; }
     void SetMouseSensitivity(float Val, bool bSaveNow = true);
+    void SetGamepadSensitivity(float Val, bool bSaveNow = true);
     void SetInvertY(bool bInvert);
     void SetWorldFovDeg(float Deg, bool bSaveNow = true);
     void SetAudioVolumeChannel(int32 ChannelIdx, float Val, bool bSaveNow = true); // 0=Master, 1=BGM, 2=Voice, 3=SFX
@@ -106,10 +125,28 @@ public:
     void SyncDisplayPrefsFromActiveViewport();
     void ApplyGraphicsQualityPresetInternal(int32 PresetIndex, bool bPersist);
     void SetSubtitleSizeMode(int32 ModeIdx);
+    void SetLanguage(const FString& InLangCode, bool bPersist = true);
+    FString GetLanguageCode() const { return UserPrefs.Language; }
     bool SetCustomActionKey(FName ActionId, FKey NewKey);
     void ResetAllUserPrefsToDefaults();
     void ResetKeyBindingsToDefaults();
     FString GetActionKeyLabel(FName ActionId) const { return UserPrefs.GetActionKeyShortLabel(ActionId); }
+    FString GetActiveGlyphLabel(FName ActionId) const;
+    EAftertoneInputDevice GetActiveInputDevice() const { return ActiveInputDevice; }
+    bool IsGamepadActive() const { return ActiveInputDevice == EAftertoneInputDevice::Gamepad; }
+    void SetActiveInputDevice(EAftertoneInputDevice NewDevice);
+    int32 GetSelectedDialogueChoiceIdx() const { return SelectedDialogueChoiceIdx; }
+    void StepSelectedDialogueChoice(int32 Delta);
+    bool SubmitSelectedDialogueChoice();
+    bool IsGamepadVirtualCursorVisible() const;
+    FVector2D GetVirtualCursorNormPos() const { return VirtualCursorNormPos; }
+    FVector2D GetLastVirtualCursorScreenPos() const { return LastVirtualCursorScreenPos; }
+    bool IsSuppressingMouseDeviceSwitch() const { return bSuppressMouseDeviceSwitch; }
+    void ResetTransientGamepadStates();
+    void SetVirtualCursorNormPos(const FVector2D& NormPos, bool bSyncSlate = true);
+    bool DispatchVirtualCursorClick(bool bPressed);
+    void QAInjectGamepadStick(const FVector2D& LeftStick, const FVector2D& RightStick);
+    void QAClearGamepadStickOverride();
     FName GetPendingRebindAction() const { return PendingRebindAction; }
     void BeginListeningForKeyRebind(FName ActionId);
     void CancelListeningForKeyRebind();
@@ -199,6 +236,12 @@ private:
     void HandleQuickLoad();
     void HandleDynamicKeyPressed(FKey Key);
     void HandleDynamicKeyReleased(FKey Key);
+    void HandleGamepadButtonPressed(const FKey& Key);
+    void HandleGamepadButtonReleased(const FKey& Key);
+    void UpdateGamepadSystems(float DeltaSeconds);
+    bool IsPointerUiOpenForGamepad() const;
+    bool ResolveVirtualCursorScreenPos(FVector2D& OutScreenPos) const;
+    void OnPlatformAchievementUnlocked(const FAftertoneAchievementDef& Def);
 
     // Phase 1A/1B/1C Unified 3D Hold State Machine, Soft Camera Framing & Active Acoustic Ping
     void BeginArmedPhysicalHold(EAftertoneHoldKind Kind, FName TargetId, FName DecisionId, const FVector& AimTarget);
@@ -296,10 +339,15 @@ private:
     void HandleCinemaMediaOpenFailed(FString FailedUrl);
 
     UFUNCTION()
+    void HandleCinemaMediaEndReached();
+
     void HandleEndingMediaEnded();
 
-    void OpenCinemaMovieWithFallback(const FString& MoviePath, const FString& AudioAssetPath, float PlaybackFallbackSec, bool bIsIntro);
-    void HandleCinemaOpenWatchdogTimeout();
+    void OpenCinemaMovieWithFallback(const FString& MoviePath, const FString& FilmId, float PlaybackFallbackSec, bool bIsIntro);
+    void StopAndResetCinemaPlayback();
+    bool ShouldPauseCinemaPlayback() const;
+    void SyncCinemaPauseState(bool bShouldPause, bool bForceApply = false);
+    void HandleCinemaOpenWatchdogTimeout(uint32 ExpectedSeq);
     void HandleApplicationActivationChanged(bool bIsActive);
     uint32 GetEffectivePsoPrecompilesRemaining() const;
     void SetPsoBatchModeSafe(bool bFast);
@@ -330,6 +378,7 @@ private:
     static bool ResolveRoomSpawn(FName RoomId, FName& OutMapPath, FVector& OutLoc, FRotator& OutRot);
     void ResetTransientPresentation();
     void ApplyRestoredWorldState(FName RestoredRoom);
+    void SyncVentTunnelBodyState(bool bAllowTeleportToVent);
     void RefreshRoomRadio(bool bForce = false);
     void UpdateFocusRaycast();
     static EAftertoneFocusCategory ClassifyInteractable(const AAftertoneInteractableActor* Target, const UAftertoneStorySubsystem* InStory);
@@ -393,6 +442,13 @@ private:
 
     UPROPERTY(VisibleAnywhere)
     UAudioComponent* BgmAudio = nullptr;
+
+    // v4.0 C2: Independent cinema score (BGM) & cinema Foley/effects (SFX) tracks synced with VoiceAudio (VO)
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* CinemaBgmAudio = nullptr;
+
+    UPROPERTY(VisibleAnywhere)
+    UAudioComponent* CinemaSfxAudio = nullptr;
 
     // M3 spatial industrial & acoustic contact audio
     UPROPERTY(VisibleAnywhere)
@@ -524,6 +580,12 @@ private:
     float NextNiagaraRecheckTime = 0.f;
     TArray<TWeakObjectPtr<UPointLightComponent>> VentLightComps;
     TWeakObjectPtr<UPointLightComponent> ChaoXunDockNavLight;
+    TWeakObjectPtr<AActor> ChaoXunGalleryRimActor;
+    TWeakObjectPtr<AActor> ChaoXunOrbitalKeyActor;
+    TWeakObjectPtr<AActor> ChaoXunEarthFillActor;
+    FVector ChaoXunGalleryRimOffset = FVector(-300.f, 400.f, 385.f);
+    FVector ChaoXunOrbitalKeyOffset = FVector(-430.f, 500.f, 445.f);
+    FVector ChaoXunEarthFillOffset = FVector(340.f, -400.f, -595.f);
 
     FVector ChaoXunBaseLoc = FVector::ZeroVector;
     FVector ChaoXunCurrentLoc = FVector::ZeroVector;
@@ -539,7 +601,32 @@ private:
     FName ActiveAcousticSourceId = NAME_None;
     float AcousticLockTimer = 0.f;
     float AcousticLockFlashTimer = 0.f;
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> PreloadedCinemaBgmWav = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> PreloadedCinemaSfxWav = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> PreloadedCinemaVoWav = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> PreloadedCinemaCombinedWav = nullptr;
+
     FString PendingCinemaAudioPath;
+    FString PendingCinemaFilmId;
+    FString ActiveCinemaFilmId;
+    float CinemaMonotonicSec = 0.f;
+    float CinemaDebugTimeOverrideSec = -1.f;
+    bool bCinemaTracksStarted = false;
+    bool bCinemaTracksPendingStart = false;
+    bool bCinemaUseSplitTracks = false;
+    bool bCinemaVoiceActive = false;
+    bool bCinemaPaused = false;
+    bool bCinemaPausedRequested = false;
+    uint32 CinemaSessionSeq = 0;
+    uint32 ActiveCinemaOpenSeq = 0;
+    int32 CinemaSplitTrackMask = 0; // bit0=bgm, bit1=sfx, bit2=vo
     FString ActiveBgmPath;
     FString LastLoggedWalkthroughBgm;
     bool bBgmPlaybackActive = false;
@@ -559,6 +646,7 @@ private:
     bool bPlayingSpeechFace = false;
     int32 ActiveRangeStartFrame = 0;
     int32 ActiveRangeEndFrame = 480;
+    uint8 WtWakeAudioLoggedMask = 0;
     bool bJournalOpen = false;
     bool bMinimalHud = false;
     bool bTitleScreenActive = false;
@@ -711,6 +799,7 @@ private:
     bool bQAFailed = false;
     int32 QAAux = 0;
     float QAAuxF = 0.f;
+    float QAAuxF2 = 0.f;
 
     float DoorThresholdCooldown = 0.f;
 
@@ -816,6 +905,8 @@ private:
     bool bPendingDisplayShowToast = false;
     FName PendingRebindAction = NAME_None;
     float CurrentVoiceBaseVol = 1.0f;
+    float CurrentCinemaBgmBaseVol = 1.0f;
+    float CurrentCinemaSfxBaseVol = 1.0f;
     float CurrentRadioStaticBaseVol = 0.f;
     float CurrentRadioStationBaseVol = 0.f;
     int32 LevelWarmupFramesRemaining = 0;
@@ -842,6 +933,7 @@ private:
     FVector ActivePingReplyWorldLoc = FVector::ZeroVector;
     float PingReplySonarTimer = 0.f;
     bool bPingReplyIsLiving = false;
+    bool bLastWallPingHitSurface = false;
     FString PingReplyLabel;
     float VoiceprintScrubSfxCooldown = 0.f;
 
@@ -890,4 +982,24 @@ private:
     float V33PwrProbeX = -586.f;
     float V33PwrNeedleDeg = 42.f;
     float V33PwrArcTimer = 0.f;
+
+    // v4.0 C4: Gamepad + Steam Deck 3C, Virtual Cursor, D-Pad Dialogue Selection & Platform Subsystem
+    UPROPERTY(Transient)
+    UAftertonePlatformSubsystem* PlatformSub = nullptr;
+    EAftertoneInputDevice ActiveInputDevice = EAftertoneInputDevice::KeyboardMouse;
+    int32 SelectedDialogueChoiceIdx = 0;
+    int32 LastDialogueChoiceCount = 0;
+    FVector2D VirtualCursorNormPos = FVector2D(0.5f, 0.5f);
+    FVector2D LastVirtualCursorScreenPos = FVector2D::ZeroVector;
+    bool bVirtualCursorLeftDown = false;
+    bool bGamepadLTDown = false;
+    bool bGamepadRTDown = false;
+    bool bRequireLTNeutral = false;
+    bool bRequireRTNeutral = false;
+    bool bWasPointerUiForGamepad = false;
+    bool bSuppressMouseDeviceSwitch = false;
+    TSharedPtr<IInputProcessor> SlateInputDeviceMonitor;
+    bool bQAOverrideGamepadSticks = false;
+    FVector2D QAGamepadLeftStick = FVector2D::ZeroVector;
+    FVector2D QAGamepadRightStick = FVector2D::ZeroVector;
 };

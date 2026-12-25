@@ -218,14 +218,14 @@ static void AppendMorseAndKeplerSolve(TArray<FWtStep>& S)
     // 1. Inspect International Morse & Kepler Orbital Mechanics Plaque on West-South bulkhead
     S.Add(Move(860, -135, 92, 718, -220, 158, 1.4f));
     // 2. Walk right up to 3D Brass Window Signal Lamp facing UNOBSTRUCTED 270° glass & flashing 3D Chao Xun!
-    S.Add(Move(1225, -130, 92, 2240, -720, 195, 1.6f));
+    S.Add(Move(1225, -130, 92, 3780, -1580, 235, 1.6f));
     S.Add(Act(TEXT("interact"), TEXT("relay_lamp"), 1.2f)); // Bottom-docked semi-transparent MORSE-270 HUD!
     S.Add(Act(TEXT("morse_tap"), TEXT("S"), 0.55f));        // ·
     S.Add(Act(TEXT("morse_tap"), TEXT("L"), 0.78f));        // —
     S.Add(Act(TEXT("morse_tap"), TEXT("S"), 2.9f));         // · => Morse R! Chao Xun replies double white flash!
     S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
     // 3. Step to waist-high Low Pedestal Console looking right over it at 3D Chao Xun outside 270° glass!
-    S.Add(Move(965, 25, 92, 2000, -450, 190, 1.4f));
+    S.Add(Move(965, 25, 92, 3260, -1040, 210, 1.4f));
     S.Add(Act(TEXT("interact"), TEXT("bearing"), 1.3f));    // Bottom-docked semi-transparent CX-NAV Kepler HUD!
     S.Add(Act(TEXT("orbit_retro"), TEXT(""), 0.90f));       // +6 -> +2 km
     S.Add(Act(TEXT("orbit_retro"), TEXT(""), 0.90f));       // +2 -> -2 km
@@ -264,15 +264,16 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
             S.Add(Move(315, -155, 92, 434, -155, 130, 1.4f));
             S.Add(Travel(1, TEXT("door_clinic")));
         }
-        else if (Phase == 1) // L_Clinic_Awakening: Cen Yao Real Awakening + Dialogue + Medical Chart
+        else if (Phase == 1) // L_Clinic_Awakening: Cen Yao Real Awakening + Full Lip-Sync Dialogue + Medical Chart
         {
             S.Add(Move(-88, 165, 88, 0, 12, 122, 1.1f));
             S.Add(Act(TEXT("cen_wake"), TEXT(""), 0.1f));
-            S.Add(Move(-68, 142, 88, 0, 12, 126, 2.0f));
+            S.Add(Move(-62, 124, 88, 4.5f, 24.0f, 146.0f, 2.0f));
             S.Add(WaitCenWake());
-            S.Add(Wait(4.8f));
-            S.Add(Act(TEXT("choice"), TEXT("record"), 4.6f));
-            S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
+            // Full uninterrupted 15.84s re-voiced 'meet' & 13.07s 'record' dialogue so living micro-acting & visemes read clearly!
+            S.Add(Wait(16.5f));
+            S.Add(Act(TEXT("choice"), TEXT("record"), 13.8f));
+            S.Add(Act(TEXT("dismiss"), TEXT(""), 0.45f));
             S.Add(Move(95, -150, 88, 192, -172, 108, 1.5f));
             S.Add(Act(TEXT("inspect_chart"), TEXT(""), 1.3f));
             S.Add(Act(TEXT("inspect_action"), TEXT(""), 2.2f));
@@ -506,14 +507,14 @@ static void BuildStepsForPhase(FName RouteId, int32 Phase, TArray<FWtStep>& S)
             S.Add(Act(TEXT("interact"), TEXT("reel"), 2.8f));
             S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
             S.Add(Act(TEXT("flashlight_off"), TEXT(""), 0.35f));
-            S.Add(Move(690, 0, 92, 1650, -320, 185, 1.5f)); // Enter unobstructed 270° Panoramic Glass Gallery!
+            S.Add(Move(690, 0, 92, 3780, -1580, 235, 1.5f)); // Enter unobstructed 270° Panoramic Glass Gallery!
             AppendMorseAndKeplerSolve(S);
             S.Add(Move(1200, -170, 92, 1290, -290, 132, 1.3f)); // Southeast Ferry Approach Beacon
             S.Add(Act(TEXT("interact"), TEXT("beacon"), 2.0f));
             S.Add(Act(TEXT("choice"), bNursery ? TEXT("nurseryAim") : TEXT("wellAim"), 1.8f));
             S.Add(Act(TEXT("dismiss"), TEXT(""), 0.35f));
             // Watch 3D emerald-lit Chao Xun visibly glide outside 270° glass to Port Nursery or Starboard Well!
-            S.Add(Move(930, 35, 92, 1740, bNursery ? 190.f : -310.f, 185, 3.2f));
+            S.Add(Move(930, 35, 92, 3260, bNursery ? 980.f : -1240.f, 215, 3.2f));
             S.Add(Move(820, 265, 92, 820, 380, 130, 1.4f));
             S.Add(Travel(1, TEXT("door_cradle_relay")));
         }
@@ -613,6 +614,7 @@ void AAftertoneClinicCharacter::InitWalkthroughIfRequested()
     WtArrivalFramesLeft = 0;
     WtMoveSpeed2D = 0.f;
     WtTravelWaitFrames = 0;
+    WtWakeAudioLoggedMask = 0;
     Story->LogWalkthroughRoom(Story->GetCurrentRoom());
     RefreshAllInteractables(false);
     if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
@@ -656,7 +658,6 @@ void AAftertoneClinicCharacter::ExecuteWalkthroughAction(const FString& Action, 
     else if (Action == TEXT("flashlight_off")) { if (bFlashlightOn) HandleToggleFlashlight(); }
     else if (Action == TEXT("cen_wake"))
     {
-        Story->LogWalkthroughAudio(TEXT("/Game/Audio/wake_call"), 0.95f);
         StartCenYaoAwakening();
     }
     else if (Action == TEXT("inspect_chart")) { OpenPropInspect(EAftertoneInspectProp::MedicalChart); }
@@ -858,21 +859,9 @@ void AAftertoneClinicCharacter::TickWalkthrough(float DeltaSeconds)
 
     if (Mode == TEXT("wait_cen_wake"))
     {
-        const int32 PrevFr = FMath::FloorToInt(WtStepElapsed * 24.f);
+        // Awakening audio logs (0/73/258/326/402) are driven directly from ActiveCenYaoPlayer's
+        // real sequence clock inside Tick() for exact 0.000s A/V lockstep!
         WtStepElapsed += DeltaSeconds;
-        const int32 CurFr = FMath::FloorToInt(WtStepElapsed * 24.f);
-        auto CheckLog = [&](int32 OffsetFr, const TCHAR* Asset)
-        {
-            if (PrevFr < OffsetFr && CurFr >= OffsetFr)
-            {
-                Story->LogWalkthroughAudio(Asset, 0.95f);
-            }
-        };
-        CheckLog(73, TEXT("/Game/Audio/wake_grip"));
-        CheckLog(273, TEXT("/Game/Audio/wake_rise"));
-        CheckLog(333, TEXT("/Game/Audio/wake_breath"));
-        CheckLog(402, TEXT("/Game/Audio/awake"));
-
         if (bInSeatedIdle || WtStepElapsed >= Step.DurationSec)
         {
             if (!bInSeatedIdle) EnterCenYaoSeatedIdle();

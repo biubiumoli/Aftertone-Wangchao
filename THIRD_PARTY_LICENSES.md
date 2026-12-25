@@ -40,7 +40,7 @@ Unreal® is a trademark or registered trademark of Epic Games, Inc. in the Unite
 
 ## 5. 配音与环境背景音乐（本地生成）
 
-游戏内中文配音采用开源文本转语音模型 Qwen3-TTS（Alibaba Cloud Qwen Team，Apache License 2.0）在本机以纯文本描述音色（VoiceDesign）合成，未使用任何真实自然人声音克隆样本。游戏内 5 首自适应场景背景音乐（`bgm_*.wav`）与交互拟音（SFX）均由本仓库 `Scripts/` 目录内的 Python 音频合成脚本在本地程序化生成。
+游戏内中文配音采用开源语音模型 **Qwen3-TTS**（Alibaba Cloud Qwen Team，Apache License 2.0）与 **VoxCPM2**（OpenBMB / ModelBest，Apache License 2.0）在本机完成 48 kHz 音色设计（VoiceDesign）与分句情绪演技合成，未使用任何真实自然人声音克隆样本。游戏内 5 首自适应场景背景音乐（`bgm_*.wav`）、24 条三轨过场分流音轨与全部物理拟音（Foley SFX）均由本仓库 `Scripts/` 目录内的 Python 音频合成与母带脚本在本地程序化生成。
 
 ## 6. 过场影像与概念封面（AI 辅助生成与非商业免费试玩声明）
 

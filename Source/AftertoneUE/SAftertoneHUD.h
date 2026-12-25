@@ -13,6 +13,14 @@ struct FAftertoneHudRectAuditResult
     int32 CheckedCount = 0;
     int32 OverlapCount = 0;
     int32 OutOfBoundsCount = 0;
+    TArray<FString> CheckedNames;
+    FString Summary;
+};
+
+struct FAftertoneCjkAuditResult
+{
+    int32 CheckedWidgets = 0;
+    int32 LeakedCount = 0;
     FString Summary;
 };
 
@@ -26,17 +34,25 @@ public:
 
     void Construct(const FArguments& InArgs);
     void RebuildDynamicSections();
+    void InvalidateLocalizedPanels();
     void PushToast(const FString& Message);
+    void PushAchievementToast(const FString& Title, const FString& Desc);
+    bool IsAchievementToastVisible() const { return AchToastTimer > 0.f; }
     void ShowOpeningTitleCard(const FString& Line1, const FString& Line2, float DurationSec = 6.5f);
     void ShowAreaBanner(const FString& Title, const FString& Subtitle, float DurationSec = 2.6f);
     void ClearTransientBanners();
     void OpenJournalOnTab(int32 TabIdx);
+    void StepJournalTab(int32 Delta);
+    int32 GetActiveJournalTab() const { return ActiveJournalTab; }
+    bool GetSettingsTabButtonScreenCenter(int32 TabIdx, FVector2D& OutScreenPos) const;
     bool ClickDeduceCardFromQA(FName CardId);
     bool IsEchoBannerTopDocked() const;
     int32 GetSettingsRebuildCount() const { return SettingsRebuildCount; }
     int32 GetVoiceprintRebuildCount() const { return VoiceprintRebuildCount; }
     bool IsSettingsBodyPopulated() const;
     FAftertoneHudRectAuditResult AuditVisibleHudOverlaps() const;
+    FAftertoneCjkAuditResult AuditVisibleCjkLeaks() const;
+    static void AuditWidgetTreeForCjkLeaks(const TSharedRef<SWidget>& Root, FAftertoneCjkAuditResult& InOutResult, const FString& ScopeTag);
 
     // Phase 2 A3: Read-only 512x256 Slate telemetry panels rendered onto 3D machine UWidgetComponents
     static TSharedRef<SWidget> CreateDiegeticScreenWidget(FName ScreenId, UAftertoneStorySubsystem* Story);
@@ -74,6 +90,8 @@ private:
     void RebuildPauseMenuOverlay();
     void RebuildSettingsOverlay();
     TSharedRef<SWidget> BuildGraphicsQualityBar();
+    FVector2D ComputeAdaptiveCinemaBoxSize(bool bForEndingFilm) const;
+    TSharedRef<SWidget> BuildCinemaViewportWidget(float Width, float Height);
 
     TWeakObjectPtr<AAftertoneClinicCharacter> CharacterPtr;
     TWeakObjectPtr<UAftertoneStorySubsystem> StoryPtr;
@@ -106,6 +124,7 @@ private:
     TSharedPtr<SWidget> BottomRightCardWidget;
     TSharedPtr<SWidget> TopCenterEchoCardWidget;
     TSharedPtr<SWidget> TopCenterToastCardWidget;
+    TSharedPtr<SWidget> AchievementToastCardWidget;
     TSharedPtr<SWidget> BottomInspectCardWidget;
     TSharedPtr<SWidget> BottomEchoCardWidget;
     TSharedPtr<SWidget> JournalCardWidget;
@@ -116,6 +135,16 @@ private:
     TSharedPtr<SWidget> TitleBranchButtons[3];
     TSharedPtr<SWidget> EndingBranchStripWidget;
     TSharedPtr<SWidget> EndingBranchButtons[3];
+    TSharedPtr<SWidget> EndingArrivalCardWidget;
+    TSharedPtr<SWidget> CinemaVideoBoxWidget;
+    TSharedPtr<SWidget> CinemaSubtitleCardWidget;
+    TSharedPtr<SWidget> CinemaTitleCardWidget;
+    TSharedPtr<SWidget> CinemaTitleKickerWidget;
+    TSharedPtr<SWidget> CinemaTitleMainWidget;
+    TSharedPtr<SWidget> CinemaTitleSubWidget;
+    TSharedPtr<SWidget> CinemaFooterTextWidget;
+    TSharedPtr<SWidget> CinemaSkipButtonWidget;
+    TSharedPtr<SWidget> SettingsTabButtons[4];
 
     FSlateBrush EndingVideoBrush;
 
@@ -131,6 +160,9 @@ private:
 
     FString ToastMessage;
     float ToastTimer = 0.f;
+    FString AchToastTitle;
+    FString AchToastDesc;
+    float AchToastTimer = 0.f;
     FString OpeningLine1;
     FString OpeningLine2;
     float OpeningTimer = 0.f;
@@ -147,4 +179,5 @@ private:
     float DialogueFadeAlpha = 0.f;
     float InspectFadeAlpha = 0.f;
     float JournalFadeAlpha = 0.f;
+    FVector2D LastCinemaViewportLocalSize = FVector2D::ZeroVector;
 };

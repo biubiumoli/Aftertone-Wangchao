@@ -41,6 +41,7 @@ public:
     FName GetRoute() const { return Route; }
     FName GetChannel() const { return Channel; }
     FName GetBoardedMode() const { return BoardedMode; }
+    void SetBoardedMode(FName NewMode) { BoardedMode = NewMode; }
     FName GetSentMode() const { return SentMode; }
     bool HasFlag(FName Flag) const { return Flags.Contains(Flag); }
     void SetFlag(FName Flag);
@@ -80,6 +81,7 @@ public:
     void BroadcastRestoredState() { OnStateChanged.Broadcast(); }
     void ReconcileCorrectionCopy(bool bSilent = false);
     void CancelActiveHoldInputs();
+    void RefreshLocalizedState();
 
     // Standalone level editor launch defaults
     void EnsureStandaloneClinicDefaults();
@@ -343,8 +345,13 @@ public:
 
     // Persistence (Saved/SaveGames/aftertone_slot0.json + aftertone_endings.json)
     bool SaveToDisk(FString* OutError = nullptr) const;
+    FString GetResolvedSaveFilePath() const { return GetSaveFilePath(); }
     bool LoadFromDisk(FString* OutError = nullptr, bool bBroadcastAfterLoad = true, FName ExpectedRoom = NAME_None);
     void ResetNewVoyage();
+
+    // v4.0 C4: Platform achievement trigger bridge (UAftertonePlatformSubsystem)
+    bool UnlockPlatformAchievement(FName AchievementId);
+    void SyncPlatformAchievements();
 
     // Automated CLI Walkthrough Director state (only active when launched with -Walkthrough=<id>)
     bool IsWalkthroughActive() const { return !WalkthroughId.IsNone(); }
@@ -418,6 +425,8 @@ private:
         bool bDepressActive = false;
         bool bHasDepressTimer = false;
         double DepressTimer = 90.0;
+        bool bHasInsideVentTunnel = false;
+        bool bInsideVentTunnel = false;
 
         // v3.3 strictly optional in-progress puzzle state fields (100% backward compatible with v1..v5 saves)
         bool bHasVoiceprintOffset = false;

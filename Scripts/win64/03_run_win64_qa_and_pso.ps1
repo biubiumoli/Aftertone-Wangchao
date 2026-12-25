@@ -1,11 +1,11 @@
 ﻿<#
 .SYNOPSIS
-    AFTERTONE: WANGCHAO (v3.4) — Win64 Shipping Automated QA, Walkthrough & PSO Collection Suite.
+    AFTERTONE: WANGCHAO (v4.0) — Win64 Shipping Automated QA, Walkthrough & PSO Collection Suite.
 .DESCRIPTION
-    Sequentially runs all 13 core -QAScenario= regression scenarios (plus optional 5 extended
-    scenarios) and all 7 -Walkthrough= ending paths on the Win64 Shipping executable.
-    With -CollectPSO, passes -logpso to every run, harvests DX12 .rec.upipelinecache files,
-    and invokes ShaderPipelineCacheTools to expand stable bundled PSO caches under
+    Sequentially runs all 19 core -QAScenario= regression scenarios (13 v3.4 + 6 v4.0 scenarios,
+    plus optional 5 extended scenarios) and all 7 -Walkthrough= ending paths on the Win64 Shipping
+    executable. With -CollectPSO, passes -logpso to every run, harvests DX12 .rec.upipelinecache
+    files, and invokes ShaderPipelineCacheTools to expand stable bundled PSO caches under
     Build\Windows\PipelineCaches\.
 #>
 [CmdletBinding()]
@@ -35,6 +35,7 @@ if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
 if ([string]::IsNullOrWhiteSpace($ShippingExe)) {
     $Candidates = @(
         (Join-Path $ProjectRoot "Saved\StagedBuilds\Windows\AftertoneUE\Binaries\Win64\AftertoneUE-Win64-Shipping.exe"),
+        (Join-Path $ProjectRoot "Saved\Releases\Win64_v4.0.0\Windows\AftertoneUE\Binaries\Win64\AftertoneUE-Win64-Shipping.exe"),
         (Join-Path $ProjectRoot "Saved\Releases\Win64_v3.4.0\Windows\AftertoneUE\Binaries\Win64\AftertoneUE-Win64-Shipping.exe")
     )
     foreach ($c in $Candidates) {
@@ -69,7 +70,13 @@ $CoreScenarios = @(
     @{ Name = "v33_cell_blackout";       Map = "/Game/Maps/L_Act1_Wangchao" },
     @{ Name = "v33_hyd04_3d";            Map = "/Game/Maps/L_Medical_Lower" },
     @{ Name = "v33_pwr06_probe_arc";     Map = "/Game/Maps/L_Relay_Upper" },
-    @{ Name = "v34_focus_and_winprep";   Map = "/Game/Maps/L_Act1_Wangchao" }
+    @{ Name = "v34_focus_and_winprep";   Map = "/Game/Maps/L_Act1_Wangchao" },
+    @{ Name = "v40_i18n_en_audit";          Map = "/Game/Maps/L_Act1_Wangchao" },
+    @{ Name = "v40_c2_audio_cinema_audit";  Map = "/Game/Maps/L_Act1_Wangchao"; NeedsAudio = $true },
+    @{ Name = "v40_c3_character_hero_audit";Map = "/Game/Maps/L_Act1_Wangchao" },
+    @{ Name = "v40_c4_gamepad_steam_audit"; Map = "/Game/Maps/L_Act1_Wangchao" },
+    @{ Name = "v40_fix_rf17_and_lipsync";   Map = "/Game/Maps/L_Act1_Wangchao" },
+    @{ Name = "v40_stitch_3fixes_audit";    Map = "/Game/Maps/L_Act1_Wangchao"; ResX = 1280; ResY = 720 }
 )
 
 $ExtendedScenarios = @(
@@ -96,7 +103,10 @@ function Invoke-SerializedUeRun {
         [string]$ExpectedPassToken,
         [string]$QaTxtPath = "",
         [string]$WtMetaJsonPath = "",
-        [int]$RunTimeoutSec
+        [int]$RunTimeoutSec,
+        [int]$RunResX = 1600,
+        [int]$RunResY = 900,
+        [bool]$UseNoSound = $true
     )
     if (Test-Path $LogFile) {
         Remove-Item -Path $LogFile -Force
@@ -110,15 +120,18 @@ function Invoke-SerializedUeRun {
 
     $ArgList = @(
         $MapPath,
-        "-ResX=1600",
-        "-ResY=900",
+        "-ResX=$RunResX",
+        "-ResY=$RunResY",
         "-Windowed",
         "-d3d12",
         "-unattended",
-        "-nosplash",
-        "-NoSound",
-        "-AbsLog=`"$LogFile`""
-    ) + $ExtraArgs
+        "-nosplash"
+    )
+    if ($UseNoSound) {
+        $ArgList += "-NoSound"
+    }
+    $ArgList += "-AbsLog=`"$LogFile`""
+    $ArgList += $ExtraArgs
 
     if ($CollectPSO) {
         $ArgList += "-logpso"
@@ -203,7 +216,7 @@ function Invoke-SerializedUeRun {
 }
 
 Write-Host "====================================================================="
-Write-Host " AFTERTONE: WANGCHAO (v3.4) — Win64 Shipping QA & PSO Runner"
+Write-Host " AFTERTONE: WANGCHAO (v4.0) — Win64 Shipping QA & PSO Runner"
 Write-Host " Executable  : $ShippingExe"
 Write-Host " Output Dir  : $OutDir"
 Write-Host " Collect PSO : $CollectPSO"
@@ -215,6 +228,9 @@ $Results = New-Object System.Collections.Generic.List[object]
 Write-Host ("`n--- Running {0} Win64 Shipping QA Scenarios ---" -f $ScenariosToRun.Count) -ForegroundColor Cyan
 foreach ($sc in $ScenariosToRun) {
     $Name = $sc.Name
+    $RunResX = if ($sc.ContainsKey("ResX")) { [int]$sc.ResX } else { 1600 }
+    $RunResY = if ($sc.ContainsKey("ResY")) { [int]$sc.ResY } else { 900 }
+    $UseNoSound = if ($sc.ContainsKey("NeedsAudio") -and [bool]$sc.NeedsAudio) { $false } else { $true }
     $ShotPath = Join-Path $ShotsDir "${Name}.png"
     $LogPath = Join-Path $LogsDir "qa_${Name}.log"
     $Res = Invoke-SerializedUeRun `
@@ -224,7 +240,10 @@ foreach ($sc in $ScenariosToRun) {
         -LogFile $LogPath `
         -ExpectedPassToken "[QA_PASS] scenario=$Name shipping=1" `
         -QaTxtPath "$ShotPath.qa.txt" `
-        -RunTimeoutSec $TimeoutSec
+        -RunTimeoutSec $TimeoutSec `
+        -RunResX $RunResX `
+        -RunResY $RunResY `
+        -UseNoSound $UseNoSound
     $Results.Add($Res)
 }
 

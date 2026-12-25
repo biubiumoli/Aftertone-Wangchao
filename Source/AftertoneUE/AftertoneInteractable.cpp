@@ -1,4 +1,5 @@
 #include "AftertoneInteractable.h"
+#include "AftertoneLoc.h"
 #include "AftertoneClinic.h"
 #include "AftertoneStorySubsystem.h"
 #include "AftertoneUserSettings.h"
@@ -152,6 +153,8 @@ void AAftertoneInteractableActor::Tick(float DeltaSeconds)
 
 FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsystem* Story) const
 {
+    auto ResolveRaw = [&]() -> FString
+    {
     if (!Story) return DisplayName;
 
     // --- ACT 1: DOCK ---
@@ -267,8 +270,8 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     if (InteractId == TEXT("valve_0") || InteractId == TEXT("valve_1") || InteractId == TEXT("valve_2") || InteractId == TEXT("valve_3"))
     {
         const int32 Idx = FCString::Atoi(*InteractId.ToString().Right(1));
-        if (Story->IsPumpValveFixed(Idx)) return FString::Printf(TEXT("手轮阀 V-0%d（已拧紧封死）"), Idx + 1);
-        return FString::Printf(TEXT("手轮阀 V-0%d · 长按 [E] 分段拧紧（建议先切 [Q] 听诊辨别真假漏汽）"), Idx + 1);
+        if (Story->IsPumpValveFixed(Idx)) return FAftertoneLoc::Fmt(TEXT("手轮阀 V-0%d（已拧紧封死）"), Idx + 1);
+        return FAftertoneLoc::Fmt(TEXT("手轮阀 V-0%d · 长按 [E] 分段拧紧（建议先切 [Q] 听诊辨别真假漏汽）"), Idx + 1);
     }
     if (InteractId == TEXT("vent_entry"))
     {
@@ -289,14 +292,14 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     }
     if (InteractId == TEXT("hydraulics"))
     {
-        if (Story->HasFlag(TEXT("pressure"))) return TEXT("查看 HYD/04 玻意耳均压台（双缸已齐平 4.0 MPa）");
+        if (Story->HasFlag(TEXT("pressure"))) return TEXT("查看 HYD/04 气液蓄能均压台（双缸已齐平 4.0 MPa）");
         return Story->AreAllPumpLeaksFixed()
-            ? TEXT("操作 HYD/04 玻意耳双缸均压台（20L / 60L 配平）")
-            : TEXT("HYD/04 均压台（管网喷汽失压中，先关死泵房 2 只漏气红轮阀）");
+            ? TEXT("操作 HYD/04 气液蓄能均压台（氮气背压驱动液压联锁 · 20L / 60L）")
+            : TEXT("HYD/04 气液蓄能均压台（管网喷汽失压中，先关死泵房 2 只漏气红轮阀）");
     }
     if (InteractId == TEXT("diverter"))
     {
-        if (!Story->HasFlag(TEXT("pressure"))) return TEXT("检查分流阀（储气均压联锁闭锁）");
+        if (!Story->HasFlag(TEXT("pressure"))) return TEXT("检查分流阀（气液蓄能液压联锁闭锁）");
         if (Story->HasFlag(TEXT("well")) || Story->HasFlag(TEXT("nursery"))) return TEXT("查看分流阀状态（铅封已落下）");
         return TEXT("操作储气分流阀（选择保住检修井或第七苗圃）");
     }
@@ -396,7 +399,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
         {
             return TEXT("48V 实体主断路器已就绪 · 长按 [E / 空格] 1.5s 拉合起升封存货台");
         }
-        return TEXT("操作 PWR/06 货运升降机 48V 直流配电柜（可先用 [Q] 沿北墙听漏电嗡鸣）");
+        return TEXT("操作 PWR/06 货运升降机 48V 直流配电柜（可先用 [Q] 沿北墙听碳化爬电嗡鸣）");
     }
     if (InteractId == TEXT("manifest"))
     {
@@ -427,7 +430,7 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
     {
         if (Story->HasFlag(TEXT("broadcast")) && Story->HasFlag(TEXT("seal")) && !Story->HasFlag(TEXT("signed")))
         {
-            return TEXT("操作 MAG/09 16 秒实机走带与听觉消磁台");
+            return TEXT("操作 MAG/09 16 秒实机走带与 1 kHz 偏磁抹音覆录台");
         }
         return Story->HasFlag(TEXT("signed")) ? TEXT("重听已合验的事故母盘（第十七分钟）") : TEXT("转动磁带盘 · 收听事故母盘（第十七分钟）");
     }
@@ -454,11 +457,11 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
         {
             if (!Story->HasFlag(TEXT("morse_ok")))
             {
-                return TEXT("CX-NAV 开普勒轨道导引台（先操作窗边黄铜信号灯与潮汛号摩斯应答）");
+                return TEXT("CX-NAV 近距 LVLH 轨道交会台（先操作窗边黄铜信号灯与潮汛号摩斯应答）");
             }
             return Story->HasFlag(TEXT("signal"))
-                ? TEXT("查看 CX-NAV 潮汛号开普勒轨道导引仪（靠泊轨道已同步）")
-                : TEXT("操作 CX-NAV 潮汛号开普勒轨道导引仪（逆轨降高追近 · 顺轨抬升锁速）");
+                ? TEXT("查看 CX-NAV 近距 LVLH 轨道交会台（靠泊走廊已锁定）")
+                : TEXT("操作 CX-NAV 近距 LVLH 轨道交会台（逆轨降高追近 · RCS 制动圆化）");
         }
         return Story->HasFlag(TEXT("signal"))
             ? TEXT("查看 RF/17 双站测向仪（真实载波 K07 已锁定）")
@@ -517,6 +520,8 @@ FString AAftertoneInteractableActor::GetDynamicPrompt(const UAftertoneStorySubsy
         return TEXT("操作 POD-04 离港终端 · 执行最后清点与离港程序");
     }
     return DisplayName;
+    };
+    return ALOC(ResolveRaw());
 }
 
 void AAftertoneInteractableActor::RefreshVisualState(const UAftertoneStorySubsystem* Story, bool bPlayUnlockSfx, bool bSnapInstant)

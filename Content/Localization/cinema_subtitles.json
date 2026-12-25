@@ -1,0 +1,284 @@
+{
+  "intro": {
+    "duration_sec": 45.125,
+    "title_card": {
+      "start_sec": 41.333,
+      "end_sec": 45.125,
+      "kicker": "望潮号轨道封存站 // 420 KM LEO",
+      "main_title": "余响：望潮号",
+      "subtitle": "近地轨道封存站 · 三短一长，里面有人"
+    },
+    "cues": [
+      {
+        "start_sec": 0.34,
+        "end_sec": 2.42,
+        "style": "radio",
+        "text": "［望潮号自动封存广播］“望潮号，全员撤离。”"
+      },
+      {
+        "start_sec": 2.74,
+        "end_sec": 9.83,
+        "style": "narrative",
+        "text": "七天前，港务局签发望潮号封存令。工单只让我独自靠泊，拆回通讯信标。"
+      },
+      {
+        "start_sec": 10.84,
+        "end_sec": 16.17,
+        "style": "narrative",
+        "text": "近地轨道四百二十公里。对接环稳稳咬合，锁扣合拢。"
+      },
+      {
+        "start_sec": 17.122,
+        "end_sec": 22.852,
+        "style": "narrative",
+        "text": "可他们偏偏派了我——三年前曾在这座站里值班的旧报务员。"
+      },
+      {
+        "start_sec": 23.137,
+        "end_sec": 25.147,
+        "style": "voice",
+        "text": "［记忆回响 · 岑遥］“阿澄？真是你。”"
+      },
+      {
+        "start_sec": 26.163,
+        "end_sec": 32.903,
+        "style": "narrative",
+        "text": "气闸加压平衡，封存门缓缓滑开。如果望潮号上真的空无一人……"
+      },
+      {
+        "start_sec": 33.862,
+        "end_sec": 37.382,
+        "style": "narrative",
+        "text": "那隔着钢板传来的敲击声，又是谁？"
+      },
+      {
+        "start_sec": 37.792,
+        "end_sec": 40.062,
+        "style": "radio",
+        "text": "［舱壁拾音 · 三短一长］里面有人。"
+      }
+    ]
+  },
+  "allhands": {
+    "duration_sec": 30.292,
+    "title_card": {
+      "start_sec": 26.5,
+      "end_sec": 30.292,
+      "kicker": "东海回收港 // 归港结局 01",
+      "main_title": "《八个签名》",
+      "subtitle": "岑遥、梁秋与六名儿童全部平安抵港"
+    },
+    "cues": [
+      {
+        "start_sec": 0.33,
+        "end_sec": 7.56,
+        "style": "narrative",
+        "text": "脱轨点火，防热盾切入东海上空的大气层。这一趟，我们带回了所有还能带走的人。"
+      },
+      {
+        "start_sec": 8.518,
+        "end_sec": 17.588,
+        "style": "narrative",
+        "text": "晨光破开海雾，三顶降落伞落进东海。回收船汽笛响起的时候，舱里终于有人松开了手。"
+      },
+      {
+        "start_sec": 18.517,
+        "end_sec": 25.857,
+        "style": "narrative",
+        "text": "梁秋最后一个跨过气密线，最矮的孩子接过笔。八个人，八个签名，一个没少。"
+      }
+    ]
+  },
+  "lifeline": {
+    "duration_sec": 31.125,
+    "title_card": {
+      "start_sec": 27.333,
+      "end_sec": 31.125,
+      "kicker": "东海回收港 // 归港结局 02",
+      "main_title": "《手掌的温度》",
+      "subtitle": "岑遥、梁秋与三名儿童抵港 · 尚有三盏未熄的灯"
+    },
+    "cues": [
+      {
+        "start_sec": 0.36,
+        "end_sec": 9.02,
+        "style": "narrative",
+        "text": "返航点火启动。你把梁秋和外圈三个孩子带上了逃生艇，隔舱里，还有三个孩子在等下一班船。"
+      },
+      {
+        "start_sec": 9.955,
+        "end_sec": 18.245,
+        "style": "narrative",
+        "text": "舷窗凝满白雾。梁秋把四只手逐一印在玻璃上，又在旁边呵出三团白气。"
+      },
+      {
+        "start_sec": 19.195,
+        "end_sec": 26.725,
+        "style": "narrative",
+        "text": "东海晨光亮起时，没人舍得擦去窗上的雾。因为轨道上，还有三盏没熄的灯。"
+      }
+    ]
+  },
+  "nursery": {
+    "duration_sec": 36.208,
+    "title_card": {
+      "start_sec": 32.417,
+      "end_sec": 36.208,
+      "kicker": "东海回收港 // 归港结局 03",
+      "main_title": "《六把小椅子》",
+      "subtitle": "岑遥与六名儿童抵港 · 门边留着一盏回家的灯"
+    },
+    "cues": [
+      {
+        "start_sec": 0.34,
+        "end_sec": 9.32,
+        "style": "narrative",
+        "text": "泵房失压之前，你守住了第七苗圃。岑遥带着六个孩子登艇，而梁秋，留在了水井另一头。"
+      },
+      {
+        "start_sec": 10.308,
+        "end_sec": 15.018,
+        "style": "voice",
+        "text": "［梁秋］“一共是六个。最小的那个，走路会往左偏。”"
+      },
+      {
+        "start_sec": 15.278,
+        "end_sec": 21.618,
+        "style": "narrative",
+        "text": "返回舱落进黎明的东海。你把艇尾的示廓灯一直开着，一路亮进回收港。"
+      },
+      {
+        "start_sec": 22.602,
+        "end_sec": 31.792,
+        "style": "narrative",
+        "text": "清晨的候船厅排开六把小折椅。小穗在门边留了盏灯，她说，梁老师回来要找我们。"
+      }
+    ]
+  },
+  "public": {
+    "duration_sec": 32.958,
+    "title_card": {
+      "start_sec": 29.167,
+      "end_sec": 32.958,
+      "kicker": "东海回收港 // 归港结局 04",
+      "main_title": "《一段不可撤回的录音》",
+      "subtitle": "事故母盘公开送达十二港 · 第二艘搜救艇启航"
+    },
+    "cues": [
+      {
+        "start_sec": 0.31,
+        "end_sec": 7.27,
+        "style": "narrative",
+        "text": "外环高增益天线锁定东亚海岸线。未经删节的事故母盘，传遍十二座近岸港口。"
+      },
+      {
+        "start_sec": 8.257,
+        "end_sec": 16.867,
+        "style": "narrative",
+        "text": "第二天清晨，码头不再循环那句谎言。磁带倒回十七分钟，所有人终于听清了孩子的声音。"
+      },
+      {
+        "start_sec": 17.297,
+        "end_sec": 19.157,
+        "style": "radio",
+        "text": "［港务台值班员］“别挂。我把船叫醒。”"
+      },
+      {
+        "start_sec": 20.257,
+        "end_sec": 28.567,
+        "style": "narrative",
+        "text": "港务署紧急取消封存令，第二艘搜救火箭刺破晨雾点火升空。这一次，再没人能假装听不见。"
+      }
+    ]
+  },
+  "redacted": {
+    "duration_sec": 35.958,
+    "title_card": {
+      "start_sec": 32.167,
+      "end_sec": 35.958,
+      "kicker": "东海回收港 // 归港结局 05",
+      "main_title": "《不公开的姓名》",
+      "subtitle": "铁证传遍十二港 · 六名儿童身份受到完整保护"
+    },
+    "cues": [
+      {
+        "start_sec": 0.35,
+        "end_sec": 10.24,
+        "style": "narrative",
+        "text": "你抹去六个孩子的真名，把铁证公之于众，把真实坐标悄然送进封闭救援频道。"
+      },
+      {
+        "start_sec": 11.215,
+        "end_sec": 20.125,
+        "style": "narrative",
+        "text": "黎明时分，复搜火箭刺破海雾升空。公用收音机播完事故铁证，里面没有一个孩子的名字。"
+      },
+      {
+        "start_sec": 21.06,
+        "end_sec": 31.55,
+        "style": "narrative",
+        "text": "三周后，一封没有寄件地址的平安信寄进电台。信封边按着六种颜色的小指印，里面画着一条白鲸。"
+      }
+    ]
+  },
+  "ferrynursery": {
+    "duration_sec": 29.542,
+    "title_card": {
+      "start_sec": 25.75,
+      "end_sec": 29.542,
+      "kicker": "东海回收港 // 归港结局 06",
+      "main_title": "《坐标里的春天》",
+      "subtitle": "潮汛号接回全部六名儿童 · 耳机里留下六声报数"
+    },
+    "cues": [
+      {
+        "start_sec": 0.35,
+        "end_sec": 6.88,
+        "style": "narrative",
+        "text": "你把最后一次外环电容押给潮汛号。陆禾亮起左舷绿灯，稳稳贴近第七苗圃。"
+      },
+      {
+        "start_sec": 7.85,
+        "end_sec": 15.62,
+        "style": "narrative",
+        "text": "六个小小的身影顺着软梯跨进货驳。你的耳机里，留下六声清清楚楚的报数。"
+      },
+      {
+        "start_sec": 16.56,
+        "end_sec": 25.12,
+        "style": "narrative",
+        "text": "天亮时，六个孩子平安站在东海的晨光里。小穗按住录着陆禾笑声的磁带说，这段别擦。"
+      }
+    ]
+  },
+  "ferrywell": {
+    "duration_sec": 30.542,
+    "title_card": {
+      "start_sec": 26.75,
+      "end_sec": 30.542,
+      "kicker": "东海回收港 // 归港结局 07",
+      "main_title": "《黑水上方的灯》",
+      "subtitle": "梁秋与两名轮机员登船获救 · 苗圃坐标交予下一班船"
+    },
+    "cues": [
+      {
+        "start_sec": 0.34,
+        "end_sec": 7.72,
+        "style": "narrative",
+        "text": "你点亮右舷引航灯。潮汛号的探照灯光束切开轨道黑暗，把救生缆绳送进检修井。"
+      },
+      {
+        "start_sec": 8.643,
+        "end_sec": 15.693,
+        "style": "narrative",
+        "text": "第一个上船的拧干湿透的工装，梁秋接过话筒，把第七苗圃的坐标慢慢念了两遍。"
+      },
+      {
+        "start_sec": 16.653,
+        "end_sec": 26.113,
+        "style": "narrative",
+        "text": "天刚蒙蒙亮，下一班搜救船已沿着坐标启程。梁秋按住绳结说，留着，等孩子们回来还要考他们。"
+      }
+    ]
+  }
+}

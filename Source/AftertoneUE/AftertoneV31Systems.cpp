@@ -1,4 +1,5 @@
 #include "AftertoneClinic.h"
+#include "AftertoneLoc.h"
 #include "AftertoneStorySubsystem.h"
 #include "SAftertoneHUD.h"
 #include "Camera/CameraComponent.h"
@@ -26,10 +27,10 @@ struct FRadioStationDef
 };
 
 static const FRadioStationDef GOrbitalStations[4] = {
-    { 91.4f,  TEXT("radio_914"),  TEXT("91.4 MHz · 旧港气象：近地轨道过境窗口 00:12–00:21"),       TEXT("/Game/Audio/Radio/radio_dock") },
+    { 91.4f,  TEXT("radio_914"),  TEXT("91.4 MHz · 东海近岸溢波：旧港气象过境窗口 00:12–00:21"),   TEXT("/Game/Audio/Radio/radio_dock") },
     { 96.8f,  TEXT("radio_968"),  TEXT("96.8 MHz · 潮汛号靠泊通话：左舷灯常亮，我们不走"),          TEXT("/Game/Audio/Radio/radio_commons") },
     { 101.2f, TEXT("radio_1012"), TEXT("101.2 MHz · 第七苗圃哼唱：跑调的鲸鱼歌（数到五笑场）"),      TEXT("/Game/Audio/M3/Radio/radio_garden") },
-    { 106.6f, TEXT("radio_1066"), TEXT("106.6 MHz · 00:17 残缺求救：这里是第七苗圃，请不要报零……"), TEXT("/Game/Audio/M4/Radio/radio_antenna") },
+    { 106.6f, TEXT("radio_1066"), TEXT("106.6 MHz · 私改民频中继：这里是第七苗圃，请不要报零……"), TEXT("/Game/Audio/M4/Radio/radio_antenna") },
 };
 
 static bool ActorHasTagOrName(const AActor* A, const TCHAR* Key)
@@ -76,9 +77,9 @@ void AAftertoneClinicCharacter::InitV31WorldSystems()
         { TEXT("V31_UV_ArchiveSeal"),   TEXT("uv_archive") },
     };
 
-    // 2. Discover V31_Toy_* world toys & pair lamps to real UE LocalLightComponents
+    // 2. Discover V31_Toy_* world toys & pair lamps to real UE LocalLightComponents + V20_Plaque_* wall plaques (Kind=4)
     struct FToyDef { const TCHAR* ActorKey; int32 Kind; const TCHAR* NoteId; const TCHAR* LightHint; };
-    static const FToyDef ToyDefs[13] = {
+    static const FToyDef ToyDefs[18] = {
         { TEXT("V31_Toy_Lamp_Dock"),           0, nullptr,                       TEXT("Dock") },
         { TEXT("V31_Toy_Lamp_Quarters"),       0, nullptr,                       TEXT("Quarters") },
         { TEXT("V31_Toy_Lamp_Clinic"),         0, nullptr,                       TEXT("Clinic") },
@@ -92,6 +93,11 @@ void AAftertoneClinicCharacter::InitV31WorldSystems()
         { TEXT("V31_Toy_Radio_Quarters"),      2, nullptr,                       TEXT("") },
         { TEXT("V31_Toy_Radio_Commons"),       2, nullptr,                       TEXT("") },
         { TEXT("V31_Toy_Mist_Nursery"),        3, TEXT("mist_nursery"),          TEXT("") },
+        { TEXT("V20_Plaque_Boyle"),            4, TEXT("plaque_boyle"),          TEXT("") },
+        { TEXT("V20_Plaque_LifeSupport"),      4, TEXT("plaque_eclss"),          TEXT("") },
+        { TEXT("V20_Plaque_NurseryRoster"),    4, TEXT("plaque_nursery"),        TEXT("") },
+        { TEXT("V20_Plaque_OhmBreaker"),       4, TEXT("plaque_ohm"),            TEXT("") },
+        { TEXT("V20_Plaque_MorseOrbital"),     4, TEXT("plaque_orbital"),        TEXT("") },
     };
 
     TArray<ULocalLightComponent*> AllLevelLights;
@@ -115,7 +121,8 @@ void AAftertoneClinicCharacter::InitV31WorldSystems()
         const bool bHasToyClassTag = A->Tags.Contains(TEXT("V31_Toy_Lamp"))
             || A->Tags.Contains(TEXT("V31_Toy_Door"))
             || A->Tags.Contains(TEXT("V31_Toy_Radio"))
-            || A->Tags.Contains(TEXT("V31_Toy_Mist"));
+            || A->Tags.Contains(TEXT("V31_Toy_Mist"))
+            || A->GetName().Contains(TEXT("V20_Plaque_"), ESearchCase::IgnoreCase);
         if (bHasToyClassTag && !A->FindComponentByClass<ULocalLightComponent>())
         {
             for (const FToyDef& TD : ToyDefs)
@@ -322,8 +329,7 @@ void AAftertoneClinicCharacter::HandleToggleUvLamp()
         PlayOneShotSfx(TEXT("/Game/V23/Audio/sfx_flashlight_on"), 0.72f);
         if (HudWidget.IsValid())
         {
-            HudWidget->PushToast(FString::Printf(
-                TEXT("365nm UV 紫外勘察灯已开启（[%s] 关灯 · [%s] 切回白光）"),
+            HudWidget->PushToast(FAftertoneLoc::Fmt(TEXT("365nm UV 紫外勘察灯已开启（[%s] 关灯 · [%s] 切回白光）"),
                 *GetActionKeyLabel(TEXT("UvLamp")), *GetActionKeyLabel(TEXT("Flashlight"))));
         }
     }
@@ -509,39 +515,53 @@ void AAftertoneClinicCharacter::UpdateUvForensics(float DeltaSeconds)
 
     const FVector Start = Eyes->GetComponentLocation();
     const FVector Fwd = Eyes->GetForwardVector();
-    int32 BestIdx = -1;
-    float BestDot = 0.90f;
+    int32 BestUndiscIdx = -1;
+    float BestUndiscDot = 0.90f;
+    int32 BestDiscIdx = -1;
+    float BestDiscDot = 0.90f;
     for (int32 i = 0; i < UvSpots.Num(); ++i)
     {
-        if (Story->HasFlag(UvSpots[i].ClueId)) continue;
         const FVector To = UvSpots[i].Loc - Start;
         const float Dist = To.Size();
         if (Dist < 15.f || Dist > 380.f) continue;
         const float Dot = FVector::DotProduct(Fwd, To / Dist);
-        if (Dot > BestDot)
+        if (!Story->HasFlag(UvSpots[i].ClueId))
         {
-            BestDot = Dot;
-            BestIdx = i;
+            if (Dot > BestUndiscDot)
+            {
+                BestUndiscDot = Dot;
+                BestUndiscIdx = i;
+            }
+        }
+        else if (Dot > BestDiscDot)
+        {
+            BestDiscDot = Dot;
+            BestDiscIdx = i;
         }
     }
 
-    if (BestIdx >= 0)
+    if (BestUndiscIdx >= 0)
     {
-        if (UvScanSpotIdx != BestIdx)
+        if (UvScanSpotIdx != BestUndiscIdx)
         {
-            UvScanSpotIdx = BestIdx;
+            UvScanSpotIdx = BestUndiscIdx;
             UvScanTimer = 0.f;
         }
-        UvScanTitle = UAftertoneStorySubsystem::GetUvClueTitle(UvSpots[BestIdx].ClueId);
+        UvScanTitle = UAftertoneStorySubsystem::GetUvClueTitle(UvSpots[BestUndiscIdx].ClueId);
         UvScanTimer += FMath::Clamp(DeltaSeconds, 0.f, 0.05f);
         if (UvScanTimer >= 0.55f)
         {
-            const FName FoundId = UvSpots[BestIdx].ClueId;
-            UvScanTimer = 0.f;
-            UvScanSpotIdx = -1;
-            UvScanTitle.Empty();
+            const FName FoundId = UvSpots[BestUndiscIdx].ClueId;
+            UvScanTimer = 0.55f;
             Story->DiscoverUvClue(FoundId);
         }
+    }
+    else if (BestDiscIdx >= 0)
+    {
+        // Keep localized translation caption visible whenever shining the 365nm UV beam onto an already-discovered Chinese UV mark!
+        UvScanSpotIdx = BestDiscIdx;
+        UvScanTimer = 0.55f;
+        UvScanTitle = UAftertoneStorySubsystem::GetUvClueTitle(UvSpots[BestDiscIdx].ClueId);
     }
     else
     {
@@ -583,7 +603,8 @@ bool AAftertoneClinicCharacter::TryFocusV31Toy(const FVector& EyeStart, const FV
         const FVector TLoc = Toy.Actor->GetActorLocation();
         const FVector To = TLoc - EyeStart;
         const float Dist = To.Size();
-        if (Dist < 20.f || Dist > 235.f) continue;
+        const float MaxDist = (Toy.Kind == 4) ? 280.f : 235.f;
+        if (Dist < 20.f || Dist > MaxDist) continue;
         const float Dot = FVector::DotProduct(EyeDir, To / Dist);
         if (Dot > BestDot)
         {
@@ -606,12 +627,16 @@ bool AAftertoneClinicCharacter::TryFocusV31Toy(const FVector& EyeStart, const FV
     }
     else if (Toy.Kind == 2)
     {
-        FocusedPrompt = TEXT("旋拧老式轨道调频收音机（88.0–108.0 MHz）");
+        FocusedPrompt = TEXT("旋拧船员私带的老式调频收音机（88–108 MHz 东海过境溢波）");
         FocusedCategory = EAftertoneFocusCategory::Terminal;
     }
     else if (Toy.Kind == 3)
     {
         FocusedPrompt = TEXT("按下苗圃水培喷雾按钮 · 给绿植润叶");
+    }
+    else if (Toy.Kind == 4)
+    {
+        FocusedPrompt = TEXT("细读壁板技术铭牌（含参数与译注）");
     }
     return true;
 }
@@ -663,10 +688,19 @@ void AAftertoneClinicCharacter::InteractV31Toy(int32 ToyIdx)
             Story->TriggerWorldToyNote(TEXT("mist_nursery"));
         }
     }
+    else if (Toy.Kind == 4)
+    {
+        PlayOneShotSfx(TEXT("/Game/Audio/SFX/sfx_rec_click"), 0.55f);
+        if (!Toy.NoteId.IsNone() && Story)
+        {
+            Story->TriggerWorldToyNote(Toy.NoteId);
+        }
+    }
 }
 
 void AAftertoneClinicCharacter::OpenRadioTuner(int32 ToyIdx)
 {
+    if (!CanUseWorldInteraction()) return;
     bRadioTunerOpen = true;
     RadioToyIdx = ToyIdx;
     RadioLockedStation = -1;
@@ -682,24 +716,36 @@ void AAftertoneClinicCharacter::OpenRadioTuner(int32 ToyIdx)
         }
     }
     TuneRadio(0.f);
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+    UpdateCursorMode();
 }
 
 void AAftertoneClinicCharacter::CloseRadioTuner()
 {
-    if (!bRadioTunerOpen && !RadioStaticAudio.IsValid() && !RadioStationAudio.IsValid()) return;
+    const bool bWasOpen = bRadioTunerOpen;
+    if (!bWasOpen && !RadioStaticAudio.IsValid() && !RadioStationAudio.IsValid()) return;
     bRadioTunerOpen = false;
     RadioToyIdx = -1;
     RadioSignal = 0.f;
     RadioLockedStation = -1;
     RadioCaption.Empty();
     RadioStationAudioIdx = -1;
+    CurrentRadioStaticBaseVol = 0.f;
+    CurrentRadioStationBaseVol = 0.f;
     if (UAudioComponent* StatAC = RadioStaticAudio.Get())
     {
+        StatAC->SetVolumeMultiplier(0.f);
         if (StatAC->IsPlaying()) StatAC->Stop();
     }
     if (UAudioComponent* StaAC = RadioStationAudio.Get())
     {
+        StaAC->SetVolumeMultiplier(0.f);
         if (StaAC->IsPlaying()) StaAC->Stop();
+    }
+    if (bWasOpen)
+    {
+        if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+        UpdateCursorMode();
     }
 }
 
@@ -733,7 +779,7 @@ void AAftertoneClinicCharacter::TuneRadio(float DeltaMHz)
 
     if (BestIdx >= 0 && FMath::Abs(RadioFreqMHz - GOrbitalStations[BestIdx].FreqMHz) <= 0.40f)
     {
-        RadioCaption = GOrbitalStations[BestIdx].Title;
+        RadioCaption = ALOC(GOrbitalStations[BestIdx].Title);
         if (RadioStationAudioIdx != BestIdx)
         {
             RadioStationAudioIdx = BestIdx;
@@ -763,8 +809,8 @@ void AAftertoneClinicCharacter::TuneRadio(float DeltaMHz)
     {
         RadioLockedStation = -1;
         RadioCaption = (BestSig > 0.25f)
-            ? TEXT("……捕捉到微弱载波，继续微调 [A/D 或 滚轮] 逼近频点……")
-            : TEXT("沙沙电流噪声……（尝试在 91.4 / 96.8 / 101.2 / 106.6 MHz 附近搜台）");
+            ? ALOC(TEXT("……捕捉到微弱载波，继续微调 [A/D 或 滚轮] 逼近频点……"))
+            : ALOC(TEXT("沙沙电流噪声……（尝试在 91.4 / 96.8 / 101.2 / 106.6 MHz 附近搜台）"));
         if (UAudioComponent* StaAC = RadioStationAudio.Get())
         {
             CurrentRadioStationBaseVol = BestSig * 0.25f;

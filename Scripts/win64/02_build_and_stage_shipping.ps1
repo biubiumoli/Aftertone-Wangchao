@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    AFTERTONE: WANGCHAO (v3.4) — Win64 Shipping Build, Cook, Stage & Package Script.
+    AFTERTONE: WANGCHAO (v4.0) — Win64 Shipping Build, Cook, Stage & Package Script.
 .DESCRIPTION
     Runs preflight check, invokes UE 5.8 RunUAT.bat BuildCookRun for Win64 Shipping
     with pak + IoStore, audits staged fonts/movies/plugins, and writes a release ZIP
@@ -11,7 +11,7 @@ param(
     [string]$UeRoot = "C:\Program Files\Epic Games\UE_5.8",
     [string]$ProjectRoot = "",
     [string]$ArchiveDir = "",
-    [string]$Version = "3.4.0",
+    [string]$Version = "4.0.0",
     [switch]$CleanCook,
     [switch]$SkipPreflight,
     [switch]$SkipZip,
@@ -152,6 +152,15 @@ if ($MissingMovies.Count -gt 0) {
     throw ("Missing staged MP4 files: " + ($MissingMovies -join ", "))
 }
 Write-Host "[PASS] Staged Movies verified (8/8 MP4 files present)" -ForegroundColor Green
+
+# Audit staged Localization files (v4.0 bilingual i18n + dynamic cinema subtitles)
+$StagedLocDir = Join-Path $WindowsRoot "AftertoneUE\Content\Localization"
+$ExpectedLoc = @("en.json", "cinema_subtitles.json")
+$MissingLoc = @($ExpectedLoc | Where-Object { -not (Test-Path (Join-Path $StagedLocDir $_)) })
+if ($MissingLoc.Count -gt 0) {
+    throw ("Missing staged Localization files: " + ($MissingLoc -join ", "))
+}
+Write-Host "[PASS] Staged Localization verified (2/2 JSON manifests present)" -ForegroundColor Green
 
 # Audit staged manifest for excluded editor plugins
 $StagedManifest = Join-Path $ProjectRoot "Saved\StagedBuilds\Windows\Manifest_UFSFiles_Win64.txt"
