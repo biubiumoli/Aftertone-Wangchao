@@ -436,6 +436,9 @@ void AAftertoneClinicCharacter::BeginPlay()
     AppliedCursorMode = -1;
     VentLightComps.Empty();
     ChaoXunDockNavLight.Reset();
+    ChaoXunGalleryRimActor.Reset();
+    ChaoXunOrbitalKeyActor.Reset();
+    ChaoXunEarthFillActor.Reset();
     DockAimTarget = NAME_None;
 
     auto ResolveCastFaceMesh = [](AActor* CastActor) -> USkeletalMeshComponent*
@@ -489,6 +492,21 @@ void AAftertoneClinicCharacter::BeginPlay()
         if (A->Tags.Contains(FName(TEXT("ChaoXunReplyLight"))))
         {
             ChaoXunReplyLight = A->FindComponentByClass<UPointLightComponent>();
+        }
+        if (A->Tags.Contains(FName(TEXT("ChaoXunGalleryRim")))
+            || A->GetName().Contains(TEXT("ChaoXunGalleryRim"), ESearchCase::IgnoreCase))
+        {
+            ChaoXunGalleryRimActor = A;
+        }
+        if (A->Tags.Contains(FName(TEXT("ChaoXunOrbitalKey")))
+            || A->GetName().Contains(TEXT("ChaoXunOrbitalKey"), ESearchCase::IgnoreCase))
+        {
+            ChaoXunOrbitalKeyActor = A;
+        }
+        if (A->Tags.Contains(FName(TEXT("ChaoXunEarthFill")))
+            || A->GetName().Contains(TEXT("ChaoXunEarthFill"), ESearchCase::IgnoreCase))
+        {
+            ChaoXunEarthFillActor = A;
         }
         for (int32 vi = 0; vi < 4; ++vi)
         {
@@ -623,6 +641,22 @@ void AAftertoneClinicCharacter::BeginPlay()
                     M3CastTagToIndex.Add(Tag, NewIdx);
                 }
             }
+        }
+    }
+
+    if (ChaoXunShipActor.IsValid())
+    {
+        if (ChaoXunGalleryRimActor.IsValid())
+        {
+            ChaoXunGalleryRimOffset = ChaoXunGalleryRimActor->GetActorLocation() - ChaoXunBaseLoc;
+        }
+        if (ChaoXunOrbitalKeyActor.IsValid())
+        {
+            ChaoXunOrbitalKeyOffset = ChaoXunOrbitalKeyActor->GetActorLocation() - ChaoXunBaseLoc;
+        }
+        if (ChaoXunEarthFillActor.IsValid())
+        {
+            ChaoXunEarthFillOffset = ChaoXunEarthFillActor->GetActorLocation() - ChaoXunBaseLoc;
         }
     }
 
@@ -2687,7 +2721,7 @@ void AAftertoneClinicCharacter::SubmitChoiceFromUI(FName ChoiceId)
         if (ChoiceId == TEXT("nurseryAim") || ChoiceId == TEXT("wellAim"))
         {
             Story->DismissDialogue(true);
-            const FVector ShipAim(1740.f, (ChoiceId == TEXT("nurseryAim")) ? 190.f : -310.f, 185.f);
+            const FVector ShipAim(3260.f, (ChoiceId == TEXT("nurseryAim")) ? 980.f : -1240.f, 215.f);
             BeginArmedPhysicalHold(EAftertoneHoldKind::BeaconLever, TEXT("beacon"), ChoiceId, ShipAim);
             return;
         }
@@ -3096,6 +3130,7 @@ void AAftertoneClinicCharacter::StartCenYaoAwakening()
     GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
     if (bWakeTriggered) return;
     bWakeTriggered = true;
+    WtWakeAudioLoggedMask = 0;
     UE_LOG(LogTemp, Display, TEXT("[Clinic] StartCenYaoAwakening ActiveCenYaoPlayer=%d"), ActiveCenYaoPlayer != nullptr ? 1 : 0);
     if (!ActiveCenYaoPlayer)
     {
@@ -3148,13 +3183,14 @@ void AAftertoneClinicCharacter::PlayCenYaoVoiceAndLipSync(const FString& VoiceAs
     if (bIsClinicLevel && bInSeatedIdle && ActiveCenYaoPlayer && !FaceClipName.IsEmpty())
     {
         int32 StartFr = -1, EndFr = -1;
-        if (FaceClipName == TEXT("meet")) { StartFr = 648; EndFr = 972; }
-        else if (FaceClipName == TEXT("promise")) { StartFr = 996; EndFr = 1344; }
-        else if (FaceClipName == TEXT("record")) { StartFr = 1368; EndFr = 1740; }
-        else if (FaceClipName == TEXT("confide")) { StartFr = 1764; EndFr = 2004; }
-        else if (FaceClipName == TEXT("testimony")) { StartFr = 2028; EndFr = 2172; }
-        else if (FaceClipName == TEXT("line")) { StartFr = 2196; EndFr = 2424; }
-        else if (FaceClipName == TEXT("shoes")) { StartFr = 2448; EndFr = 2664; }
+        // Exact v4.0 VoxCPM2 48kHz acoustic lip-sync ranges (matches Scripts/rebuild_v40_cenyao_lipsync.py 1:1!)
+        if (FaceClipName == TEXT("meet")) { StartFr = 648; EndFr = 992; }
+        else if (FaceClipName == TEXT("promise")) { StartFr = 1016; EndFr = 1368; }
+        else if (FaceClipName == TEXT("record")) { StartFr = 1392; EndFr = 1712; }
+        else if (FaceClipName == TEXT("confide")) { StartFr = 1736; EndFr = 1968; }
+        else if (FaceClipName == TEXT("testimony")) { StartFr = 1992; EndFr = 2156; }
+        else if (FaceClipName == TEXT("line")) { StartFr = 2180; EndFr = 2338; }
+        else if (FaceClipName == TEXT("shoes")) { StartFr = 2362; EndFr = 2582; }
         if (StartFr >= 0)
         {
             if (VoiceAudio && VoiceAudio->IsPlaying()) VoiceAudio->Stop();
@@ -3205,6 +3241,14 @@ void AAftertoneClinicCharacter::HandleStopVoice()
         VoiceAudio->Stop();
     }
     HeroSpeechTimer = 0.f;
+    if (bIsClinicLevel && bInSeatedIdle && bPlayingSpeechFace && ActiveCenYaoPlayer)
+    {
+        JumpMasterToRange(504, 624, true, false);
+    }
+    if (Story && Story->IsWalkthroughActive())
+    {
+        Story->LogWalkthroughAudio(TEXT("__stop_voice__"), 0.f);
+    }
 }
 
 void AAftertoneClinicCharacter::HandleValveTurned(int32 ValveIdx)
@@ -5664,6 +5708,7 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     ChaoReplyTimer = 0.f;
     TapeSpinTimer = 0.f;
     DockAimTarget = NAME_None;
+    WtWakeAudioLoggedMask = 0;
     FocusedActor.Reset();
     FocusedPrompt.Empty();
     FocusedCategory = EAftertoneFocusCategory::None;
@@ -6205,20 +6250,34 @@ void AAftertoneClinicCharacter::UpdateChaoXunHover(float DeltaSeconds)
         float Prog = 0.f;
         if (bIsRelayUpperLevel && Story)
         {
-            Prog = Story->HasFlag(TEXT("signal")) ? 1.0f : Story->GetOrbitDockState().ApproachProgress;
-            const FVector CloseHoldLoc(1760.f, -260.f, 180.f);
-            TargetBase = FMath::Lerp(ChaoXunBaseLoc, CloseHoldLoc, FMath::Clamp(Prog, 0.f, 1.f));
-            if (Story->HasFlag(TEXT("sent")))
+            // v4.0 P0 fix: ONLY advance Chao Xun rendezvous on the B2 Ferry route ("ferry" flag).
+            // B1 radio-only ("signal" without "ferry") keeps Chao Xun at distant orbital standby ChaoXunBaseLoc!
+            // All 4 orbital stations + linear trajectories + Drift maintain >= 300 cm OBB clearance from OuterDishRotator (Yaw in [-65,+65]) & 270 deg glass!
+            const bool bFerryRoute = Story->HasFlag(TEXT("ferry"));
+            if (bFerryRoute)
             {
+                Prog = Story->HasFlag(TEXT("signal"))
+                    ? 1.0f
+                    : FMath::Clamp(Story->GetOrbitDockState().ApproachProgress, 0.f, 1.f);
+                const FVector CloseHoldLoc(3260.f, -1040.f, 210.f);
+                TargetBase = FMath::Lerp(ChaoXunBaseLoc, CloseHoldLoc, Prog);
                 const FName Aim = !DockAimTarget.IsNone() ? DockAimTarget : Story->GetSentMode();
-                if (Aim == TEXT("nurseryAim"))
+                if (Story->HasFlag(TEXT("sent")) || Aim == TEXT("nurseryAim") || Aim == TEXT("wellAim"))
                 {
-                    TargetBase = FVector(1680.f, 240.f, 175.f);
+                    if (Aim == TEXT("nurseryAim"))
+                    {
+                        TargetBase = FVector(3260.f, 980.f, 215.f);
+                    }
+                    else if (Aim == TEXT("wellAim"))
+                    {
+                        TargetBase = FVector(3260.f, -1240.f, 205.f);
+                    }
                 }
-                else if (Aim == TEXT("wellAim"))
-                {
-                    TargetBase = FVector(1680.f, -360.f, 175.f);
-                }
+            }
+            else
+            {
+                Prog = 0.f;
+                TargetBase = ChaoXunBaseLoc;
             }
             ChaoXunCurrentLoc = FMath::VInterpTo(ChaoXunCurrentLoc, TargetBase, DeltaSeconds, 1.35f);
         }
@@ -6228,14 +6287,15 @@ void AAftertoneClinicCharacter::UpdateChaoXunHover(float DeltaSeconds)
         }
 
         const FVector Drift(FMath::Sin(T * 0.25f) * 20.f, FMath::Cos(T * 0.18f) * 12.f, FMath::Sin(T * 0.34f) * 14.f);
-        ChaoXunShipActor->SetActorLocation(ChaoXunCurrentLoc + Drift);
+        const FVector ShipWorldPos = ChaoXunCurrentLoc + Drift;
+        ChaoXunShipActor->SetActorLocation(ShipWorldPos);
 
-        // Move & shift Chao Xun exterior nav light from Amber -> Emerald Green as Kepler rendezvous approaches!
+        // Move & shift Chao Xun exterior lights cleanly with the ship across all orbital holds!
         if (bIsRelayUpperLevel && ChaoXunDockNavLight.IsValid())
         {
             if (AActor* NavOwner = ChaoXunDockNavLight->GetOwner())
             {
-                NavOwner->SetActorLocation(ChaoXunCurrentLoc + Drift + FVector(-110.f, 70.f, 6.f));
+                NavOwner->SetActorLocation(ShipWorldPos + FVector(-260.f, 180.f, 190.f));
             }
             const FLinearColor AmberCol(1.0f, 0.62f, 0.14f, 1.0f);
             const FLinearColor EmeraldCol(0.16f, 1.0f, 0.58f, 1.0f);
@@ -6246,8 +6306,20 @@ void AAftertoneClinicCharacter::UpdateChaoXunHover(float DeltaSeconds)
         {
             if (AActor* RepOwner = ChaoXunReplyLight->GetOwner())
             {
-                RepOwner->SetActorLocation(ChaoXunCurrentLoc + Drift + FVector(-155.f, 55.f, 12.f));
+                RepOwner->SetActorLocation(ShipWorldPos + FVector(-320.f, 150.f, 220.f));
             }
+        }
+        if (bIsRelayUpperLevel && ChaoXunGalleryRimActor.IsValid())
+        {
+            ChaoXunGalleryRimActor->SetActorLocation(ShipWorldPos + ChaoXunGalleryRimOffset);
+        }
+        if (bIsRelayUpperLevel && ChaoXunOrbitalKeyActor.IsValid())
+        {
+            ChaoXunOrbitalKeyActor->SetActorLocation(ShipWorldPos + ChaoXunOrbitalKeyOffset);
+        }
+        if (bIsRelayUpperLevel && ChaoXunEarthFillActor.IsValid())
+        {
+            ChaoXunEarthFillActor->SetActorLocation(ShipWorldPos + ChaoXunEarthFillOffset);
         }
     }
 
@@ -8566,6 +8638,24 @@ void AAftertoneClinicCharacter::Tick(float DeltaSeconds)
     if (bIsClinicLevel && bWakeTriggered && ActiveCenYaoPlayer)
     {
         const double CurSec = ActiveCenYaoPlayer->GetCurrentTime().AsSeconds();
+        if (!bInSeatedIdle && Story && Story->IsWalkthroughActive())
+        {
+            // Lockstep 0.000s frame-exact wake audio logging directly from ActiveCenYaoPlayer clock!
+            const int32 CurSeqFr = FMath::FloorToInt(CurSec * 24.0 + 0.01);
+            auto CheckWakeLog = [&](int32 TriggerFr, uint8 Bit, const TCHAR* Asset)
+            {
+                if ((WtWakeAudioLoggedMask & Bit) == 0 && CurSeqFr >= TriggerFr)
+                {
+                    WtWakeAudioLoggedMask |= Bit;
+                    Story->LogWalkthroughAudio(Asset, 0.95f);
+                }
+            };
+            CheckWakeLog(0,   1 << 0, TEXT("/Game/Audio/wake_call"));
+            CheckWakeLog(73,  1 << 1, TEXT("/Game/Audio/wake_grip"));
+            CheckWakeLog(258, 1 << 2, TEXT("/Game/Audio/wake_rise"));
+            CheckWakeLog(326, 1 << 3, TEXT("/Game/Audio/wake_breath"));
+            CheckWakeLog(402, 1 << 4, TEXT("/Game/Audio/awake"));
+        }
         const double EndSec = static_cast<double>(ActiveRangeEndFrame) / 24.0;
         if (CurSec >= EndSec - 0.02)
         {

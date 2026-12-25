@@ -350,7 +350,7 @@ def build_gameplay_audio(dur_s: float, events: list[dict], out_wav: Path, is_epi
     sfx = np.zeros(n, dtype=np.float32)
     vo_env = np.zeros(n, dtype=np.float32)
 
-    voice_items: list[tuple[int, int, Path, float]] = []
+    voice_items: list[tuple[int, int, Path | None, float]] = []
     sfx_items: list[tuple[int, Path, float]] = []
     bgm_switches: list[tuple[int, Path, float]] = []
     unresolved: list[str] = []
@@ -360,12 +360,15 @@ def build_gameplay_audio(dur_s: float, events: list[dict], out_wav: Path, is_epi
         asset_str = str(ev.get("asset", "")).strip()
         if not asset_str:
             continue
+        i0 = max(0, int(round((float(ev["frame"]) / FPS) * SR)))
+        if asset_str == "__stop_voice__":
+            voice_items.append((i0, idx, None, 0.0))
+            continue
         wp = resolve_ue_wav(asset_str)
         if not wp:
             unresolved.append(asset_str)
             continue
         gain = float(ev.get("gain", 0.9))
-        i0 = max(0, int(round((float(ev["frame"]) / FPS) * SR)))
         if "/BGM/" in asset_str or wp.stem.startswith("bgm_"):
             bgm_switches.append((i0, wp, gain))
             continue
@@ -427,15 +430,18 @@ def build_gameplay_audio(dur_s: float, events: list[dict], out_wav: Path, is_epi
         bgm_r[a:b] += tr
 
     voice_items.sort(key=lambda x: (x[0], x[1]))
-    dedup_voices: list[tuple[int, Path, float]] = []
+    dedup_voices: list[tuple[int, Path | None, float]] = []
     for i0, _idx, wp, gain in voice_items:
-        if dedup_voices and dedup_voices[-1][1] == wp and (i0 - dedup_voices[-1][0]) < int(0.60 * SR):
+        if wp is not None and dedup_voices and dedup_voices[-1][1] == wp and (i0 - dedup_voices[-1][0]) < int(0.60 * SR):
             continue
         dedup_voices.append((i0, wp, gain))
 
     fade_n = int(0.045 * SR)
     min_voice_n = int(0.22 * SR)
+    real_voice_count = 0
     for k, (i0, wp, gain) in enumerate(dedup_voices):
+        if wp is None:
+            continue
         sig = decode_mono(wp)
         if len(sig) == 0:
             continue
@@ -453,6 +459,7 @@ def build_gameplay_audio(dur_s: float, events: list[dict], out_wav: Path, is_epi
                 clip[-fn:] *= np.linspace(1.0, 0.0, fn, dtype=np.float32)
         vo[i0:i1] = clip
         vo_env[i0:i1] = 1.0
+        real_voice_count += 1
 
     for i0, wp, gain in sfx_items:
         sig = decode_mono(wp)
@@ -487,7 +494,7 @@ def build_gameplay_audio(dur_s: float, events: list[dict], out_wav: Path, is_epi
     loud = loudnorm_two_pass(raw_tmp, out_wav, target_i=-16.0, target_tp=-1.2, target_lra=9.0)
     raw_tmp.unlink(missing_ok=True)
     return {
-        "voice_cues": len(dedup_voices),
+        "voice_cues": real_voice_count,
         "sfx_cues": len(sfx_items),
         "bgm_switches": len(bgm_switches),
         "unique_48khz_voices": sorted(resolved_voices),

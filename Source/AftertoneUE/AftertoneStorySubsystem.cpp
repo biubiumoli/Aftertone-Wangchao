@@ -7,6 +7,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
+#include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -35,6 +36,10 @@ void UAftertoneStorySubsystem::Initialize(FSubsystemCollectionBase& Collection)
             WalkthroughOutDir = FPaths::ConvertRelativePathToFull(
                 FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Walkthroughs"), WalkthroughId.ToString()));
         }
+        // UE 5.8 LaunchEngineLoop strips CLI -FPS= under #if !UE_BUILD_SHIPPING, leaving -UseFixedTimeStep
+        // at 30fps (0.80x slow-motion vs 24fps audio!). Enforce exact 24.000fps lockstep in Shipping too!
+        FApp::SetUseFixedTimeStep(true);
+        FApp::SetFixedDeltaTime(1.0 / 24.0);
         IFileManager::Get().MakeDirectory(*WalkthroughOutDir, true);
         UE_LOG(LogTemp, Display, TEXT("[Walkthrough] Active=%s OutDir=%s"), *WalkthroughId.ToString(), *WalkthroughOutDir);
         UnlockedEndings.Empty();

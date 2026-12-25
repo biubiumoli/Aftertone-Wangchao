@@ -18,6 +18,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
+#include "LevelSequencePlayer.h"
 #include "MediaPlayer.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -254,8 +255,9 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         return;
     }
-    const float MaxTimeoutSec = QAScenarioName.Equals(TEXT("v40_c3_userfix_closeups"), ESearchCase::IgnoreCase)
-        ? 45.f
+    const float MaxTimeoutSec = (QAScenarioName.Equals(TEXT("v40_c3_userfix_closeups"), ESearchCase::IgnoreCase)
+        || QAScenarioName.Equals(TEXT("v40_fix_rf17_and_lipsync"), ESearchCase::IgnoreCase))
+        ? 55.f
         : (QAScenarioName.StartsWith(TEXT("demo_"), ESearchCase::IgnoreCase) ? 28.f : 22.f);
     if (QATotalTimer > MaxTimeoutSec)
     {
@@ -5561,6 +5563,252 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         else if (QAStage == 11 && QAStageTimer >= 0.30f)
         {
             QAFinish();
+        }
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // v4.0 P0 FIX VERIFICATION: RF-17 ChaoXun Zero-Clipping (4 states) + CenYao Lip-Sync (4 keyframes)
+    // -------------------------------------------------------------------------
+    if (QAScenarioName.Equals(TEXT("v40_fix_rf17_and_lipsync"), ESearchCase::IgnoreCase))
+    {
+        if (!Story || !HudWidget.IsValid())
+        {
+            QAFail(TEXT("missing_story_or_hud"));
+            return;
+        }
+        if (bIsAct1Level)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.35f)
+            {
+                bTitleScreenActive = false;
+                bIntroFilmPlaying = false;
+                Story->MarkTitleScreenDismissed();
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Relay_Upper")));
+            }
+            return;
+        }
+        if (bIsRelayUpperLevel)
+        {
+            auto VerifyShipClearance = [&](const TCHAR* StateLabel, bool bExpectBaseLoc) -> bool
+            {
+                if (!ChaoXunShipActor.IsValid() || !OuterDishRotatorActor.IsValid())
+                {
+                    QAFail(FString::Printf(TEXT("rf17_missing_ship_or_dish_%s"), StateLabel));
+                    return false;
+                }
+                const FVector ShipLoc = ChaoXunShipActor->GetActorLocation();
+                const FBox ShipBox = ChaoXunShipActor->GetComponentsBoundingBox(true);
+                const FBox DishBox = OuterDishRotatorActor->GetComponentsBoundingBox(true);
+                const FBox DeckBox(FVector(-920.f, -395.f, -310.f), FVector(1535.f, 395.f, 400.f));
+                auto BoxDist = [](const FBox& A, const FBox& B) -> float
+                {
+                    const float dx = FMath::Max(0.f, FMath::Max(A.Min.X - B.Max.X, B.Min.X - A.Max.X));
+                    const float dy = FMath::Max(0.f, FMath::Max(A.Min.Y - B.Max.Y, B.Min.Y - A.Max.Y));
+                    const float dz = FMath::Max(0.f, FMath::Max(A.Min.Z - B.Max.Z, B.Min.Z - A.Max.Z));
+                    return FMath::Sqrt(dx * dx + dy * dy + dz * dz);
+                };
+                const float dDish = BoxDist(ShipBox, DishBox);
+                const float dDeck = BoxDist(ShipBox, DeckBox);
+                const float distFromBase = FVector::Dist(ShipLoc, ChaoXunBaseLoc);
+                UE_LOG(LogTemp, Display, TEXT("[QA_RF17_CLEARANCE] %s ship=(%.1f,%.1f,%.1f) dDish=%.1fcm dDeck=%.1fcm dBase=%.1fcm"),
+                    StateLabel, ShipLoc.X, ShipLoc.Y, ShipLoc.Z, dDish, dDeck, distFromBase);
+                if (dDish < 300.f || dDeck < 300.f)
+                {
+                    QAFail(FString::Printf(TEXT("rf17_clearance_fail_%s_dish=%.1f_deck=%.1f"), StateLabel, dDish, dDeck));
+                    return false;
+                }
+                if (bExpectBaseLoc && distFromBase > 40.f)
+                {
+                    QAFail(FString::Printf(TEXT("rf17_b1_moved_from_baseloc_%.1f"), distFromBase));
+                    return false;
+                }
+                return true;
+            };
+
+            if (QAStage == 0 && QAStageTimer >= 0.45f)
+            {
+                bLockFovForABCapture = true;
+                bMinimalHud = true;
+                if (bFlashlightOn) HandleToggleFlashlight();
+                Story->DismissDialogue(true);
+                // State 1: B1 radio-only ("signal" locked, NO "ferry") -> Dish rotates to +54 deg, ChaoXun MUST stay at BaseLoc!
+                Story->SetFlag(TEXT("circuit"));
+                Story->SetFlag(TEXT("signed"));
+                Story->SetFlag(TEXT("signal"));
+                DockAimTarget = NAME_None;
+                ChaoXunCurrentLoc = ChaoXunBaseLoc;
+                if (OuterDishRotatorActor.IsValid())
+                {
+                    OuterDishRotatorActor->SetActorRotation(FRotator(0.f, 54.f, 0.f));
+                }
+                UpdateChaoXunHover(0.05f);
+                if (Eyes) Eyes->SetFieldOfView(67.f);
+                QASetLockedCam(FVector(955.f, 0.f, 92.f), FVector(2400.f, -340.f, 185.f));
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 1.20f)
+            {
+                if (!VerifyShipClearance(TEXT("b1_signal_standby"), true)) return;
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("01_rf17_b1_signal_standby"));
+                QAStage = 2;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.35f)
+            {
+                // State 2: B2 Ferry CloseHold ("ferry" + "signal", no "sent")
+                Story->SetFlag(TEXT("ferry"));
+                DockAimTarget = NAME_None;
+                ChaoXunCurrentLoc = FVector(3260.f, -1040.f, 210.f);
+                if (OuterDishRotatorActor.IsValid())
+                {
+                    OuterDishRotatorActor->SetActorRotation(FRotator(0.f, 54.f, 0.f));
+                }
+                UpdateChaoXunHover(0.05f);
+                QASetLockedCam(FVector(955.f, 0.f, 92.f), FVector(2400.f, -260.f, 185.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 0.90f)
+            {
+                if (!VerifyShipClearance(TEXT("b2_closehold"), false)) return;
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("02_rf17_b2_closehold"));
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 4 && QAStageTimer >= 0.35f)
+            {
+                // State 3: B2 Ferry nurseryAim (Port / North-East)
+                Story->SetFlag(TEXT("sent"));
+                DockAimTarget = TEXT("nurseryAim");
+                ChaoXunCurrentLoc = FVector(3260.f, 980.f, 215.f);
+                if (OuterDishRotatorActor.IsValid())
+                {
+                    OuterDishRotatorActor->SetActorRotation(FRotator(0.f, -45.f, 0.f));
+                }
+                UpdateChaoXunHover(0.05f);
+                QASetLockedCam(FVector(955.f, 0.f, 92.f), FVector(2400.f, 260.f, 185.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 5;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 5 && QAStageTimer >= 0.90f)
+            {
+                if (!VerifyShipClearance(TEXT("b2_nursery_aim"), false)) return;
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("03_rf17_b2_nursery_aim"));
+                QAStage = 6;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 6 && QAStageTimer >= 0.35f)
+            {
+                // State 4: B2 Ferry wellAim (Starboard / South-East)
+                DockAimTarget = TEXT("wellAim");
+                ChaoXunCurrentLoc = FVector(3260.f, -1240.f, 205.f);
+                if (OuterDishRotatorActor.IsValid())
+                {
+                    OuterDishRotatorActor->SetActorRotation(FRotator(0.f, 54.f, 0.f));
+                }
+                UpdateChaoXunHover(0.05f);
+                QASetLockedCam(FVector(955.f, 0.f, 92.f), FVector(2400.f, -310.f, 185.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 7;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 7 && QAStageTimer >= 0.90f)
+            {
+                if (!VerifyShipClearance(TEXT("b2_well_aim"), false)) return;
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("04_rf17_b2_well_aim"));
+                QAStage = 8;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 8 && QAStageTimer >= 0.35f)
+            {
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Clinic_Awakening")));
+            }
+            return;
+        }
+        if (bIsClinicLevel)
+        {
+            struct FLipShotSpec
+            {
+                int32 Frame;
+                const TCHAR* Name;
+            };
+            static const FLipShotSpec LipShots[4] = {
+                {  927, TEXT("05_cenyao_meet_peak_open") },
+                {  792, TEXT("06_cenyao_meet_pause_closed") },
+                { 1502, TEXT("07_cenyao_record_peak_open") },
+                { 1570, TEXT("08_cenyao_record_pause_closed") },
+            };
+            if (QAStage == 0 && QAStageTimer >= 0.45f)
+            {
+                bLockFovForABCapture = true;
+                bMinimalHud = true;
+                if (bFlashlightOn) HandleToggleFlashlight();
+                GetWorldTimerManager().ClearTimer(ClinicAutoWakeTimer);
+                GetWorldTimerManager().ClearTimer(ClinicWakeFallbackTimer);
+                bWakeTriggered = false; // Prevent Tick() auto-jump while we inspect exact frozen lip-sync frames!
+                bInSeatedIdle = true;
+                Story->DismissDialogue(true);
+                if (!ActiveCenYaoPlayer)
+                {
+                    QAFail(TEXT("clinic_missing_active_cenyao_player"));
+                    return;
+                }
+                if (Eyes) Eyes->SetFieldOfView(34.f);
+                QASetLockedCam(FVector(-58.f, 114.f, 88.f), FVector(4.5f, 24.f, 146.5f));
+                HudWidget->ClearTransientBanners();
+                HudWidget->RebuildDynamicSections();
+                QAStage = 10;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage >= 10 && QAStage <= 17)
+            {
+                const int32 Idx = (QAStage - 10) / 2;
+                const bool bIsSetup = ((QAStage - 10) % 2) == 0;
+                if (bIsSetup)
+                {
+                    if (QAStageTimer >= 0.30f)
+                    {
+                        const float TargetSec = static_cast<float>(LipShots[Idx].Frame) / 24.0f;
+                        ActiveCenYaoPlayer->SetPlaybackPosition(FMovieSceneSequencePlaybackParams(TargetSec, EUpdatePositionMethod::Jump));
+                        ActiveCenYaoPlayer->Play();
+                        ActiveCenYaoPlayer->Pause();
+                        if (Eyes) Eyes->SetFieldOfView(34.f);
+                        QASetLockedCam(FVector(-58.f, 114.f, 88.f), FVector(4.5f, 24.f, 146.5f));
+                        HudWidget->ClearTransientBanners();
+                        QAStage += 1;
+                        QAStageTimer = 0.f;
+                    }
+                }
+                else
+                {
+                    if (Eyes) Eyes->SetFieldOfView(34.f);
+                    if (QAStageTimer >= 0.85f)
+                    {
+                        HudWidget->ClearTransientBanners();
+                        QATakeShot(LipShots[Idx].Name);
+                        QAStage += 1;
+                        QAStageTimer = 0.f;
+                    }
+                }
+            }
+            else if (QAStage == 18 && QAStageTimer >= 0.35f)
+            {
+                QAPass(TEXT("rf17_4states_ge300cm=1 b1_standby_locked=1 cenyao_lipsync_4keyframes=1"));
+                QAFinish();
+            }
+            return;
         }
         return;
     }

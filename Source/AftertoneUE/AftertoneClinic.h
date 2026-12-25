@@ -579,6 +579,12 @@ private:
     float NextNiagaraRecheckTime = 0.f;
     TArray<TWeakObjectPtr<UPointLightComponent>> VentLightComps;
     TWeakObjectPtr<UPointLightComponent> ChaoXunDockNavLight;
+    TWeakObjectPtr<AActor> ChaoXunGalleryRimActor;
+    TWeakObjectPtr<AActor> ChaoXunOrbitalKeyActor;
+    TWeakObjectPtr<AActor> ChaoXunEarthFillActor;
+    FVector ChaoXunGalleryRimOffset = FVector(-300.f, 400.f, 385.f);
+    FVector ChaoXunOrbitalKeyOffset = FVector(-430.f, 500.f, 445.f);
+    FVector ChaoXunEarthFillOffset = FVector(340.f, -400.f, -595.f);
 
     FVector ChaoXunBaseLoc = FVector::ZeroVector;
     FVector ChaoXunCurrentLoc = FVector::ZeroVector;
@@ -639,6 +645,7 @@ private:
     bool bPlayingSpeechFace = false;
     int32 ActiveRangeStartFrame = 0;
     int32 ActiveRangeEndFrame = 480;
+    uint8 WtWakeAudioLoggedMask = 0;
     bool bJournalOpen = false;
     bool bMinimalHud = false;
     bool bTitleScreenActive = false;
