@@ -700,6 +700,7 @@ void AAftertoneClinicCharacter::InteractV31Toy(int32 ToyIdx)
 
 void AAftertoneClinicCharacter::OpenRadioTuner(int32 ToyIdx)
 {
+    if (!CanUseWorldInteraction()) return;
     bRadioTunerOpen = true;
     RadioToyIdx = ToyIdx;
     RadioLockedStation = -1;
@@ -715,24 +716,36 @@ void AAftertoneClinicCharacter::OpenRadioTuner(int32 ToyIdx)
         }
     }
     TuneRadio(0.f);
+    if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+    UpdateCursorMode();
 }
 
 void AAftertoneClinicCharacter::CloseRadioTuner()
 {
-    if (!bRadioTunerOpen && !RadioStaticAudio.IsValid() && !RadioStationAudio.IsValid()) return;
+    const bool bWasOpen = bRadioTunerOpen;
+    if (!bWasOpen && !RadioStaticAudio.IsValid() && !RadioStationAudio.IsValid()) return;
     bRadioTunerOpen = false;
     RadioToyIdx = -1;
     RadioSignal = 0.f;
     RadioLockedStation = -1;
     RadioCaption.Empty();
     RadioStationAudioIdx = -1;
+    CurrentRadioStaticBaseVol = 0.f;
+    CurrentRadioStationBaseVol = 0.f;
     if (UAudioComponent* StatAC = RadioStaticAudio.Get())
     {
+        StatAC->SetVolumeMultiplier(0.f);
         if (StatAC->IsPlaying()) StatAC->Stop();
     }
     if (UAudioComponent* StaAC = RadioStationAudio.Get())
     {
+        StaAC->SetVolumeMultiplier(0.f);
         if (StaAC->IsPlaying()) StaAC->Stop();
+    }
+    if (bWasOpen)
+    {
+        if (HudWidget.IsValid()) HudWidget->RebuildDynamicSections();
+        UpdateCursorMode();
     }
 }
 

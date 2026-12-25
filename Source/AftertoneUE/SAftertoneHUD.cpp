@@ -3,7 +3,9 @@
 #include "AftertoneClinic.h"
 #include "AftertonePlatformSubsystem.h"
 #include "AftertoneStorySubsystem.h"
+#include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
 #include "Fonts/CompositeFont.h"
 #include "Fonts/SlateFontInfo.h"
 #include "HAL/PlatformTime.h"
@@ -1778,6 +1780,25 @@ FAftertoneHudRectAuditResult SAftertoneHUD::AuditVisibleHudOverlaps() const
             {
                 ++Res.OutOfBoundsCount;
                 Notes.Add(FString::Printf(TEXT("OOB:%s[%.0f,%.0f,%.0f,%.0f]"), *S.Name, A.Left, A.Top, A.Right, A.Bottom));
+            }
+        }
+        // Verify CinemaVideoBox never overlaps external CinemaFooter or CinemaSkipBtn (720p / 150% DPI vertical safety!)
+        if (S.Name == TEXT("CinemaVideoBox"))
+        {
+            const FSlateRect& A = S.Rect;
+            for (const FNamedRect& N : ActiveRects)
+            {
+                if (N.Name != TEXT("CinemaFooter") && N.Name != TEXT("CinemaSkipBtn")) continue;
+                const FSlateRect& B = N.Rect;
+                const bool bOverlap = (A.Left < B.Right - OverlapEps && A.Right > B.Left + OverlapEps
+                    && A.Top < B.Bottom - OverlapEps && A.Bottom > B.Top + OverlapEps);
+                if (bOverlap)
+                {
+                    ++Res.OverlapCount;
+                    Notes.Add(FString::Printf(TEXT("OVERLAP:%s[%.0f,%.0f,%.0f,%.0f]x%s[%.0f,%.0f,%.0f,%.0f]"),
+                        *S.Name, A.Left, A.Top, A.Right, A.Bottom,
+                        *N.Name, B.Left, B.Top, B.Right, B.Bottom));
+                }
             }
         }
     }
@@ -6636,6 +6657,36 @@ TSharedRef<SWidget> SAftertoneHUD::BuildEndingsGalleryStrip() const
     ];
 }
 
+FVector2D SAftertoneHUD::ComputeAdaptiveCinemaBoxSize(bool bForEndingFilm) const
+{
+    FVector2D LogicSize = GetCachedGeometry().GetLocalSize();
+    if ((LogicSize.X < 100.f || LogicSize.Y < 100.f) && GEngine && GEngine->GameViewport)
+    {
+        FVector2D PixSize(1280.f, 720.f);
+        GEngine->GameViewport->GetViewportSize(PixSize);
+        const float DpiScale = FMath::Max(1.f, GEngine->GameViewport->GetDPIScale());
+        if (PixSize.X >= 320.f && PixSize.Y >= 240.f)
+        {
+            LogicSize = PixSize / DpiScale;
+        }
+    }
+    if (LogicSize.X < 100.f || LogicSize.Y < 100.f)
+    {
+        LogicSize = FVector2D(1280.f, 720.f);
+    }
+
+    // Reserve outer border padding (48px) + footer caption/epilogue + skip button + safety margin
+    // so 1280x720 and 1920x1080 @ 150% DPI (1280x720 logical) stay strictly 0 OOB / 0 overlap,
+    // while >= 1600x900 cleanly maintains 1024x576!
+    const float ReserveH = bForEndingFilm ? 234.f : 156.f;
+    const float MaxH = (LogicSize.Y < 840.f && !bForEndingFilm) ? 540.f : 576.f;
+    const float AvailH = FMath::Clamp(LogicSize.Y - ReserveH, 360.f, MaxH);
+    const float AvailW = FMath::Clamp(LogicSize.X - 96.f, 640.f, 1024.f);
+    const float H = FMath::FloorToFloat(FMath::Min(AvailH, AvailW * 9.f / 16.f));
+    const float W = FMath::RoundToFloat(H * 16.f / 9.f);
+    return FVector2D(W, H);
+}
+
 TSharedRef<SWidget> SAftertoneHUD::BuildCinemaViewportWidget(float Width, float Height)
 {
     const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
@@ -6865,23 +6916,25 @@ void SAftertoneHUD::RebuildEndingOverlay()
             EndingVideoBrush.SetResourceObject(CharacterPtr->GetEndingMediaTexture());
         }
 
+        const FVector2D BoxSz = ComputeAdaptiveCinemaBoxSize(true);
+        const bool bCompact = (BoxSz.Y < 540.f);
         EndingBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center)
         [
-            BuildCinemaViewportWidget(1024.f, 576.f)
+            BuildCinemaViewportWidget(BoxSz.X, BoxSz.Y)
         ];
 
-        EndingBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 14.f, 0.f, 0.f))
+        EndingBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, bCompact ? 10.f : 14.f, 0.f, 0.f))
         [
-            SNew(SBox).WidthOverride(1024.f)
+            SNew(SBox).WidthOverride(BoxSz.X)
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
                 [
                     SAssignNew(CinemaFooterTextWidget, SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-                    [ SNew(STextBlock).Font(MakeCJKFont(22)).ColorAndOpacity(Amber).Text(FText::FromString(FAftertoneLoc::Fmt(TEXT("归港结局 // 《%s》"), *ALOC(E.Title)))) ]
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 8.f, 0.f, 10.f))
-                    [ SNew(STextBlock).Font(MakeCJKFont(15)).ColorAndOpacity(TextPrimary).AutoWrapText(true).WrapTextAt(960.f).Text(FText::FromString(ALOC(E.EpilogueText))) ]
+                    [ SNew(STextBlock).Font(MakeCJKFont(bCompact ? 19 : 22)).ColorAndOpacity(Amber).Text(FText::FromString(FAftertoneLoc::Fmt(TEXT("归港结局 // 《%s》"), *ALOC(E.Title)))) ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, bCompact ? 5.f : 8.f, 0.f, bCompact ? 6.f : 10.f))
+                    [ SNew(STextBlock).Font(MakeCJKFont(bCompact ? 13 : 15)).ColorAndOpacity(TextPrimary).AutoWrapText(true).WrapTextAt(FMath::Max(520.f, BoxSz.X - 48.f)).Text(FText::FromString(ALOC(E.EpilogueText))) ]
                 ]
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
                 [
@@ -7052,19 +7105,21 @@ void SAftertoneHUD::RebuildIntroFilmOverlay()
         EndingVideoBrush.SetResourceObject(CharacterPtr->GetEndingMediaTexture());
     }
 
+    const FVector2D BoxSz = ComputeAdaptiveCinemaBoxSize(false);
+    const bool bCompact = (BoxSz.Y < 560.f);
     IntroBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center)
     [
-        BuildCinemaViewportWidget(1120.f, 630.f)
+        BuildCinemaViewportWidget(BoxSz.X, BoxSz.Y)
     ];
 
-    IntroBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 16.f, 0.f, 0.f))
+    IntroBodyBox->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, bCompact ? 12.f : 16.f, 0.f, 0.f))
     [
-        SNew(SBox).WidthOverride(1120.f)
+        SNew(SBox).WidthOverride(BoxSz.X)
         [
             SNew(SHorizontalBox)
             + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 16.f, 0.f))
             [
-                SAssignNew(CinemaFooterTextWidget, STextBlock).Font(MakeCJKFont(FAftertoneLoc::IsEnglish() ? 13 : 15)).ColorAndOpacity(TextMuted)
+                SAssignNew(CinemaFooterTextWidget, STextBlock).Font(MakeCJKFont(FAftertoneLoc::IsEnglish() ? 13 : (bCompact ? 14 : 15))).ColorAndOpacity(TextMuted)
                 .AutoWrapText(true)
                 .Text(FText::FromString(ALOC(TEXT("《余响：望潮号》 · 序幕：望潮号近地轨道封存回收工单"))))
             ]
@@ -8056,4 +8111,19 @@ void SAftertoneHUD::Tick(const FGeometry& AllottedGeometry, const double InCurre
     DialogueFadeAlpha = bDialogue ? FMath::Min(1.f, DialogueFadeAlpha + Dt * 8.0f) : 0.f;
     InspectFadeAlpha = bInspect ? FMath::Min(1.f, InspectFadeAlpha + Dt * 7.5f) : 0.f;
     JournalFadeAlpha = bJournal ? FMath::Min(1.f, JournalFadeAlpha + Dt * 8.0f) : 0.f;
+
+    // Keep Intro/Ending cinema frames locked to live logical viewport dimensions (720p / 150% DPI / window resize)
+    const FVector2D CurLocalSize = AllottedGeometry.GetLocalSize();
+    if (CurLocalSize.X > 100.f && CurLocalSize.Y > 100.f && (CurLocalSize - LastCinemaViewportLocalSize).SizeSquared() > 16.f)
+    {
+        LastCinemaViewportLocalSize = CurLocalSize;
+        if (CharacterPtr.IsValid() && CharacterPtr->IsIntroFilmPlaying())
+        {
+            RebuildIntroFilmOverlay();
+        }
+        if (StoryPtr.IsValid() && StoryPtr->IsEndingActive() && StoryPtr->GetEndingReport().bPlayingFilm)
+        {
+            RebuildEndingOverlay();
+        }
+    }
 }

@@ -378,6 +378,7 @@ private:
     static bool ResolveRoomSpawn(FName RoomId, FName& OutMapPath, FVector& OutLoc, FRotator& OutRot);
     void ResetTransientPresentation();
     void ApplyRestoredWorldState(FName RestoredRoom);
+    void SyncVentTunnelBodyState(bool bAllowTeleportToVent);
     void RefreshRoomRadio(bool bForce = false);
     void UpdateFocusRaycast();
     static EAftertoneFocusCategory ClassifyInteractable(const AAftertoneInteractableActor* Target, const UAftertoneStorySubsystem* InStory);

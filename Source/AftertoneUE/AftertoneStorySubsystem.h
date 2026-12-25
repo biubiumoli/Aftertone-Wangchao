@@ -345,6 +345,7 @@ public:
 
     // Persistence (Saved/SaveGames/aftertone_slot0.json + aftertone_endings.json)
     bool SaveToDisk(FString* OutError = nullptr) const;
+    FString GetResolvedSaveFilePath() const { return GetSaveFilePath(); }
     bool LoadFromDisk(FString* OutError = nullptr, bool bBroadcastAfterLoad = true, FName ExpectedRoom = NAME_None);
     void ResetNewVoyage();
 
@@ -424,6 +425,8 @@ private:
         bool bDepressActive = false;
         bool bHasDepressTimer = false;
         double DepressTimer = 90.0;
+        bool bHasInsideVentTunnel = false;
+        bool bInsideVentTunnel = false;
 
         // v3.3 strictly optional in-progress puzzle state fields (100% backward compatible with v1..v5 saves)
         bool bHasVoiceprintOffset = false;

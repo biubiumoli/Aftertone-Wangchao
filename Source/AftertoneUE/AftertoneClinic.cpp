@@ -721,6 +721,10 @@ void AAftertoneClinicCharacter::BeginPlay()
                 Ctrl->SetControlRotation(SpawnRot);
             }
             Story->SetCurrentRoom(RestoreRoom);
+            if (bIsMedicalLowerLevel && Story->IsInsideVentTunnel())
+            {
+                SyncVentTunnelBodyState(true);
+            }
             bLastRouteWasEmpty = Story->GetRoute().IsNone();
             bLastDuplexWasFalse = !Story->HasFlag(TEXT("duplex"));
         }
@@ -1063,6 +1067,7 @@ void AAftertoneClinicCharacter::BeginPlay()
         V33HydVisBypassMPa = P.BypassMPa;
     }
 
+    SyncVentTunnelBodyState(true);
     RefreshRoomRadio(true);
     RefreshAllInteractables(false, true);
     const FString StartupToast = Story ? Story->ConsumePendingStartupToast() : FString();
@@ -2683,6 +2688,7 @@ bool AAftertoneClinicCharacter::CanSubmitDialogueInput() const
         && !IsSystemOverlayActive()
         && !IsInspectingProp()
         && !bJournalOpen
+        && !bRadioTunerOpen
         && Story != nullptr
         && Story->HasActiveDialogue()
         && !Story->IsAnyConsoleOpen()
@@ -2695,6 +2701,7 @@ bool AAftertoneClinicCharacter::CanUseWorldInteraction() const
         && !IsSystemOverlayActive()
         && !IsInspectingProp()
         && !bJournalOpen
+        && !bRadioTunerOpen
         && (!Story || (!Story->IsPointerConsoleOpen() && !Story->IsEndingActive()));
 }
 
@@ -4099,7 +4106,7 @@ void AAftertoneClinicCharacter::HandleToggleRecLamp()
 
 void AAftertoneClinicCharacter::HandleTogglePassInspect()
 {
-    if (IsTravelLocked() || IsSystemOverlayActive() || bJournalOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()))) return;
+    if (IsTravelLocked() || IsSystemOverlayActive() || bJournalOpen || bRadioTunerOpen || (Story && (Story->IsAnyConsoleOpen() || Story->IsEndingActive()))) return;
     if (Story) Story->CancelActiveHoldInputs();
     if (ActiveInspectProp == EAftertoneInspectProp::OldPass) ClosePropInspect();
     else OpenPropInspect(EAftertoneInspectProp::OldPass);
@@ -4107,7 +4114,7 @@ void AAftertoneClinicCharacter::HandleTogglePassInspect()
 
 void AAftertoneClinicCharacter::HandleToggleJournal()
 {
-    if (IsTravelLocked() || IsSystemOverlayActive() || (Story && Story->IsEndingActive())) return;
+    if (IsTravelLocked() || IsSystemOverlayActive() || bRadioTunerOpen || (Story && Story->IsEndingActive())) return;
     if (Story) Story->CancelActiveHoldInputs();
     if (IsPhysicalHoldActive()) CancelPhysicalHold(false);
     if (Story && Story->IsAnyConsoleOpen()) Story->CloseAllConsoles();
@@ -4304,6 +4311,11 @@ void AAftertoneClinicCharacter::HandleCancelOrBack()
         }
         return;
     }
+    if (bRadioTunerOpen)
+    {
+        CloseRadioTuner();
+        return;
+    }
     if (Story && Story->IsAnyConsoleOpen())
     {
         Story->CloseAllConsoles();
@@ -4339,6 +4351,7 @@ void AAftertoneClinicCharacter::HandleChoiceIndex(int32 Index)
 
 void AAftertoneClinicCharacter::OpenPropInspect(EAftertoneInspectProp Prop)
 {
+    if (bRadioTunerOpen) return;
     ActiveInspectProp = Prop;
     InspectTargetRot = FRotator::ZeroRotator;
     ChartSheetLiftAlpha = (Story && Story->IsChartCarbonLifted()) ? 1.f : 0.f;
@@ -5826,6 +5839,51 @@ void AAftertoneClinicCharacter::ResetTransientPresentation()
     }
 }
 
+void AAftertoneClinicCharacter::SyncVentTunnelBodyState(bool bAllowTeleportToVent)
+{
+    const bool bInVent = bIsMedicalLowerLevel && Story && Story->IsInsideVentTunnel();
+    if (bInVent)
+    {
+        if (UCapsuleComponent* Cap = GetCapsuleComponent())
+        {
+            Cap->SetCapsuleHalfHeight(52.f, false);
+        }
+        if (Eyes)
+        {
+            CurrentEyeHeight = 32.f;
+            Eyes->SetRelativeLocation(FVector(0.f, 0.f, 32.f));
+        }
+        if (bAllowTeleportToVent)
+        {
+            const FVector Cur = GetActorLocation();
+            const bool bAlreadyInVentBounds = (Cur.Z >= 380.f && Cur.X >= -470.f && Cur.X <= 165.f && FMath::Abs(Cur.Y) <= 70.f);
+            if (!bAlreadyInVentBounds)
+            {
+                SetActorLocation(FVector(-455.f, 0.f, 438.f), false, nullptr, ETeleportType::TeleportPhysics);
+                if (AController* Ctrl = GetController())
+                {
+                    Ctrl->SetControlRotation(FRotator(-3.f, 0.f, 0.f));
+                }
+            }
+        }
+    }
+    else
+    {
+        if (UCapsuleComponent* Cap = GetCapsuleComponent())
+        {
+            if (Cap->GetUnscaledCapsuleHalfHeight() < 80.f)
+            {
+                Cap->SetCapsuleHalfHeight(85.f, false);
+            }
+        }
+        if (Eyes && !bIsCrouched)
+        {
+            CurrentEyeHeight = 72.f;
+            Eyes->SetRelativeLocation(FVector(0.f, 0.f, 72.f));
+        }
+    }
+}
+
 void AAftertoneClinicCharacter::ApplyRestoredWorldState(FName RestoredRoom)
 {
     if (!Story) return;
@@ -5943,6 +6001,7 @@ void AAftertoneClinicCharacter::ApplyRestoredWorldState(FName RestoredRoom)
         V33HydVisBypassMPa = P.BypassMPa;
     }
 
+    SyncVentTunnelBodyState(true);
     RefreshRoomRadio(true);
     RefreshAllInteractables(false, true);
     UpdateCursorMode();
@@ -5999,6 +6058,8 @@ void AAftertoneClinicCharacter::HandleQuickSave()
         if (HudWidget.IsValid()) HudWidget->PushToast(TEXT("气闸泄压切图中，暂不可保存进度"));
         return;
     }
+    const bool bPhysicallyInVent = bIsMedicalLowerLevel && (Story->IsInsideVentTunnel() || GetActorLocation().Z > 360.f);
+    Story->SetInsideVentTunnel(bPhysicallyInVent);
     FString Err;
     if (Story->SaveToDisk(&Err))
     {
@@ -6066,6 +6127,22 @@ void AAftertoneClinicCharacter::HandleQuickLoad()
         bJournalOpen = false;
         Story->MarkTitleScreenDismissed();
         ResetTransientPresentation();
+        if (bIsMedicalLowerLevel && Story->IsInsideVentTunnel())
+        {
+            if (UCapsuleComponent* Cap = GetCapsuleComponent())
+            {
+                Cap->SetCapsuleHalfHeight(52.f, false);
+            }
+            SpawnLoc = FVector(-455.f, 0.f, 438.f);
+            SpawnRot = FRotator(-3.f, 0.f, 0.f);
+        }
+        else if (UCapsuleComponent* Cap = GetCapsuleComponent())
+        {
+            if (Cap->GetUnscaledCapsuleHalfHeight() < 80.f)
+            {
+                Cap->SetCapsuleHalfHeight(85.f, false);
+            }
+        }
         SetActorLocation(SpawnLoc, false, nullptr, ETeleportType::TeleportPhysics);
         if (AController* Ctrl = GetController())
         {

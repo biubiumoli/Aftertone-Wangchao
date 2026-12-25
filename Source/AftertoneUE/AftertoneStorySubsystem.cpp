@@ -6486,6 +6486,7 @@ bool UAftertoneStorySubsystem::SaveToDisk(FString* OutError) const
     Root->SetNumberField(TEXT("pumpLeaksFixedMask"), PumpLeaksFixedMask);
     Root->SetBoolField(TEXT("depressurizeActive"), bDepressurizeActive);
     Root->SetNumberField(TEXT("depressurizeTimer"), DepressurizeTimer);
+    Root->SetBoolField(TEXT("insideVentTunnel"), bInsideVentTunnel);
 
     // v3.3 strictly optional in-progress puzzle state fields (Save v5 schema stays 100% backward compatible!)
     Root->SetNumberField(TEXT("voiceprintOffsetMs"), Voiceprint.OffsetMs);
@@ -6766,6 +6767,16 @@ bool UAftertoneStorySubsystem::ParseSaveFileOnDisk(FParsedAftertoneSave& Out, FS
         }
         Out.bHasDepressTimer = true;
     }
+    // v4.0 strictly optional vent tunnel state (missing in legacy v1..v5 saves -> defaults cleanly to false)
+    if (Root->HasField(TEXT("insideVentTunnel")))
+    {
+        if (!Root->TryGetBoolField(TEXT("insideVentTunnel"), Out.bInsideVentTunnel))
+        {
+            if (OutError) *OutError = TEXT("存档缺少必需状态字段或类型损坏");
+            return false;
+        }
+        Out.bHasInsideVentTunnel = true;
+    }
 
     // Strictly optional v3.3 in-progress puzzle states (missing in legacy v1..v5 saves -> fallback cleanly!)
     if (Root->HasField(TEXT("voiceprintOffsetMs")))
@@ -6976,7 +6987,8 @@ void UAftertoneStorySubsystem::CommitParsedSaveSnapshot(const FParsedAftertoneSa
     DepressurizeTimer = Parsed.bHasDepressTimer
         ? FMath::Clamp(static_cast<float>(Parsed.DepressTimer), 10.f, 90.f)
         : 90.0f;
-    bInsideVentTunnel = false;
+    const bool bMedicalRoom = (CurrentRoom == TEXT("pumps") || CurrentRoom == TEXT("garden") || CurrentRoom == TEXT("cradle"));
+    bInsideVentTunnel = (Parsed.bHasInsideVentTunnel && Parsed.bInsideVentTunnel && bMedicalRoom);
 
     // Silent idempotent flag reconciliation & derived puzzle completion states
     ReconcileCorrectionCopy(true);

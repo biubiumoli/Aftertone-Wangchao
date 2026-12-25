@@ -9,6 +9,7 @@
 #include "Animation/AnimationAsset.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/LocalLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -255,8 +256,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         return;
     }
-    const float MaxTimeoutSec = (QAScenarioName.Equals(TEXT("v40_c3_userfix_closeups"), ESearchCase::IgnoreCase)
-        || QAScenarioName.Equals(TEXT("v40_fix_rf17_and_lipsync"), ESearchCase::IgnoreCase))
+    const float MaxTimeoutSec = QAScenarioName.StartsWith(TEXT("v40_"), ESearchCase::IgnoreCase)
         ? 75.f
         : (QAScenarioName.StartsWith(TEXT("demo_"), ESearchCase::IgnoreCase) ? 28.f : 22.f);
     if (QATotalTimer > MaxTimeoutSec)
@@ -5867,6 +5867,219 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             else if (QAStage == 26 && QAStageTimer >= 0.35f)
             {
                 QAPass(TEXT("rf17_4states_ge300cm=1 b1_standby_locked=1 cenyao_living_performance_8keyframes=1"));
+                QAFinish();
+            }
+            return;
+        }
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // v4.0 Stitch Loop 3-Fix Verification Scenario (run at 1280x720):
+    //   1. FM Radio Tuner mutex: blocks CanUseWorldInteraction, Journal, PassInspect, OpenPropInspect;
+    //      Esc closes radio cleanly with 0 audio leak & without opening PauseMenu.
+    //   2. Intro & Ending Cinema Film boxes at 1280x720 (== 1080p @ 150% DPI logical viewport):
+    //      AuditVisibleHudOverlaps strictly verifies OverlapCount==0, OutOfBoundsCount==0.
+    //   3. Vent Tunnel F5/F9 consistency + legacy Save v5 backward compatibility (missing insideVentTunnel -> false):
+    //      F5 inside vent -> reset to floor -> F9 restores insideVentTunnel=true, Z>=380, capsule=52, eye=32.
+    // -------------------------------------------------------------------------
+    if (QAScenarioName.Equals(TEXT("v40_stitch_3fixes_audit"), ESearchCase::IgnoreCase))
+    {
+        if (!Story || !HudWidget.IsValid())
+        {
+            QAFail(TEXT("stitch3_missing_story_or_hud"));
+            return;
+        }
+        if (bIsAct1Level)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.45f)
+            {
+                bTitleScreenActive = false;
+                bIntroFilmPlaying = false;
+                bPauseMenuOpen = false;
+                Story->MarkTitleScreenDismissed();
+
+                // Fix #1: FM Radio Tuner Mutex & Clean Esc Teardown
+                OpenRadioTuner(0);
+                if (!bRadioTunerOpen) { QAFail(TEXT("radio_failed_to_open")); return; }
+                if (CanUseWorldInteraction()) { QAFail(TEXT("radio_did_not_block_world_interact")); return; }
+                if (CanSubmitDialogueInput()) { QAFail(TEXT("radio_did_not_block_dialogue_input")); return; }
+                HandleToggleJournal();
+                if (bJournalOpen) { QAFail(TEXT("radio_allowed_journal_stack")); return; }
+                HandleTogglePassInspect();
+                if (IsInspectingProp()) { QAFail(TEXT("radio_allowed_pass_inspect_stack")); return; }
+                OpenPropInspect(EAftertoneInspectProp::OldPass);
+                if (IsInspectingProp()) { QAFail(TEXT("radio_allowed_open_prop_inspect_stack")); return; }
+                HandleEscapePressed();
+                if (bRadioTunerOpen) { QAFail(TEXT("radio_esc_did_not_close")); return; }
+                if (bPauseMenuOpen) { QAFail(TEXT("radio_esc_wrongly_opened_pause")); return; }
+                if (CurrentRadioStaticBaseVol > 0.f || CurrentRadioStationBaseVol > 0.f)
+                {
+                    QAFail(TEXT("radio_close_residual_gain"));
+                    return;
+                }
+                if ((RadioStaticAudio.IsValid() && RadioStaticAudio->IsPlaying())
+                    || (RadioStationAudio.IsValid() && RadioStationAudio->IsPlaying()))
+                {
+                    QAFail(TEXT("radio_close_audio_still_playing"));
+                    return;
+                }
+
+                // Fix #3A: Intro Film Overlay at 1280x720
+                SetLanguage(TEXT("zh-CN"), false);
+                StartNewGameWithIntro();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1)
+            {
+                if (bIntroFilmPlaying && QAStageTimer >= 0.75f)
+                {
+                    SetCinemaDebugTimeOverride(3.5f);
+                    HudWidget->RebuildDynamicSections();
+                    QAStage = 2;
+                    QAStageTimer = 0.f;
+                }
+                else if (QAStageTimer > 10.0f)
+                {
+                    QAFail(TEXT("stitch3_intro_timeout"));
+                    return;
+                }
+            }
+            else if (QAStage == 2 && QAStageTimer >= 0.45f)
+            {
+                const FAftertoneHudRectAuditResult RA = HudWidget->AuditVisibleHudOverlaps();
+                if (RA.CheckedCount < 3 || RA.OverlapCount > 0 || RA.OutOfBoundsCount > 0)
+                {
+                    QAFail(FString::Printf(TEXT("intro_720p_rect_fail checked=%d overlap=%d oob=%d detail=%s"),
+                        RA.CheckedCount, RA.OverlapCount, RA.OutOfBoundsCount, *RA.Summary));
+                    return;
+                }
+                QATakeShot(TEXT("01_intro_film_720p"));
+                QAStage = 3;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 3 && QAStageTimer >= 0.25f)
+            {
+                ClearCinemaDebugTimeOverride();
+                SkipIntroFilm();
+                // Fix #3B: Ending Film Overlay ("public") at 1280x720
+                Story->ResetNewVoyage();
+                Story->CommitArmedDecision(TEXT("relay"));
+                Story->SetFlag(TEXT("publicBroadcast"));
+                Story->CommitArmedDecision(TEXT("depart"));
+                HudWidget->RebuildDynamicSections();
+                QAStage = 4;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 4)
+            {
+                if (Story->IsEndingActive() && Story->GetEndingReport().bPlayingFilm && QAStageTimer >= 0.75f)
+                {
+                    SetCinemaDebugTimeOverride(2.5f);
+                    HudWidget->RebuildDynamicSections();
+                    QAStage = 5;
+                    QAStageTimer = 0.f;
+                }
+                else if (QAStageTimer > 10.0f)
+                {
+                    QAFail(TEXT("stitch3_ending_timeout"));
+                    return;
+                }
+            }
+            else if (QAStage == 5 && QAStageTimer >= 0.45f)
+            {
+                const FAftertoneHudRectAuditResult RA = HudWidget->AuditVisibleHudOverlaps();
+                if (RA.CheckedCount < 3 || RA.OverlapCount > 0 || RA.OutOfBoundsCount > 0)
+                {
+                    QAFail(FString::Printf(TEXT("ending_720p_rect_fail checked=%d overlap=%d oob=%d detail=%s"),
+                        RA.CheckedCount, RA.OverlapCount, RA.OutOfBoundsCount, *RA.Summary));
+                    return;
+                }
+                QATakeShot(TEXT("02_ending_film_720p"));
+                QAStage = 6;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 6 && QAStageTimer >= 0.25f)
+            {
+                ClearCinemaDebugTimeOverride();
+                SkipEndingFilm();
+                QAStage = 99;
+                UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/L_Medical_Lower")));
+            }
+            return;
+        }
+        if (bIsMedicalLowerLevel)
+        {
+            if (QAStage == 0 && QAStageTimer >= 0.50f)
+            {
+                bTitleScreenActive = false;
+                bIntroFilmPlaying = false;
+                Story->EnsureStandaloneMedicalDefaults();
+                Story->SetCurrentRoom(TEXT("pumps"));
+                const FString SavePath = Story->GetResolvedSaveFilePath();
+                IFileManager::Get().MakeDirectory(*FPaths::GetPath(SavePath), true);
+
+                // Fix #2A: Legacy Save v5 JSON WITHOUT "insideVentTunnel" must load cleanly with bInsideVentTunnel==false
+                const FString LegacyJson = TEXT("{\"version\":5,\"room\":\"pumps\",\"route\":\"medical\",\"channel\":\"official\",\"boardedMode\":\"\",\"sentMode\":\"\",\"recLampOn\":true,\"earpieceMode\":\"radio\",\"passTapePressed\":false,\"chartCarbonLifted\":false,\"manifestCarbonLifted\":false,\"openingPlayed\":true,\"pumpLeaksFixedMask\":5,\"depressurizeActive\":false,\"depressurizeTimer\":90,\"flags\":[\"awakened\",\"valves_sealed\"],\"log\":[]}");
+                if (!FFileHelper::SaveStringToFile(LegacyJson, *SavePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+                {
+                    QAFail(TEXT("vent_legacy_save_write_failed"));
+                    return;
+                }
+                HandleQuickLoad();
+                if (Story->IsInsideVentTunnel()) { QAFail(TEXT("legacy_save_wrongly_in_vent")); return; }
+                if (GetActorLocation().Z >= 200.f) { QAFail(TEXT("legacy_save_wrong_z")); return; }
+
+                // Fix #2B: Enter vent tunnel -> F5 Save -> leave to pumps floor -> F9 Load -> verify vent pos, capsule 52, eye 32!
+                Story->SetInsideVentTunnel(true);
+                HandleVentTeleport(true);
+                if (!Story->IsInsideVentTunnel() || GetActorLocation().Z < 380.f)
+                {
+                    QAFail(TEXT("vent_entry_setup_failed"));
+                    return;
+                }
+                HandleQuickSave();
+                FString SavedStr;
+                if (!FFileHelper::LoadFileToString(SavedStr, *SavePath)
+                    || !SavedStr.Replace(TEXT(" "), TEXT("")).Contains(TEXT("\"insideVentTunnel\":true")))
+                {
+                    QAFail(TEXT("vent_save_missing_insideVentTunnel_true"));
+                    return;
+                }
+
+                // Move player back to pumps floor and clear vent flag before testing F9 restore
+                Story->SetInsideVentTunnel(false);
+                HandleVentTeleport(false);
+                if (Story->IsInsideVentTunnel() || GetActorLocation().Z >= 200.f)
+                {
+                    QAFail(TEXT("vent_floor_reset_failed"));
+                    return;
+                }
+
+                HandleQuickLoad();
+                UCapsuleComponent* Cap = GetCapsuleComponent();
+                const float HalfH = Cap ? Cap->GetUnscaledCapsuleHalfHeight() : 0.f;
+                const float EyeZ = Eyes ? Eyes->GetRelativeLocation().Z : 0.f;
+                const FVector Loc = GetActorLocation();
+                IFileManager::Get().Delete(*SavePath, false, true, true);
+
+                if (!Story->IsInsideVentTunnel()) { QAFail(TEXT("vent_f9_flag_false")); return; }
+                if (Loc.Z < 380.f) { QAFail(FString::Printf(TEXT("vent_f9_wrong_z_%.1f"), Loc.Z)); return; }
+                if (FMath::Abs(HalfH - 52.f) > 1.0f) { QAFail(FString::Printf(TEXT("vent_f9_wrong_capsule_%.1f"), HalfH)); return; }
+                if (FMath::Abs(CurrentEyeHeight - 32.f) > 1.0f || FMath::Abs(EyeZ - 32.f) > 1.0f)
+                {
+                    QAFail(FString::Printf(TEXT("vent_f9_wrong_eye_cur%.1f_rel%.1f"), CurrentEyeHeight, EyeZ));
+                    return;
+                }
+                HudWidget->ClearTransientBanners();
+                QAStage = 1;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 1 && QAStageTimer >= 0.45f)
+            {
+                QATakeShot(TEXT("03_vent_f9_restored_720p"));
+                QAPass(TEXT("radio_mutex=1 vent_f5_f9_capsule52_eye32=1 legacy_save_default_false=1 intro_720p_oob0=1 ending_720p_oob0=1"));
                 QAFinish();
             }
             return;

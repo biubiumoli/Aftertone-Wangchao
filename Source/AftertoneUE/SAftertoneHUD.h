@@ -90,6 +90,7 @@ private:
     void RebuildPauseMenuOverlay();
     void RebuildSettingsOverlay();
     TSharedRef<SWidget> BuildGraphicsQualityBar();
+    FVector2D ComputeAdaptiveCinemaBoxSize(bool bForEndingFilm) const;
     TSharedRef<SWidget> BuildCinemaViewportWidget(float Width, float Height);
 
     TWeakObjectPtr<AAftertoneClinicCharacter> CharacterPtr;
@@ -178,4 +179,5 @@ private:
     float DialogueFadeAlpha = 0.f;
     float InspectFadeAlpha = 0.f;
     float JournalFadeAlpha = 0.f;
+    FVector2D LastCinemaViewportLocalSize = FVector2D::ZeroVector;
 };
