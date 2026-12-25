@@ -12,13 +12,15 @@
        with raised cream height-checkup chart sheet ("望潮号 · 第七苗圃 身高复核表") & 3D brushed-steel spring clip.
      - Local UE axes after import: +Y = front paper face, +Z = top (spring clip), +X = viewer-right.
 """
+import argparse
 import json
 import math
+import sys
 from pathlib import Path
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
@@ -508,7 +510,247 @@ def build_liangqiu_clipboard():
     }
 
 
+def verify_liangqiu_hands_bvh_clearance(min_clearance_mm: float = 15.0):
+    """Real skinned-mesh Blender BVHTree hard gate for Liang Qiu's hands vs navy trousers & torso jacket.
+
+    Loads the EXACT UE runtime-evaluated bone poses (lq_anim_pose_eval.json) onto the real skinned
+    meshes (LQ_body_src.fbx + SK_V40_LQ_WorkJacket.fbx), evaluates exact GPU-equivalent Linear Blend
+    Skinning across frames [0, 30, 60, 90] for BOTH GardenRelaxed and PumpsRelaxed, and HARD-ASSERTS:
+      1. Coordinate parity: UE->Blender bone transform parity < 0.5mm on bind & posed arm/finger chains.
+      2. Zero triangle intersection: hand_bvh.overlap(trousers_bvh) == 0 AND hand_bvh.overlap(garment_body_bvh) == 0.
+      3. Strict physical air gap: min_dist_mm(hand_verts, trousers_and_torso_bvh) >= min_clearance_mm (15.0 mm).
+    """
+    src_body = LQ_DIR / "LQ_body_src.fbx"
+    src_jacket = LQ_DIR / "SK_V40_LQ_WorkJacket.fbx"
+    eval_json = LQ_DIR / "lq_anim_pose_eval.json"
+    assert src_body.is_file(), f"Missing {src_body}"
+    assert src_jacket.is_file(), f"Missing {src_jacket}"
+    assert eval_json.is_file(), f"Missing {eval_json} (run 39_v40_c3_hero_polish.py first)"
+
+    pose_data = json.loads(eval_json.read_text(encoding="utf-8"))
+    bind_ue = pose_data["bind"]
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    def _imp(path: Path):
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.fbx(filepath=str(path))
+        objs = set(bpy.data.objects) - before
+        m = next(o for o in objs if o.type == "MESH")
+        a = next(o for o in objs if o.type == "ARMATURE")
+        return m, a
+
+    b_obj, b_arm = _imp(src_body)
+    j_obj, j_arm = _imp(src_jacket)
+
+    # Exact UE left-handed (cm) -> Blender right-handed (m) reflection S = diag(1, -1, 1)
+    S = Matrix(((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0)))
+
+    def _pos_bl(arr):
+        return Vector((arr[0] * 0.01, -arr[1] * 0.01, arr[2] * 0.01))
+
+    def _rot_bl(arr):
+        # UE FQuat (x, y, z, w) -> Blender Quaternion((w, x, y, z)); verify sign against child offsets below!
+        q = Quaternion((arr[6], arr[3], arr[4], arr[5])).normalized()
+        return S @ q.to_matrix() @ S
+
+    # 1. Verify UE->Blender bind-pose coordinate parity (< 0.5mm) on key hand/arm/pelvis bones!
+    max_bind_err_mm = 0.0
+    for chk_bn in ("pelvis", "upperarm_l", "lowerarm_l", "hand_l", "index_03_l", "thumb_03_l",
+                   "upperarm_r", "lowerarm_r", "hand_r", "index_03_r", "thumb_03_r"):
+        if chk_bn in b_arm.data.bones and chk_bn in bind_ue:
+            bl_h = b_arm.matrix_world @ b_arm.data.bones[chk_bn].head_local
+            ue_h = _pos_bl(bind_ue[chk_bn])
+            err_mm = (bl_h - ue_h).length * 1000.0
+            max_bind_err_mm = max(max_bind_err_mm, err_mm)
+    print(f"[LQ_HANDS_BVH] UE->Blender bind-pose parity max_err={max_bind_err_mm:.3f}mm")
+    assert max_bind_err_mm < 0.5, f"UE->Blender bind-pose coordinate mismatch: {max_bind_err_mm:.3f}mm!"
+
+    # Pre-extract mesh bind world coords & normalized bone weights for fast exact LBS
+    def _extract_skin_data(obj):
+        mesh = obj.data
+        mw = obj.matrix_world.copy()
+        vg_names = [vg.name for vg in obj.vertex_groups]
+        v_bind = [mw @ v.co for v in mesh.vertices]
+        v_weights = []
+        for v in mesh.vertices:
+            ws = [(vg_names[g.group], g.weight) for g in v.groups if g.weight > 1e-5]
+            tot = sum(w for _, w in ws)
+            if tot > 1e-6:
+                ws = [(n, w / tot) for n, w in ws]
+            v_weights.append(ws)
+        polys = [list(p.vertices) for p in mesh.polygons]
+        poly_mats = [p.material_index for p in mesh.polygons]
+        return v_bind, v_weights, polys, poly_mats, [m.name for m in mesh.materials]
+
+    b_vbind, b_vw, b_polys, _b_pmats, _ = _extract_skin_data(b_obj)
+    j_vbind, j_vw, j_polys, j_pmats, j_mnames = _extract_skin_data(j_obj)
+    trouser_slot = next(i for i, mn in enumerate(j_mnames) if "trouser" in mn.lower())
+
+    def _is_hand_bone(bn: str, sd: str) -> bool:
+        lo = bn.lower()
+        if not lo.endswith(f"_{sd}"):
+            return False
+        return any(k in lo for k in ("hand_", "thumb_", "index_", "middle_", "ring_", "pinky_", "metacarpal_", "wrist_"))
+
+    def _is_sleeve_cuff_bone(bn: str) -> bool:
+        lo = bn.lower()
+        return any(k in lo for k in ("lowerarm", "hand_", "wrist", "thumb_", "index_", "middle_", "ring_", "pinky_"))
+
+    hand_vsets = {}
+    hand_polys = {}
+    for sd in ("l", "r"):
+        vset = set()
+        for vi, ws in enumerate(b_vw):
+            hw = sum(w for bn, w in ws if _is_hand_bone(bn, sd))
+            if hw >= 0.50:
+                vset.add(vi)
+        hand_vsets[sd] = vset
+        hand_polys[sd] = [p for p in b_polys if all(vi in vset for vi in p)]
+        assert len(hand_polys[sd]) > 200, f"Unexpectedly few hand_{sd} polygons: {len(hand_polys[sd])}"
+
+    trouser_polys = [p for p, mi in zip(j_polys, j_pmats) if mi == trouser_slot]
+    torso_jacket_polys = []
+    for p, mi in zip(j_polys, j_pmats):
+        if mi == trouser_slot:
+            continue
+        # Include all jacket torso/hip/hem/lapel/undershirt polygons (exclude only lower-arm sleeve cuff!)
+        if all(sum(w for bn, w in j_vw[vi] if _is_sleeve_cuff_bone(bn)) < 0.25 for vi in p):
+            torso_jacket_polys.append(p)
+    garment_body_polys = trouser_polys + torso_jacket_polys
+    print(
+        f"[LQ_HANDS_BVH] Mesh sets: hand_l_polys={len(hand_polys['l'])} hand_r_polys={len(hand_polys['r'])} "
+        f"trouser_polys={len(trouser_polys)} torso_jacket_polys={len(torso_jacket_polys)}"
+    )
+
+    def _build_bone_deltas(posed_ue):
+        # Verify quaternion rotation direction on real posed upperarm->lowerarm & hand->middle_01 vectors!
+        max_rot_err_mm = 0.0
+        for p_bn, c_bn in (("upperarm_l", "lowerarm_l"), ("lowerarm_l", "hand_l"), ("hand_l", "middle_01_l"),
+                           ("upperarm_r", "lowerarm_r"), ("lowerarm_r", "hand_r"), ("hand_r", "middle_01_r")):
+            if p_bn in bind_ue and c_bn in bind_ue and p_bn in posed_ue and c_bn in posed_ue:
+                R0 = _rot_bl(bind_ue[p_bn])
+                R1 = _rot_bl(posed_ue[p_bn])
+                Rd = R1 @ R0.transposed()
+                v_bind_dir = _pos_bl(bind_ue[c_bn]) - _pos_bl(bind_ue[p_bn])
+                v_pred_pos = _pos_bl(posed_ue[p_bn]) + (Rd @ v_bind_dir)
+                v_true_pos = _pos_bl(posed_ue[c_bn])
+                max_rot_err_mm = max(max_rot_err_mm, (v_pred_pos - v_true_pos).length * 1000.0)
+        assert max_rot_err_mm < 0.5, f"UE->Blender quaternion rotation parity error: {max_rot_err_mm:.3f}mm!"
+
+        deltas = {}
+        for bn, b_arr in bind_ue.items():
+            p_arr = posed_ue.get(bn)
+            if p_arr is None:
+                continue
+            R0 = _rot_bl(b_arr)
+            t0 = _pos_bl(b_arr)
+            R1 = _rot_bl(p_arr)
+            t1 = _pos_bl(p_arr)
+            Rd = R1 @ R0.transposed()
+            deltas[bn] = Matrix.Translation(t1) @ Rd.to_4x4() @ Matrix.Translation(-t0)
+        return deltas, max_rot_err_mm
+
+    def _deform_lbs(v_bind, v_weights, deltas, active_indices=None):
+        out = [None] * len(v_bind)
+        indices = active_indices if active_indices is not None else range(len(v_bind))
+        for vi in indices:
+            p0 = v_bind[vi]
+            acc = Vector((0.0, 0.0, 0.0))
+            w_used = 0.0
+            for bn, w in v_weights[vi]:
+                md = deltas.get(bn)
+                if md is not None:
+                    acc += (md @ p0) * w
+                    w_used += w
+            if w_used > 1e-6:
+                out[vi] = acc / w_used
+            else:
+                out[vi] = p0.copy()
+        return out
+
+    # Active vertex subsets for speed
+    b_active = hand_vsets["l"] | hand_vsets["r"]
+    j_active = {vi for p in garment_body_polys for vi in p}
+
+    report = {
+        "min_clearance_req_mm": min_clearance_mm,
+        "bind_parity_max_err_mm": round(max_bind_err_mm, 4),
+        "anims": {},
+    }
+    worst_dist_mm = 9999.0
+    total_overlaps = 0
+
+    for anim_key, frames_map in pose_data["anims"].items():
+        anim_rep = {}
+        for fr_str, posed_ue in frames_map.items():
+            deltas, rot_err_mm = _build_bone_deltas(posed_ue)
+            b_def = _deform_lbs(b_vbind, b_vw, deltas, b_active)
+            j_def = _deform_lbs(j_vbind, j_vw, deltas, j_active)
+
+            # Build compact vertex buffers for trousers & garment_body BVHs
+            def _make_bvh(verts_full, polys_list):
+                used = sorted({vi for p in polys_list for vi in p})
+                remap = {old: new for new, old in enumerate(used)}
+                v_compact = [verts_full[old] for old in used]
+                p_compact = [[remap[vi] for vi in p] for p in polys_list]
+                return BVHTree.FromPolygons(v_compact, p_compact), v_compact
+
+            bvh_trousers, _ = _make_bvh(j_def, trouser_polys)
+            bvh_garment, _ = _make_bvh(j_def, garment_body_polys)
+
+            fr_rep = {"rot_parity_max_err_mm": round(rot_err_mm, 4)}
+            for sd in ("l", "r"):
+                bvh_hand, hand_verts = _make_bvh(b_def, hand_polys[sd])
+                ov_trousers = len(bvh_hand.overlap(bvh_trousers))
+                ov_garment = len(bvh_hand.overlap(bvh_garment))
+                min_tr_mm = min(bvh_trousers.find_nearest(v)[3] for v in hand_verts) * 1000.0
+                min_gm_mm = min(bvh_garment.find_nearest(v)[3] for v in hand_verts) * 1000.0
+                xs_cm = [v.x * 100.0 for v in hand_verts]
+                zs_cm = [v.z * 100.0 for v in hand_verts]
+                fr_rep[f"hand_{sd}"] = {
+                    "overlap_trousers": ov_trousers,
+                    "overlap_garment_body": ov_garment,
+                    "min_dist_trousers_mm": round(min_tr_mm, 2),
+                    "min_dist_garment_body_mm": round(min_gm_mm, 2),
+                    "hand_x_range_cm": [round(min(xs_cm), 2), round(max(xs_cm), 2)],
+                    "hand_z_range_cm": [round(min(zs_cm), 2), round(max(zs_cm), 2)],
+                }
+                total_overlaps += ov_trousers + ov_garment
+                worst_dist_mm = min(worst_dist_mm, min_tr_mm, min_gm_mm)
+                print(
+                    f"[LQ_HANDS_BVH] {anim_key} f{fr_str} hand_{sd}: "
+                    f"ov_tr={ov_trousers} ov_gm={ov_garment} "
+                    f"min_tr={min_tr_mm:.2f}mm min_gm={min_gm_mm:.2f}mm "
+                    f"X=[{min(xs_cm):+.1f},{max(xs_cm):+.1f}]cm Z=[{min(zs_cm):.1f},{max(zs_cm):.1f}]cm"
+                )
+            anim_rep[f"frame_{fr_str}"] = fr_rep
+        report["anims"][anim_key] = anim_rep
+
+    report["total_overlaps"] = total_overlaps
+    report["worst_min_dist_mm"] = round(worst_dist_mm, 2)
+    out_rep = LQ_DIR / "liangqiu_hands_bvh_report.json"
+    out_rep.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    assert total_overlaps == 0, f"HARD GATE FAILED: Liang Qiu hand/garment BVH overlaps={total_overlaps} != 0!"
+    assert worst_dist_mm >= min_clearance_mm, (
+        f"HARD GATE FAILED: Liang Qiu hand-to-trousers/jacket min clearance={worst_dist_mm:.2f}mm < {min_clearance_mm:.1f}mm!"
+    )
+    print(f"V40_C3_LQ_HANDS_BVH_GATE_PASS overlaps=0 worst_min_dist_mm={worst_dist_mm:.2f}mm (>= {min_clearance_mm:.1f}mm)")
+    return report
+
+
 def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--verify-hands-bvh", action="store_true")
+    ap.add_argument("--min-clearance-mm", type=float, default=15.0)
+    args = ap.parse_args(argv)
+
+    if args.verify_hands_bvh:
+        verify_liangqiu_hands_bvh_clearance(args.min_clearance_mm)
+        return
+
     rep = {
         "jacket": build_fixed_liangqiu_jacket(),
         "clipboard": build_liangqiu_clipboard(),

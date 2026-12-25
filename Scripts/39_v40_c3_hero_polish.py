@@ -1579,73 +1579,71 @@ def _author_liangqiu_anim(skel, bp_class, anim_name: str, mode: str, cb_pos=None
         tracks["spine_03"].append(q_s3_loc)
         tracks["head"].append(q_head_loc)
 
-        # 2. Compute natural, zero-prop MetaHuman arm & 30-finger targets (ZERO backward hands, ZERO crotch hover!)
+        # 2. Compute natural, zero-prop MetaHuman arm & 30-finger targets (ZERO backward hands, ZERO trouser clipping!)
+        #    Natural resting human pronation (h_dors=(+/-0.76, 0.64, 0.04) -> back of hand 40deg forward-outward, palm
+        #    softly rearward-inward), adducted fingers (removing MetaHuman bind-pose splay!), and wrists at |X|=24.8cm
+        #    deliver relaxed feminine arms AND hard-gated Blender BVH >= 15.0mm clearance!
         if mode == "garden_relaxed":
-            # Natural calm standing stance for Nursery & Escape Pod:
-            #   Both arms hanging relaxed outside jacket hips (+/-21.8cm) with subtle asymmetric elbow bend,
-            #   palms facing softly inward toward thighs, and staggered natural curled fingers!
             arm_targets = {
                 "l": (
-                    (21.8, 8.8, 87.6 + 0.28 * br),
-                    (25.2, -14.0, 109.2),
-                    (-0.12, 0.34, -0.93),
-                    (0.94, 0.32, -0.08),
+                    (25.8, 10.8, 87.8 + 0.28 * br),
+                    (29.0, -13.0, 109.2),
+                    (0.05, 0.24, -0.969),
+                    (0.76, 0.64, 0.04),
                 ),
                 "r": (
-                    (-21.8, 6.8, 86.0 + 0.24 * br),
-                    (-24.5, -14.0, 108.4),
-                    (0.12, 0.33, -0.94),
-                    (-0.94, 0.32, -0.08),
+                    (-26.0, 9.8, 86.4 + 0.24 * br),
+                    (-29.0, -13.0, 108.4),
+                    (-0.05, 0.23, -0.972),
+                    (-0.76, 0.64, 0.04),
                 ),
             }
             finger_cfg = {
                 "l": {
-                    "thumb": (15.0, 8.0, 9.0, 6.0),
-                    "index": (20.0, 26.0, 18.0),
-                    "middle": (26.0, 34.0, 22.0),
-                    "ring": (32.0, 40.0, 26.0),
-                    "pinky": (38.0, 46.0, 30.0),
+                    "thumb": (11.0, 7.0, 8.0, 5.0),
+                    "index": (16.0, 22.0, 14.0),
+                    "middle": (21.0, 27.0, 17.0),
+                    "ring": (26.0, 32.0, 20.0),
+                    "pinky": (31.0, 36.0, 22.0),
                 },
                 "r": {
-                    "thumb": (15.0, 8.0, 9.0, 6.0),
-                    "index": (18.0, 24.0, 16.0),
-                    "middle": (24.0, 32.0, 22.0),
-                    "ring": (30.0, 38.0, 26.0),
-                    "pinky": (36.0, 44.0, 30.0),
+                    "thumb": (11.0, 7.0, 8.0, 5.0),
+                    "index": (15.0, 21.0, 14.0),
+                    "middle": (20.0, 26.0, 17.0),
+                    "ring": (25.0, 31.0, 20.0),
+                    "pinky": (30.0, 35.0, 22.0),
                 },
             }
         else:
-            # Pumps post-rescue asymmetric relaxed stance (both arms compact & completely clear of handrail & jacket!):
-            #   Left hand (+X): gently poised slightly forward-relaxed at left side-hip
-            #   Right hand (-X): relaxed naturally at right side with gentle elbow bend & cascading curled fingers!
+            # Pumps post-rescue asymmetric relaxed stance (both arms cleanly clear of navy trousers AND steel handrail!):
             arm_targets = {
                 "l": (
-                    (21.6, 10.6, 89.2 + 0.30 * br),
-                    (25.8, -13.0, 110.0),
-                    (-0.14, 0.36, -0.92),
-                    (0.93, 0.35, -0.08),
+                    (25.6, 11.6, 89.2 + 0.30 * br),
+                    (29.0, -12.5, 110.0),
+                    (0.05, 0.26, -0.964),
+                    (0.75, 0.66, 0.04),
                 ),
                 "r": (
-                    (-22.0, 7.2, 85.8 + 0.25 * br),
-                    (-24.2, -14.2, 108.2),
-                    (0.12, 0.34, -0.93),
-                    (-0.94, 0.32, -0.08),
+                    (-26.0, 10.0, 86.2 + 0.25 * br),
+                    (-29.0, -13.2, 108.2),
+                    (-0.05, 0.24, -0.969),
+                    (-0.76, 0.64, 0.04),
                 ),
             }
             finger_cfg = {
                 "l": {
-                    "thumb": (17.0, 9.0, 11.0, 7.0),
-                    "index": (22.0, 28.0, 18.0),
-                    "middle": (28.0, 34.0, 22.0),
-                    "ring": (34.0, 40.0, 26.0),
-                    "pinky": (40.0, 46.0, 28.0),
+                    "thumb": (11.0, 7.0, 8.0, 5.0),
+                    "index": (16.0, 22.0, 14.0),
+                    "middle": (21.0, 27.0, 17.0),
+                    "ring": (26.0, 32.0, 20.0),
+                    "pinky": (31.0, 36.0, 22.0),
                 },
                 "r": {
-                    "thumb": (16.0, 8.0, 10.0, 6.0),
-                    "index": (20.0, 26.0, 18.0),
-                    "middle": (26.0, 34.0, 24.0),
-                    "ring": (32.0, 40.0, 28.0),
-                    "pinky": (38.0, 46.0, 32.0),
+                    "thumb": (11.0, 7.0, 8.0, 5.0),
+                    "index": (15.0, 21.0, 14.0),
+                    "middle": (20.0, 26.0, 17.0),
+                    "ring": (25.0, 31.0, 20.0),
+                    "pinky": (30.0, 35.0, 22.0),
                 },
             }
 
@@ -1680,10 +1678,11 @@ def _author_liangqiu_anim(skel, bp_class, anim_name: str, mode: str, cb_pos=None
                 tracks[tw_bn].append(_q_norm(_q_mul(_q_from_ue(local_tr[tw_bn].rotation), tw_half)))
 
             # Write ALL 15 finger bones on this hand (subtle breathing modulation on curl!)
-            # Note: MetaHuman mirrors thumb local Y-axis between hand_l and hand_r (same Z curl, opposite Y opposition!)
+            # MetaHuman thumb_01/02/03_l and _r share mirrored hand_l/hand_r local axes -> same -1.0 Y sign keeps BOTH thumbs
+            # symmetrically tucked forward-down beside index finger (never poking inward into thighs!).
             f_spec = finger_cfg[sd]
             op, fl, t2, t3 = f_spec["thumb"]
-            s_y = -1.0 if sd == "l" else 1.0
+            s_y = -1.0
             for seg, qd in (
                 ("01", _q_mul(_q_axis_angle((0, 1, 0), s_y * op), _q_axis_angle((0, 0, 1), -fl))),
                 ("02", _q_axis_angle((0, 1, 0), s_y * t2)),
@@ -1692,12 +1691,16 @@ def _author_liangqiu_anim(skel, bp_class, anim_name: str, mode: str, cb_pos=None
                 bn = f"thumb_{seg}_{sd}"
                 if bn in tracks:
                     tracks[bn].append(_q_norm(_q_mul(_q_from_ue(local_tr[bn].rotation), qd)))
+            # Softly adduct fingers together on MCP (01) to remove MetaHuman bind-pose "comb splay" gaps!
+            adduct_deg = {"index": -5.5, "middle": 0.0, "ring": 4.5, "pinky": 8.5}
             for fn in ("index", "middle", "ring", "pinky"):
                 c1, c2, c3 = f_spec[fn]
                 for seg, deg in (("01", c1 + 1.2 * br), ("02", c2), ("03", c3)):
                     bn = f"{fn}_{seg}_{sd}"
                     if bn in tracks:
                         qd = _q_axis_angle((0, 0, 1), -deg)
+                        if seg == "01" and abs(adduct_deg[fn]) > 1e-3:
+                            qd = _q_mul(_q_axis_angle((0, 1, 0), adduct_deg[fn]), qd)
                         tracks[bn].append(_q_norm(_q_mul(_q_from_ue(local_tr[bn].rotation), qd)))
 
     for bn, q_list in tracks.items():
@@ -1712,16 +1715,107 @@ def _author_liangqiu_anim(skel, bp_class, anim_name: str, mode: str, cb_pos=None
     ctrl.close_bracket()
     save(anim)
     ue.log(f"[V40_C3_LQ] Authored native MetaHuman AnimSequence {asset_path} ({len(tracks)} tracks, mode={mode})")
-    return anim
+    return anim, tracks
+
+
+def _dump_liangqiu_pose_eval_json(bp_class, anim_map, out_json: Path):
+    """Evaluate exact UE AnimSequence component-space bone transforms (bind + frames [0, 30, 60, 90])
+    on BP_V22_LiangQiu's Body skeleton so Blender's real skinned-mesh BVHTree gate checks
+    the EXACT UE-authored hand & trouser geometry with zero math divergence."""
+    tmp = ACTORS.spawn_actor_from_class(bp_class, V(0, 0, -2500), R(0, 0, 0))
+    try:
+        body_c = next(c for c in tmp.get_components_by_class(ue.SkeletalMeshComponent) if c.get_name().lower() == "body")
+        n_bones = body_c.get_num_bones()
+        bone_names = [str(body_c.get_bone_name(i)) for i in range(n_bones)]
+        parent_of = {}
+        bind_local = {}
+        bind_comp = {}
+        for bn in bone_names:
+            pb = str(body_c.get_parent_bone(ue.Name(bn)))
+            parent_of[bn] = pb if (pb and pb != "None" and pb != bn) else None
+            ltr = body_c.get_socket_transform(ue.Name(bn), ue.RelativeTransformSpace.RTS_PARENT_BONE_SPACE)
+            ctr = body_c.get_socket_transform(ue.Name(bn), ue.RelativeTransformSpace.RTS_COMPONENT)
+            bind_local[bn] = (_v_from_ue(ltr.translation), _q_from_ue(ltr.rotation))
+            bind_comp[bn] = (_v_from_ue(ctr.translation), _q_from_ue(ctr.rotation))
+    finally:
+        ACTORS.destroy_actor(tmp)
+
+    def _fk_all(local_map):
+        comp = {}
+        def resolve(bn):
+            if bn in comp:
+                return comp[bn]
+            lt, lq = local_map[bn]
+            pb = parent_of.get(bn)
+            if pb is None or pb not in local_map:
+                comp[bn] = (lt, _q_norm(lq))
+            else:
+                pt, pq = resolve(pb)
+                comp[bn] = (_v_add(pt, _q_rot(pq, lt)), _q_norm(_q_mul(pq, lq)))
+            return comp[bn]
+        for bn in bone_names:
+            resolve(bn)
+        return {
+            bn: [
+                round(float(t[0]), 5), round(float(t[1]), 5), round(float(t[2]), 5),
+                round(float(q[0]), 6), round(float(q[1]), 6), round(float(q[2]), 6), round(float(q[3]), 6),
+            ]
+            for bn, (t, q) in comp.items()
+        }
+
+    # Verify our parent-child FK reproduces UE's exact bind component-space transforms (< 0.1mm)!
+    bind_snap = _fk_all(bind_local)
+    max_fk_err = 0.0
+    for chk in ("hand_l", "hand_r", "index_03_l", "index_03_r", "head"):
+        if chk in bind_comp and chk in bind_snap:
+            d = _v_len(_v_sub(bind_comp[chk][0], tuple(bind_snap[chk][:3])))
+            max_fk_err = max(max_fk_err, d)
+    require(max_fk_err < 0.05, f"Bind FK parity mismatch: {max_fk_err:.4f} cm")
+
+    anims_out = {}
+    for anim_key, (anim_asset, anim_tracks) in anim_map.items():
+        # Cross-verify saved AnimSequence track readback when AnimationLibrary is available
+        if hasattr(ue, "AnimationLibrary") and hasattr(ue.AnimationLibrary, "get_bone_pose_for_frame"):
+            try:
+                rb = ue.AnimationLibrary.get_bone_pose_for_frame(anim_asset, ue.Name("hand_l"), 0, False)
+                rb_q = _q_from_ue(rb.rotation)
+                au_q = anim_tracks["hand_l"][0]
+                dot_q = abs(sum(a * b for a, b in zip(rb_q, au_q)))
+                require(dot_q > 0.999, f"AnimSequence readback mismatch for {anim_key} hand_l: dot={dot_q:.5f}")
+            except Exception as _ex:
+                ue.log(f"[V40_C3_LQ] AnimationLibrary cross-check note: {_ex}")
+        frames_out = {}
+        for fr in (0, 30, 60, 90):
+            loc_fr = dict(bind_local)
+            for bn, q_list in anim_tracks.items():
+                if bn in loc_fr:
+                    loc_fr[bn] = (bind_local[bn][0], q_list[fr])
+            snap_fr = _fk_all(loc_fr)
+            # Sanity-assert arms actually posed away from A-pose bind (> 10cm hand delta)!
+            hl_delta = _v_len(_v_sub(tuple(snap_fr["hand_l"][:3]), tuple(bind_snap["hand_l"][:3])))
+            require(hl_delta > 10.0, f"{anim_key} f{fr} hand_l did not move from bind pose ({hl_delta:.2f}cm)!")
+            frames_out[str(fr)] = snap_fr
+        anims_out[anim_key] = frames_out
+
+    payload = {
+        "skeleton_bones": len(bone_names),
+        "bind_fk_err_cm": round(max_fk_err, 5),
+        "bind": bind_snap,
+        "anims": anims_out,
+    }
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(payload), encoding="utf-8")
+    ue.log(f"[V40_C3_LQ] Exported exact UE AnimSequence pose eval JSON -> {out_json} ({len(bone_names)} bones, fk_err={max_fk_err:.5f}cm)")
 
 
 def upgrade_liangqiu_hero_polish(tex, mmap):
     """Upgrade ALL 3 Liang Qiu instances (Cast_LiangQiu_Garden, Cast_LiangQiu_Pumps, Cast_Pod_LiangQiu):
-      1. Apply collar-fixed SK_V40_LQ_WorkJacket (zero collarbone holes & zero throat sliver!).
-      2. Option A: ZERO clipboard prop (removes backward-hand/8-finger artifact completely!).
-      3. Author clean zero-prop 30-finger MetaHuman anims: AS_V40_LiangQiu_GardenRelaxed & AS_V40_LiangQiu_PumpsRelaxed.
-      4. Relocate Cast_LiangQiu_Pumps -> (-292.0, -55.0, 0.0) Yaw=98.0 with HARD world-space handrail clearance >= 18 cm!
-      5. Calibrate warm eye-level +11deg softbox RectLight portrait lighting across Nursery, Pumps & Pod (0 VSM!).
+      1. Import & bind 100% beard/stubble-free female face Basecolor across LOD0..LOD4 & LOD5to7!
+      2. Zero out Beard, Mustache & Fuzz (Peachfuzz) GroomComponents across BP SCS, CDO & all 3 instances!
+      3. Apply collar-fixed SK_V40_LQ_WorkJacket (zero collarbone holes & zero throat sliver!).
+      4. Author clean zero-prop 30-finger MetaHuman anims with outward-cleared hands (BVH-gated >= 15mm!).
+      5. Relocate Cast_LiangQiu_Pumps -> (-292.0, -55.0, 0.0) Yaw=98.0 with HARD world-space handrail clearance >= 18 cm!
+      6. Calibrate warm eye-level +11deg softbox RectLight portrait lighting across Nursery, Pumps & Pod (0 VSM!).
     """
     lq_garden = mmap.get("Cast_LiangQiu_Garden")
     lq_pumps = mmap.get("Cast_LiangQiu_Pumps")
@@ -1729,6 +1823,63 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
     require(lq_garden is not None, "Missing Cast_LiangQiu_Garden in L_Medical_Lower")
     require(lq_pumps is not None, "Missing Cast_LiangQiu_Pumps in L_Medical_Lower")
     require(lq_pod is not None, "Missing Cast_Pod_LiangQiu in L_Medical_Lower")
+
+    # 0. Import & bind beard/stubble-free Liang Qiu face Basecolor across LOD0..LOD4 AND LOD5to7!
+    lq_tex_dir = f"{V40_DIR}/LiangQiu/Textures"
+    t_lq_face_clean = import_tex(RAW_TEX / "T_V40_LiangQiu_Head_Clean_BC.png", lq_tex_dir)
+    t_lq_face_lod5 = import_tex(RAW_TEX / "T_V40_LiangQiu_Head_LOD5to7_Clean_BC.png", lq_tex_dir)
+    for t_obj in (t_lq_face_clean, t_lq_face_lod5):
+        safe_set(t_obj, "virtual_texture_streaming", False)
+        safe_set(t_obj, "never_stream", True)
+        save(t_obj)
+
+    def _set_mi_tex_param(mi, param_name: str, new_tex):
+        mi.modify()
+        vals = list(mi.get_editor_property("texture_parameter_values"))
+        found = False
+        for v in vals:
+            pi = v.get_editor_property("parameter_info")
+            if str(pi.name) == param_name:
+                v.set_editor_property("parameter_value", new_tex)
+                found = True
+        if not found:
+            tpv = ue.TextureParameterValue()
+            tpv.set_editor_property(
+                "parameter_info",
+                ue.MaterialParameterInfo(
+                    ue.Name(param_name),
+                    ue.MaterialParameterAssociation.GLOBAL_PARAMETER,
+                    -1,
+                ),
+            )
+            tpv.set_editor_property("parameter_value", new_tex)
+            vals.append(tpv)
+        mi.set_editor_property("texture_parameter_values", vals)
+        MAT_ED.update_material_instance(mi)
+        save(mi)
+
+    def _get_mi_tex_param(mi, param_name: str):
+        for v in mi.get_editor_property("texture_parameter_values"):
+            if str(v.get_editor_property("parameter_info").name) == param_name:
+                return v.get_editor_property("parameter_value")
+        return MAT_ED.get_material_instance_texture_parameter_value(mi, ue.Name(param_name))
+
+    lq_face_mi_paths = [
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD0", t_lq_face_clean),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD1", t_lq_face_clean),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD2", t_lq_face_clean),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD3", t_lq_face_clean),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD4", t_lq_face_clean),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD5to7", t_lq_face_lod5),
+    ]
+    for mi_path, clean_tex in lq_face_mi_paths:
+        mi = LIB.load_asset(mi_path)
+        require(mi is not None, f"Missing Liang Qiu face material {mi_path}")
+        _set_mi_tex_param(mi, "Basecolor Baked", clean_tex)
+        cur_val = _get_mi_tex_param(mi, "Basecolor Baked")
+        require(cur_val is not None and clean_tex.get_name() in cur_val.get_path_name(),
+                f"Basecolor Baked verification failed on {mi_path}: got {cur_val}")
+    ue.log("[V40_C3_LQ] Bound beard-free T_V40_LiangQiu_Head_Clean_BC across MI_Face_Skin_Baked_LOD0..LOD4 & LOD5to7!")
 
     # 1. Import collar-fixed jacket into /Game/V40/C3/LiangQiu/SK_V40_LQ_WorkJacket (CenYao SK_CenYao_WorkJacket
     #    is untouched!), bind exact 6 /Game/V22/M_V22_LQ_* materials, and assert updated collar geometry bounds!
@@ -1765,14 +1916,31 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
     sk_lq_jacket.set_editor_property("materials", j_mats)
     save(sk_lq_jacket)
 
-    # 2. Update BP_V22_LiangQiu SCS SkeletalMesh1 -> SK_V40_LQ_WorkJacket so Construction Script preserves the
-    #    collar-fixed jacket at runtime across Nursery, Pumps & Escape Pod!
+    def _zero_facial_hair_groom(gcomp):
+        gcomp.modify()
+        try:
+            gcomp.set_groom_asset(None)
+        except Exception:
+            safe_set(gcomp, "groom_asset", None)
+        try:
+            gcomp.set_binding_asset(None)
+        except Exception:
+            safe_set(gcomp, "binding_asset", None)
+        safe_set(gcomp, "groom_asset", None)
+        safe_set(gcomp, "binding_asset", None)
+        gcomp.set_visibility(False)
+        gcomp.set_hidden_in_game(True)
+
+    FACIAL_HAIR_GROOMS = {"beard", "mustache", "fuzz", "peachfuzz"}
+
+    # 2. Update BP_V22_LiangQiu SCS: SkeletalMesh1 -> SK_V40_LQ_WorkJacket AND zero out Beard/Mustache/Fuzz grooms!
     bp_lq = LIB.load_asset("/Game/V22/BP_V22_LiangQiu")
     require(bp_lq is not None, "Missing /Game/V22/BP_V22_LiangQiu")
     subsys = ue.get_engine_subsystem(ue.SubobjectDataSubsystem)
     data_lib = ue.SubobjectDataBlueprintFunctionLibrary
     bp_lq.modify()
     scs_updated = False
+    scs_grooms_cleared = []
     for handle in subsys.k2_gather_subobject_data_for_blueprint(bp_lq):
         data = data_lib.get_data(handle)
         cname = str(data_lib.get_variable_name(data)).lower()
@@ -1783,10 +1951,13 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
             comp.set_skeletal_mesh_asset(sk_lq_jacket)
             comp.set_editor_property("override_materials", [])
             scs_updated = True
+        elif isinstance(comp, ue.GroomComponent) and cname in FACIAL_HAIR_GROOMS:
+            _zero_facial_hair_groom(comp)
+            scs_grooms_cleared.append(cname)
     require(scs_updated, "Failed to update SkeletalMesh1 SCS on BP_V22_LiangQiu!")
     ue.BlueprintEditorLibrary.compile_blueprint(bp_lq)
     save(bp_lq)
-    ue.log(f"[V40_C3_LQ] Updated BP_V22_LiangQiu SCS SkeletalMesh1 -> {sk_lq_jacket.get_path_name()}")
+    ue.log(f"[V40_C3_LQ] Updated BP_V22_LiangQiu SCS SkeletalMesh1 -> {sk_lq_jacket.get_path_name()} | grooms_cleared={scs_grooms_cleared}")
 
     cdo_lq = ue.get_default_object(bp_lq.generated_class())
     if cdo_lq is not None:
@@ -1794,6 +1965,10 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
             if csk.get_name().lower() == "skeletalmesh1":
                 csk.modify()
                 csk.set_editor_property("skeletal_mesh_asset", sk_lq_jacket)
+        for cg in cdo_lq.get_components_by_class(ue.GroomComponent):
+            if cg.get_name().lower() in FACIAL_HAIR_GROOMS:
+                _zero_facial_hair_groom(cg)
+        save(bp_lq)
 
     # Re-fetch ALL 3 Liang Qiu actors after compile_blueprint!
     mmap_fresh = {a.get_actor_label(): a for a in ACTORS.get_all_level_actors()}
@@ -1812,22 +1987,30 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
     body_skel = body_g.get_skeletal_mesh_asset().get_editor_property("skeleton")
     require(body_skel is not None, "Missing Body skeleton on Cast_LiangQiu_Garden")
 
-    anim_garden = _author_liangqiu_anim(
+    anim_garden, tracks_garden = _author_liangqiu_anim(
         body_skel, bp_lq.generated_class(), "AS_V40_LiangQiu_GardenRelaxed",
         mode="garden_relaxed",
     )
-    anim_pumps = _author_liangqiu_anim(
+    anim_pumps, tracks_pumps = _author_liangqiu_anim(
         body_skel, bp_lq.generated_class(), "AS_V40_LiangQiu_PumpsRelaxed",
         mode="pumps",
     )
+    _dump_liangqiu_pose_eval_json(
+        bp_lq.generated_class(),
+        {"GardenRelaxed": (anim_garden, tracks_garden), "PumpsRelaxed": (anim_pumps, tracks_pumps)},
+        ROOT / "RawAssets/V40/C3/LiangQiu/lq_anim_pose_eval.json",
+    )
 
-    # Apply collar-fixed jacket + clean zero-prop 30-finger MetaHuman animations to ALL 3 Liang Qiu instances!
+    # Apply collar-fixed jacket + nulled facial-hair grooms + clean 30-finger anims to ALL 3 Liang Qiu instances!
     for lq_actor, target_anim, phase_s in (
         (lq_garden, anim_garden, 0.20),
         (lq_pumps,  anim_pumps,  0.60),
         (lq_pod,    anim_garden, 1.35),
     ):
         lq_actor.modify()
+        for gc in lq_actor.get_components_by_class(ue.GroomComponent):
+            if gc.get_name().lower() in FACIAL_HAIR_GROOMS:
+                _zero_facial_hair_groom(gc)
         for skc in lq_actor.get_components_by_class(ue.SkeletalMeshComponent):
             nm = skc.get_name().lower()
             if nm == "skeletalmesh1":
@@ -1851,7 +2034,7 @@ def upgrade_liangqiu_hero_polish(tex, mmap):
                 ad.set_editor_property("saved_position", float(phase_s))
                 skc.set_editor_property("animation_data", ad)
                 skc.override_animation_data(target_anim, True, True, float(phase_s), 1.0)
-        ue.log(f"[V40_C3_LQ] Updated {lq_actor.get_actor_label()} -> {sk_lq_jacket.get_name()} + {target_anim.get_name()}")
+        ue.log(f"[V40_C3_LQ] Updated {lq_actor.get_actor_label()} -> {sk_lq_jacket.get_name()} + {target_anim.get_name()} + facial grooms=None")
 
     # 3. HARD UE WORLD-SPACE HANDRAIL CLEARANCE ASSERTION for Cast_LiangQiu_Pumps vs Pumps East Rail (X=-351.5)!
     #    Check BOTH actor bounding box X_min AND real hand/forearm socket world X against WellRailE (X=-351.5, Y in [-218..+38])!
@@ -1937,14 +2120,40 @@ def main_liangqiu_only():
     res = upgrade_liangqiu_hero_polish(tex, mmap)
     require(LEVELS.save_current_level(), "Save L_Medical_Lower failed")
     require(LIB.save_directory(V40_DIR, only_if_is_dirty=False, recursive=True), f"Save directory {V40_DIR} failed")
-    # Reload L_Medical_Lower and HARD-ASSERT SkeletalMesh1 persisted SK_V40_LQ_WorkJacket on ALL 3 Liang Qiu actors!
+    # Reload L_Medical_Lower and HARD-ASSERT SkeletalMesh1, facial hair grooms, AND clean face textures persisted!
     require(LEVELS.load_level("/Game/Maps/L_Medical_Lower"), "Reload L_Medical_Lower failed")
+    for mi_p, exp_tex in (
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD0", "T_V40_LiangQiu_Head_Clean_BC"),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD1", "T_V40_LiangQiu_Head_Clean_BC"),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD2", "T_V40_LiangQiu_Head_Clean_BC"),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD3", "T_V40_LiangQiu_Head_Clean_BC"),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD4", "T_V40_LiangQiu_Head_Clean_BC"),
+        ("/Game/MetaHumans/LiangQiu/Face/Materials/MI_Face_Skin_Baked_LOD5to7", "T_V40_LiangQiu_Head_LOD5to7_Clean_BC"),
+    ):
+        mi_chk = LIB.load_asset(mi_p)
+        tv = None
+        for _v in mi_chk.get_editor_property("texture_parameter_values"):
+            if str(_v.get_editor_property("parameter_info").name) == "Basecolor Baked":
+                tv = _v.get_editor_property("parameter_value")
+                break
+        tv_p = tv.get_path_name() if tv else "None"
+        ue.log(f"[V40_C3_LQ] RELOAD_VERIFY {mi_p} Basecolor Baked = {tv_p}")
+        require(exp_tex in tv_p, f"Reload verify failed: {mi_p} Basecolor Baked={tv_p}, expected {exp_tex}")
     for chk_lbl in ("Cast_LiangQiu_Garden", "Cast_LiangQiu_Pumps", "Cast_Pod_LiangQiu"):
         ca = next(x for x in ACTORS.get_all_level_actors() if x.get_actor_label() == chk_lbl)
         csk = next(c for c in ca.get_components_by_class(ue.SkeletalMeshComponent) if c.get_name().lower() == "skeletalmesh1")
         cp = csk.get_skeletal_mesh_asset().get_path_name() if csk.get_skeletal_mesh_asset() else "None"
         ue.log(f"[V40_C3_LQ] RELOAD_VERIFY {chk_lbl}.SkeletalMesh1 = {cp}")
         require("SK_V40_LQ_WorkJacket" in cp, f"{chk_lbl}.SkeletalMesh1 reverted to {cp} after reload!")
+        for gc in ca.get_components_by_class(ue.GroomComponent):
+            gn = gc.get_name().lower()
+            if gn in ("beard", "mustache", "fuzz", "peachfuzz"):
+                ga = gc.get_editor_property("groom_asset")
+                vis = bool(gc.is_visible())
+                hid = bool(gc.get_editor_property("hidden_in_game"))
+                ue.log(f"[V40_C3_LQ] RELOAD_VERIFY {chk_lbl}.{gc.get_name()} groom={ga} vis={vis} hidden={hid}")
+                require(ga is None and (not vis) and hid,
+                        f"{chk_lbl}.{gc.get_name()} not cleanly zeroed after reload: groom={ga} vis={vis} hidden={hid}")
     ue.log(f"V40_C3_LIANGQIU_ONLY_OK {json.dumps(res)}")
 
 

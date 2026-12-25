@@ -416,6 +416,47 @@ def build_blindspot_deliverable(raw_dir: Path, prefix: str, out_path: Path, buil
     print(f"[BLINDSPOT] Wrote {out_path} ({canvas.size[0]}x{canvas.size[1]})")
 
 
+def build_liangqiu_face_macro(raw_dir: Path, prefix: str, out_path: Path, build_label: str = "Shipping ship=1"):
+    """Assemble mandatory 1:1 telephoto face macro sheet (Nursery + Pumps) proving 0 beard shadow & 0 facial hair."""
+    p_g = raw_dir / f"{prefix}16_liangqiu_garden_face_macro.png"
+    p_p = raw_dir / f"{prefix}17_liangqiu_pumps_face_macro.png"
+    if not p_g.is_file():
+        raise FileNotFoundError(f"Missing Liang Qiu Garden face macro shot: {p_g}")
+    if not p_p.is_file():
+        raise FileNotFoundError(f"Missing Liang Qiu Pumps face macro shot: {p_p}")
+    im_g = Image.open(p_g).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+    im_p_raw = Image.open(p_p).convert("RGB")
+    pw, ph = im_p_raw.size
+    # Frame Cast_LiangQiu_Pumps face centered at matched 1:1 portrait magnification (16:9 crop)
+    p_crop = im_p_raw.crop((int(pw * 0.25), int(ph * 0.34), int(pw * 0.71), int(ph * 0.80)))
+    im_p = p_crop.resize((1280, 720), Image.Resampling.LANCZOS)
+
+    gap = 16
+    hdr_h = 86
+    cap_h = 44
+    canvas = Image.new("RGB", (1280 * 2 + gap * 3, hdr_h + 720 + cap_h + gap * 2), (11, 15, 20))
+    draw = ImageDraw.Draw(canvas)
+    f_hdr = load_font(28)
+    f_sub = load_font(19)
+    f_cap = load_font(20)
+    f_badge = load_font(20)
+
+    draw.text((gap + 4, 12), f"梁秋面部 1:1 长焦微距验收图：彻底清除胡青与面部毛发（{build_label}）", fill=(242, 247, 250), font=f_hdr)
+    draw.text((gap + 4, 48), "LOD0–LOD7 Basecolor 全替换为无胡渣干净东亚女性肤质 + Beard / Mustache / Fuzz 三组 Groom 清零隐藏", fill=(158, 186, 200), font=f_sub)
+
+    canvas.paste(im_g, (gap, hdr_h))
+    canvas.paste(im_p, (gap * 2 + 1280, hdr_h))
+    draw_badge(draw, gap + 18, hdr_h + 16, f"Seventh Nursery · Cast_LiangQiu_Garden ({build_label})", (24, 118, 86), font=f_badge)
+    draw_badge(draw, gap * 2 + 1280 + 18, hdr_h + 16, f"Tidal Pumps · Cast_LiangQiu_Pumps ({build_label})", (24, 118, 86), font=f_badge)
+
+    draw.text((gap + 6, hdr_h + 720 + 10), "左 · 第七苗圃白鲸壁画旁 — 人中、下巴、双颊与鬓角零青灰胡渣，保留自然素眼睑与健康暖色肤质", fill=(224, 236, 242), font=f_cap)
+    draw.text((gap * 2 + 1280 + 6, hdr_h + 720 + 10), "右 · 潮汐泵房获救后 — 暖柔人像光下零胡青、零绒毛杂影，五官立体洁净", fill=(224, 236, 242), font=f_cap)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path, optimize=True)
+    print(f"[LQ_FACE_MACRO] Wrote {out_path} ({canvas.size[0]}x{canvas.size[1]})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--before-dir", default=str(HERO_DIR / "Before"))
@@ -447,6 +488,14 @@ def main():
             build_blindspot_deliverable(
                 Path(args.lq_after_dir), args.lq_prefix,
                 Path(args.lq_out_dir) / "08_blindspot_cenyao_left_and_pod_liangqiu.png",
+                args.lq_label,
+            )
+        p16 = Path(args.lq_after_dir) / f"{args.lq_prefix}16_liangqiu_garden_face_macro.png"
+        p17 = Path(args.lq_after_dir) / f"{args.lq_prefix}17_liangqiu_pumps_face_macro.png"
+        if p16.is_file() and p17.is_file():
+            build_liangqiu_face_macro(
+                Path(args.lq_after_dir), args.lq_prefix,
+                Path(args.lq_out_dir) / "09_liangqiu_face_clean_macro.png",
                 args.lq_label,
             )
     if not args.hands_only:

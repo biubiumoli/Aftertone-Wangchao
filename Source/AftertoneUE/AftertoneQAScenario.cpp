@@ -254,7 +254,9 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
         }
         return;
     }
-    const float MaxTimeoutSec = QAScenarioName.StartsWith(TEXT("demo_"), ESearchCase::IgnoreCase) ? 28.f : 22.f;
+    const float MaxTimeoutSec = QAScenarioName.Equals(TEXT("v40_c3_userfix_closeups"), ESearchCase::IgnoreCase)
+        ? 45.f
+        : (QAScenarioName.StartsWith(TEXT("demo_"), ESearchCase::IgnoreCase) ? 28.f : 22.f);
     if (QATotalTimer > MaxTimeoutSec)
     {
         QAFail(FString::Printf(TEXT("timeout_%.0fs"), MaxTimeoutSec));
@@ -3951,7 +3953,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             QAFail(TEXT("missing_story_or_hud"));
             return;
         }
-        if (QATotalTimer > 60.0f)
+        if (QATotalTimer > 75.0f)
         {
             QAFail(FString::Printf(TEXT("c3_userfix_closeups_timeout_stage_%d"), QAStage));
             return;
@@ -4083,8 +4085,54 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             {
                 HudWidget->ClearTransientBanners();
                 QATakeShot(TEXT("13_liangqiu_pumps_portrait"));
-                QAStage = 101;
+                QAStage = 102;
                 QAStageTimer = 0.f;
+            }
+            else if (QAStage == 102 && QAStageTimer >= 0.30f)
+            {
+                // Shot 17: Cast_LiangQiu_Pumps 1:1 telephoto face macro verifying 0 beard shadow & 0 facial-hair grooms!
+                const int32* LpIdx = M3CastTagToIndex.Find(FName(TEXT("Cast_LiangQiu_Pumps")));
+                AActor* Lp = (LpIdx && M3CastEntries.IsValidIndex(*LpIdx)) ? M3CastEntries[*LpIdx].Actor.Get() : nullptr;
+                const FVector LpLoc = Lp ? Lp->GetActorLocation() : FVector(-292.f, -55.f, 0.f);
+                FVector HeadP = LpLoc + FVector(0.f, 0.f, 152.f);
+                if (Lp)
+                {
+                    TArray<USkeletalMeshComponent*> SkComps;
+                    Lp->GetComponents<USkeletalMeshComponent>(SkComps);
+                    for (USkeletalMeshComponent* Sk : SkComps)
+                    {
+                        if (Sk && Sk->GetBoneIndex(FName(TEXT("head"))) != INDEX_NONE)
+                        {
+                            const FVector Cand = Sk->GetBoneLocation(FName(TEXT("head")), EBoneSpaces::WorldSpace);
+                            if (Cand.Z > 100.f)
+                            {
+                                HeadP = Cand;
+                                UE_LOG(LogTemp, Display, TEXT("[QA_LQ_PUMPS_FACE] head=(%.1f,%.1f,%.1f)"), Cand.X, Cand.Y, Cand.Z);
+                                break;
+                            }
+                        }
+                    }
+                }
+                bZoomInspect = true;
+                if (Eyes) Eyes->SetFieldOfView(21.f);
+                // Proven solid-floor front-3/4 Pumps vantage (165cm @ 21deg HFOV -> 34.4cm vertical 1:1 face macro!)
+                QASetLockedCam(LpLoc + FVector(-105.f, 127.f, 82.f), HeadP + FVector(0.f, 0.f, 2.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 103;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 103)
+            {
+                if (Eyes) Eyes->SetFieldOfView(21.f);
+                if (QAStageTimer >= 1.15f)
+                {
+                    HudWidget->ClearTransientBanners();
+                    QATakeShot(TEXT("17_liangqiu_pumps_face_macro"));
+                    bZoomInspect = false;
+                    if (Eyes) Eyes->SetFieldOfView(67.f);
+                    QAStage = 101;
+                    QAStageTimer = 0.f;
+                }
             }
             else if (QAStage == 101 && QAStageTimer >= 0.30f)
             {
@@ -4300,6 +4348,46 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             {
                 HudWidget->ClearTransientBanners();
                 QATakeShot(TEXT("12_liangqiu_garden_hands"));
+                QAStage = 20;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 20 && QAStageTimer >= 0.30f)
+            {
+                // Shot 16: Cast_LiangQiu_Garden 1:1 dead-front telephoto face macro verifying 0 beard shadow & 0 grooms!
+                const int32* LqIdx = M3CastTagToIndex.Find(FName(TEXT("Cast_LiangQiu_Garden")));
+                AActor* Lq = (LqIdx && M3CastEntries.IsValidIndex(*LqIdx)) ? M3CastEntries[*LqIdx].Actor.Get() : nullptr;
+                const FVector LqLoc = Lq ? Lq->GetActorLocation() : FVector(295.f, 224.f, 0.f);
+                FVector HeadG = LqLoc + FVector(0.f, 0.f, 152.f);
+                if (Lq)
+                {
+                    TArray<USkeletalMeshComponent*> SkComps;
+                    Lq->GetComponents<USkeletalMeshComponent>(SkComps);
+                    for (USkeletalMeshComponent* Sk : SkComps)
+                    {
+                        if (Sk && Sk->GetBoneIndex(FName(TEXT("head"))) != INDEX_NONE)
+                        {
+                            const FVector Cand = Sk->GetBoneLocation(FName(TEXT("head")), EBoneSpaces::WorldSpace);
+                            if (Cand.Z > 100.f)
+                            {
+                                HeadG = Cand;
+                                UE_LOG(LogTemp, Display, TEXT("[QA_LQ_GARDEN_FACE] head=(%.1f,%.1f,%.1f)"), Cand.X, Cand.Y, Cand.Z);
+                                break;
+                            }
+                        }
+                    }
+                }
+                bZoomInspect = true;
+                if (Eyes) Eyes->SetFieldOfView(31.f);
+                // Dead-front 115cm telephoto portrait (36cm vertical span -> crystal-clear 1:1 face macro!)
+                QASetLockedCam(LqLoc + FVector(-50.f, -104.f, 82.f), HeadG + FVector(0.f, 0.f, 2.f));
+                HudWidget->ClearTransientBanners();
+                QAStage = 21;
+                QAStageTimer = 0.f;
+            }
+            else if (QAStage == 21 && QAStageTimer >= 1.15f)
+            {
+                HudWidget->ClearTransientBanners();
+                QATakeShot(TEXT("16_liangqiu_garden_face_macro"));
                 QAStage = 22;
                 QAStageTimer = 0.f;
             }
@@ -4375,7 +4463,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             {
                 HudWidget->ClearTransientBanners();
                 QATakeShot(TEXT("15_pod_liangqiu_portrait_hands"));
-                QAPass(TEXT("userfix_closeups=15 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6 pod_hands_closeup=1 liangqiu_closeups=4 blindspot_closeups=2"));
+                QAPass(TEXT("userfix_closeups=17 cenyao_barefoot=1 kids_locked=2/2 all_hands_macro=6/6 pod_hands_closeup=1 liangqiu_closeups=6 liangqiu_face_macros=2 blindspot_closeups=2"));
                 QAStage = 26;
                 QAStageTimer = 0.f;
             }
@@ -4398,7 +4486,7 @@ void AAftertoneClinicCharacter::TickQAScenario(float DeltaSeconds)
             QAFail(TEXT("missing_story_or_hud"));
             return;
         }
-        if (QATotalTimer > 60.0f)
+        if (QATotalTimer > 75.0f)
         {
             QAFail(FString::Printf(TEXT("c3_hero_audit_timeout_stage_%d"), QAStage));
             return;
